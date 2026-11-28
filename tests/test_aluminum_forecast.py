@@ -29,8 +29,8 @@ def db(tmp_path):
     return database
 
 
-def complete(service):
-    data = service.read()
+def complete(service, **company):
+    data = service.read(**company)
     draft = deepcopy(data['defaults'])
     draft['base'].update(profit=12e9, al_price=20000, ao_price=3000, share_price=8)
     for rows in draft['scenarios'].values():
@@ -196,7 +196,7 @@ def test_current_year_realized_profit_and_remainder_match_browser(db):
     case['start'] = start
     case['evidence']['current_year'] = current
     case['evidence']['annual_equity'] = annual_equity
-    case['proof'] = service._sign('facts', case['evidence'])
+    case['proof'] = service._sign('facts:601600', case['evidence'])
     saved = service.save(case)
     loaded = service.read_version(saved['id'])
     assert loaded['evidence']['current_year'] == current
@@ -245,6 +245,46 @@ def test_existing_schema_upgrades_with_pre_migration_backup(tmp_path, monkeypatc
                if item['name'] == 'research_aluminum_forecast_versions')
     assert row['rows'] == 0 and row['updated_at'] is None and row['time_basis'] == 'created_at'
     assert list((tmp_path / 'backups').glob('pre-migration-*.sqlite3'))
+
+
+def test_company_migration_and_snapshot_isolation(tmp_path, monkeypatch):
+    from stock_analysis.infrastructure import storage
+    migrations = storage.MIGRATIONS
+    monkeypatch.setattr(storage, 'MIGRATIONS', migrations[:-1])
+    database = Database(tmp_path / 'companies.sqlite3')
+    assert database.initialize()['schema_version'] == 61
+    with database.connection(write=True) as conn:
+        conn.execute("INSERT INTO research_aluminum_forecast_versions "
+                     "(name,forecast_start_year,model_version,schema_version,input_hash,snapshot_json,created_at) "
+                     "VALUES('旧方案',2027,'older-model',2,'hash','{\"results\":{}}','2026-11-25')")
+    monkeypatch.setattr(storage, 'MIGRATIONS', migrations)
+    assert database.initialize()['schema_version'] == 62
+    service = AluminumForecast(database, 'session')
+    assert service.read_version(1)['code'] == '601600'
+    assert service.directory(code='000807')['versions'] == []
+    draft = service.read(code='000807')
+    assert draft['defaults']['base']['profit'] == pytest.approx(6054686552.59)
+    assert draft['defaults']['scenarios']['base'][0]['ao_sensitivity'] == pytest.approx(-300752726.04)
+    assert draft['defaults']['scenarios']['bear'][1]['ao_price'] > draft['defaults']['scenarios']['bull'][1]['ao_price']
+    assert not draft['evidence']['sensitivity']['available']
+    command = complete(service, code='000807')
+    with pytest.raises(ValueError, match='核验'):
+        service.save(command)
+    with pytest.raises(LookupError):
+        service.save(dict(command, parent_version_id=1), code='000807')
+    saved = service.save(command, code='000807')
+    assert [row['id'] for row in service.directory()['versions']] == [1]
+    assert service.directory(saved['id'], code='000807')['versions'] == []
+    assert service.directory(code='000807')['versions'] == [saved['version']]
+    with pytest.raises(LookupError):
+        service.read_version(saved['id'])
+    with pytest.raises(LookupError):
+        service.delete(saved['id'])
+    assert service.read_version(saved['id'], code='000807')['snapshot']['results'] == saved['results']
+    with database.connection(write=True) as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE research_aluminum_forecast_versions SET code='601600' WHERE code='000807'")
+    assert service.delete(saved['id'], code='000807') == {'deleted': saved['id']}
 
 
 def example_payload():
@@ -401,9 +441,13 @@ def test_http_routes_local_session_and_no_get_collection(db, monkeypatch):
     session.trust_env = False
     try:
         assert session.get(base + '/?code=601600&tab=aluminum-forecast', timeout=5).status_code == 200
+        yunnan = session.get(base + '/?code=000807&tab=aluminum-forecast', timeout=5)
+        assert yunnan.status_code == 200 and '<h1>云铝股份周期盈利分析</h1>' in yunnan.content.decode()
         assert session.get(base + '/aluminum-forecast.js', timeout=5).status_code == 200
         result = session.get(base + '/api/aluminum-forecast', timeout=5)
         assert result.status_code == 200 and not fired
+        yunnan = session.get(base + '/api/aluminum-forecast?code=000807', timeout=5)
+        assert yunnan.status_code == 200 and yunnan.json()['code'] == '000807' and not fired
         assert session.get(base + '/api/aluminum-forecast?code=601919', timeout=5).status_code == 400
         headers = {'X-Local-Session': result.json()['session_token'], 'Origin': base}
         url = base + '/api/aluminum-forecast'
@@ -414,6 +458,11 @@ def test_http_routes_local_session_and_no_get_collection(db, monkeypatch):
         saved = session.post(url + '/save', json=complete(service), headers=headers, timeout=5)
         assert saved.status_code == 200, saved.text
         version = saved.json()['id']
+        yun_saved = session.post(url + '/save?code=000807', json=complete(service, code='000807'),
+                                 headers=headers, timeout=5)
+        assert yun_saved.status_code == 200 and yun_saved.json()['version']['code'] == '000807'
+        assert session.get(f'{url}?code=000807&version={version}', timeout=5).status_code == 404
+        assert session.post(url + '/delete?code=000807', json={'id': version}, headers=headers, timeout=5).status_code == 404
         assert session.get(f'{url}?version={version}', timeout=5).json()['id'] == version
         assert session.post(url + '/delete', json={'id': version}, headers=headers, timeout=5).status_code == 200
         assert session.get(f'{url}?version={version}', timeout=5).status_code == 404

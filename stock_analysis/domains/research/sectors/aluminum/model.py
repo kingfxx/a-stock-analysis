@@ -123,7 +123,8 @@ def automatic_draft(annual, facts, quotes, market, current_year, progress=None):
     profit = anchor['profit'] if anchor else facts['profit']
     base = dict(year=basis_year, profit=profit, al_price=facts['al_price'], ao_price=facts['ao_price'],
                 share_price=market['price'], price_basis=AUTO_BASIS,
-                basis_note='2025 年报沪铝现货月均价与国内氧化铝现货均价；用最新交割月期货作预测价格代理。')
+                basis_note=facts.get('basis_note',
+                                     '2025 年报沪铝现货月均价与国内氧化铝现货均价；用最新交割月期货作预测价格代理。'))
     net_ao = facts['metallurgical_alumina_produced'] - facts['primary_aluminum_produced'] * facts['alumina_per_tonne']
     conversion = facts['profit'] / facts['pretax_profit'] / facts['domestic_tax_factor']
     coefficients = {'al': 100 * facts['primary_aluminum_sold'] * conversion, 'ao': 100 * net_ao * conversion}

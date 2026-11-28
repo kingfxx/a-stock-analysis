@@ -28,6 +28,12 @@ a { color: var(--accent); }
 .ticker, .quote-price, input[type="number"], td { font-variant-numeric: tabular-nums; }
 .ticker, .quote-price { font-family: "Cascadia Mono", Consolas, "Microsoft YaHei", monospace; }
 .ticker { color: var(--muted); letter-spacing: .07em; }
+.company-selection { display: flex; flex-wrap: wrap; gap: 8px; }
+.company-selection a {
+  padding: 7px 11px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none;
+  background: var(--paper);
+}
+.company-selection a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: white; }
 .panel {
   margin: 0 0 16px; padding: clamp(12px, 2vw, 22px); border-radius: 11px;
   background: var(--paper); border: 1px solid var(--line);

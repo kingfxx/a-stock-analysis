@@ -78,7 +78,15 @@ window.initEnterpriseTrend = function({state, savedSelections, saveSelections}) 
   function render() {
     document.getElementById('shipping-forecast-entry').hidden = state.code !== '601919';
     const aluminumEntry = document.getElementById('aluminum-forecast-entry');
-    if (aluminumEntry) aluminumEntry.hidden = state.code !== '601600';
+    if (aluminumEntry) {
+      const company = {'601600': '中国铝业', '000807': '云铝股份'}[state.code];
+      aluminumEntry.hidden = !company;
+      if (company) {
+        const link = aluminumEntry.querySelector('a');
+        link.href = `/?code=${state.code}&tab=aluminum-forecast`;
+        link.textContent = `${company}周期盈利分析`;
+      }
+    }
     metrics.roic.name = selectedPeriod === 'year' ? 'ROIC（年度，简化估算）' : 'ROIC（TTM，简化估算）';
     const cutoff = new Date();
     cutoff.setHours(0, 0, 0, 0);

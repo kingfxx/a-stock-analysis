@@ -1,0 +1,34 @@
+{
+  "version": "yun-aluminum-annual-exposure-2025-v1",
+  "year": 2025,
+  "profit": 6054686552.59,
+  "pretax_profit": 8652031647.89,
+  "primary_aluminum_sold": 3234400,
+  "primary_aluminum_sold_basis": "铝商品销量，包含加工产品，作为铝价敞口的代理",
+  "primary_aluminum_produced": 3080000,
+  "primary_aluminum_produced_basis": "电解铝产能，作为原铝产量的代理",
+  "metallurgical_alumina_produced": 1303600,
+  "al_price": 20726,
+  "ao_price": 3235,
+  "basis_note": "2025 年 SMM A00 铝锭与 SMM 五地氧化铝现货均价。当前交割月期货仅作预测价格代理。",
+  "market_reference_url": "https://pdf.dfcfw.com/pdf/H3_AP202604061821031706_1.pdf",
+  "al_spread": 0.04,
+  "ao_spread": 0.211,
+  "alumina_per_tonne": 2,
+  "domestic_tax_factor": 1.13,
+  "report_url": "https://static.cninfo.com.cn/finalpage/2026-03-28/1225043142.PDF",
+  "report_hash": "9e95477d713a06853954ec3549742367a0642b6e061ba222a06178d82c0bf7fd",
+  "report_pages": [11, 14, 18, 20, 76],
+  "consumption_url": "https://international-aluminium.org/landing/aluminium-carbon-footprint-faqs/",
+  "remaining_price_references": {
+    "2025-09-30": {
+      "al_price": 21539,
+      "ao_price": 2860,
+      "basis": "2025年四季度 SMM A00 铝锭现货、全国氧化铝现货均价（元/吨）",
+      "source": "兴业证券《中国铝业：铝价上行推动业绩增长，产业布局持续优化》",
+      "published_at": "2026-04-05",
+      "page": 1,
+      "url": "https://pdf.dfcfw.com/pdf/H3_AP202604061821031706_1.pdf"
+    }
+  }
+}

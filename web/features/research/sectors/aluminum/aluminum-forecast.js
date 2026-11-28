@@ -77,6 +77,8 @@
 
   const $ = id => document.getElementById(id);
   const path = '/api/aluminum-forecast';
+  const code = document.body.dataset.code;
+  document.querySelector(`[data-company="${code}"]`)?.setAttribute('aria-current', 'page');
   const newAdopted = () => Object.fromEntries(keys.map(key => [key, [{}, {}, {}]]));
   let initial, current, draft, historical, parentId, dirty = false, busy = false, token;
   let versions = [], nextBefore, selected = null, quoteState = {quotes: {}, errors: {}}, adopted = newAdopted();
@@ -108,7 +110,9 @@
       headers: {'Content-Type': 'application/json', 'X-Local-Session': token},
       body: JSON.stringify(command),
     };
-    const response = await fetch(path + suffix, options);
+    const url = new URL(path + suffix, window.location.origin);
+    url.searchParams.set('code', code);
+    const response = await fetch(url, options);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '请求失败');
     if (data.session_token) token = data.session_token;
@@ -228,13 +232,15 @@
     $('evidence').textContent = text.join('；');
     const reference = evidence?.sensitivity;
     const automatic = evidence?.automatic;
-    const report = automatic ? `<p>${automatic.year} 年报的自产原铝外销量 ${format(automatic.primary_aluminum_sold / 1e4)} 万吨。氧化铝净敞口按冶金级产量减估算耗用，约 ${format((automatic.metallurgical_alumina_produced - automatic.primary_aluminum_produced * automatic.alumina_per_tonne) / 1e4)} 万吨。按年报税前转归母比例、含税报价折净，并假设价格等额传导。</p>
-      <p><a href="${esc(automatic.report_url)}" target="_blank" rel="noopener">年报第 ${esc(automatic.report_pages.join('、'))} 页</a> · <a href="${esc(automatic.consumption_url)}" target="_blank" rel="noopener">单位耗用行业依据</a></p>` : '';
+    const report = automatic ? `<p>${automatic.year} 年报销量 ${format(automatic.primary_aluminum_sold / 1e4)} 万吨（${esc(automatic.primary_aluminum_sold_basis || '自产原铝外销量')}）。氧化铝净敞口按自产量减估算耗用，约 ${format((automatic.metallurgical_alumina_produced - automatic.primary_aluminum_produced * automatic.alumina_per_tonne) / 1e4)} 万吨。
+      ${automatic.primary_aluminum_produced_basis ? `耗用估算采用 ${format(automatic.primary_aluminum_produced / 1e4)} 万吨（${esc(automatic.primary_aluminum_produced_basis)}），负敞口表示涨价增加净采购成本。` : ''}
+      按年报税前转归母比例、含税报价折净，并假设价格等额传导。</p>
+      <p><a href="${esc(automatic.report_url)}" target="_blank" rel="noopener">年报第 ${esc(automatic.report_pages.join('、'))} 页</a> · <a href="${esc(automatic.consumption_url)}" target="_blank" rel="noopener">单位耗用行业依据</a>${automatic.market_reference_url ? ` · <a href="${esc(automatic.market_reference_url)}" target="_blank" rel="noopener">全年现货均价来源</a>` : ''}</p>` : '';
     $('sensitivity').innerHTML = report + (reference?.available
       ? `<p>配对样本 ${esc(reference.sample_count)} 期 · 销售价格传导系数 ${format(reference.slope)} · 锚定模型误差 ${format(reference.mae)} 元/吨 · 基线误差 ${format(reference.baseline_mae)} 元/吨</p>`
       : `<p class="muted">实际售价回归：${esc(reference?.reason || '没有已存测算依据。')}</p>`);
     $('scenario-method').textContent = automatic
-      ? `默认以本地期货报价作中性参考。剩余季度缺报价时留空，完整预测年度缺报价时用年报均价。两侧按沪铝 ±${format(automatic.al_spread * 100)}%、氧化铝 ±${format(automatic.ao_spread * 100)}% 测算。敏感度来自年报敞口估算，表示价格每变化 100 元／吨的归母影响（亿元），可手动调整。`
+      ? `默认以本地期货报价作中性参考。剩余季度缺报价时留空，完整预测年度缺报价时用基准年现货均价。两侧按沪铝 ±${format(automatic.al_spread * 100)}%、氧化铝 ±${format(automatic.ao_spread * 100)}% 测算。敏感度来自年报敞口估算，表示价格每变化 100 元／吨的归母影响（亿元），可手动调整。${code === '000807' ? ' 电价变动可填入税后归母成本调整。' : ''}`
       : '敏感度表示价格每变化 100 元／吨的归母影响（亿元）。';
     $('dividends').parentElement.hidden = Boolean(historical);
     $('dividends').innerHTML = table(['财务年度', '每股已实施股息估算（元）', '历史分红率', '覆盖状态'],
@@ -256,7 +262,7 @@
       dataValue(key === 'start' ? draft.start : base[key], scale), `id="${key === 'start' ? 'start' : 'base-' + key}"
       data-base="${key}" data-scale="${scale}" ${bounds}`)}</label>`).join('')
       + `<datalist id="report-years">${reports}</datalist><label>价格口径<select id="price-basis">
-      ${priceBases.map(value => `<option${base.price_basis === value ? ' selected' : ''}>${value}</option>`).join('')}
+      ${priceBases.map(value => `<option value="${esc(value)}"${base.price_basis === value ? ' selected' : ''}>${code === '000807' && value === priceBases[3] ? '市场现货均价与期货代理' : value}</option>`).join('')}
       </select></label><label>基准与手填依据<input id="basis-note" maxlength="1000" value="${esc(base.basis_note)}"></label>`;
   }
 
@@ -511,15 +517,20 @@
       panel.innerHTML = historical ? `<details><summary>原保存结果</summary><pre>${esc(JSON.stringify(results, null, 2))}</pre></details>` : '';
       return;
     }
+    const paid = (historical ? historical.snapshot.context : current?.evidence)?.paid_dividends;
+    const showPaid = results.base?.rows?.some(row => finite(paid?.[row.year]?.cash));
     panel.innerHTML = keys.filter(key => Array.isArray(results[key]?.rows)).map(key => {
       const result = results[key];
       return `<details data-result-scenario="${key}"${resultsExpanded.get(key) ? ' open' : ''}><summary>${labels[key]} · 三年累计分红 ${amount(result.cumulative_cash)} 亿元 · 每股 ${format(result.cumulative_dps)} 元</summary>
         ${table(['年度', ...(progress ? ['已披露归母', '当年剩余预测'] : []),
           '预测基准归母', '沪铝影响', '氧化铝影响', '产销量', '成本', '其他', '归母净利润', '现金分红',
-          '税前股息（元/股）', '税前股息率', '预测 PE（倍）', '预测 PB（倍）'], result.rows.map(row => [row.year,
+          '税前股息（元/股）', '税前股息率', '预测 PE（倍）', '预测 PB（倍）',
+          ...(showPaid ? ['已派现金分红（估算）', '预计剩余现金分红'] : [])], result.rows.map(row => [row.year,
           ...(progress ? [amount(row.progress?.actual_profit), amount(row.progress?.forecast_profit)] : []),
           ...['base', 'al', 'ao', 'volume', 'cost', 'other'].map(part => amount(row.parts?.[part])),
-          amount(row.profit), amount(row.cash), format(row.dps), percent(row.yield_rate), multiple(row.pe), multiple(row.pb)]))}
+          amount(row.profit), amount(row.cash), format(row.dps), percent(row.yield_rate), multiple(row.pe), multiple(row.pb),
+          ...(showPaid ? [amount(paid?.[row.year]?.cash),
+            amount(finite(row.cash) && finite(paid?.[row.year]?.cash) ? Math.max(0, row.cash - paid[row.year].cash) : null)] : [])]))}
         <p class="muted">利润、调整和现金分红均为亿元。${result.rows.map(row =>
           finite(row.profit) && row.profit <= 0 ? `${row.year} 年归母利润非正，按比例无法确定分红。 `
             : finite(row.profit) && !finite(row.yield_rate) ? `${row.year} 年分红或股息率参数未齐。 ` : '').join('')}</p></details>`;

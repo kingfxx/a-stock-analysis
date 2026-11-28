@@ -16,6 +16,8 @@ from .sensitivity import attributable_sensitivity
 
 
 CODE = '601600'
+YUN_ALUMINUM = '000807'
+COMPANIES = {CODE: '中国铝业', YUN_ALUMINUM: '云铝股份'}
 TABLE = 'research_aluminum_forecast_versions'
 
 
@@ -78,6 +80,16 @@ def calculate(base, start, scenarios, current=None, annual_equity=None):
     return results
 
 
+def _paid_dividends(events, years):
+    paid = {}
+    for year in years:
+        implemented = [event for event in events if event['state'] == 'paid'
+                       and event['report_period'][:4] == str(year)]
+        if implemented and all(event['cash'] is not None and not event.get('conflict') for event in implemented):
+            paid[str(year)] = dict(cash=sum(event['cash'] for event in implemented), events=implemented)
+    return paid
+
+
 class AluminumForecast:
     def __init__(self, db, secret, quotes=None):
         self.db = db
@@ -85,8 +97,14 @@ class AluminumForecast:
         self.references = MarketReferences(db)
         self._secret = secret.encode()
         resources = Path(__file__).with_name('resources')
-        self._reference = json.loads((resources / 'sensitivity.json').read_text(encoding='utf-8'))
-        self._automatic = json.loads((resources / 'automatic.json').read_text(encoding='utf-8'))
+        self._reference = {
+            CODE: json.loads((resources / 'sensitivity.json').read_text(encoding='utf-8')),
+            YUN_ALUMINUM: dict(available=False, reason='缺少同口径实际售价及外购均价样本。氧化铝按净采购敞口估算。'),
+        }
+        self._automatic = {
+            CODE: json.loads((resources / 'automatic.json').read_text(encoding='utf-8')),
+            YUN_ALUMINUM: json.loads((resources / 'automatic_000807.json').read_text(encoding='utf-8')),
+        }
 
     def expire_idle(self):
         return self.quotes.expire_idle() + self.references.expire_idle()
@@ -106,33 +124,36 @@ class AluminumForecast:
         state = self._quote_state(self.quotes.refresh())
         return dict(state, references=self.references.refresh())
 
-    def directory(self, before=None):
-        where, params = (' WHERE id<?', (_identifier(before),)) if before is not None else ('', ())
+    def directory(self, before=None, *, code=CODE):
+        where, params = (' AND id<?', (code, _identifier(before))) if before is not None else ('', (code,))
         with self.db.connection() as conn:
-            rows = conn.execute(f'SELECT id,name,forecast_start_year,model_version,schema_version,'
-                                f'created_at,parent_version_id FROM {TABLE}{where} ORDER BY id DESC LIMIT 101',
+            rows = conn.execute(f'SELECT id,code,name,forecast_start_year,model_version,schema_version,'
+                                f'created_at,parent_version_id FROM {TABLE} WHERE code=?{where} ORDER BY id DESC LIMIT 101',
                                 params).fetchall()
         return dict(versions=[dict(row) for row in rows[:100]], next_before=rows[99]['id'] if len(rows) > 100 else None)
 
-    def read(self):
-        facts = read_dividend_forecast(self.db, CODE, include_annual_equity=True)
+    def read(self, *, code=CODE):
+        automatic = self._automatic[code]
+        facts = read_dividend_forecast(self.db, code, include_annual_equity=True)
         annual = [dict(year=int(row['period'][:4]), profit=row['profit'], detail=row['sources']['profit'])
                   for row in facts['reports'] if row['period'].endswith('-12-31') and row['profit'] is not None]
         market = facts['market']
         year = facts['years'][0]
         progress = _current_year_facts(facts['reports'], year, annual)
-        evidence = dict(annual=annual, market=market, sensitivity=self._reference, automatic=self._automatic,
+        evidence = dict(annual=annual, market=market, sensitivity=self._reference[code], automatic=automatic,
                         as_of=facts['as_of_date'], current_year=progress, annual_equity=facts['annual_equity'])
+        if code == YUN_ALUMINUM:
+            evidence['paid_dividends'] = _paid_dividends(facts['events'], facts['years'])
         state = self.quotes.latest()
-        defaults = automatic_draft(annual, self._automatic, state['quotes'], market, year, progress)
-        return dict(self.directory(), code=CODE, evidence=evidence, proof=self._sign('facts', evidence),
+        defaults = automatic_draft(annual, automatic, state['quotes'], market, year, progress)
+        return dict(self.directory(code=code), code=code, evidence=evidence, proof=self._sign(f'facts:{code}', evidence),
                     defaults=defaults, quotes=dict(self._quote_state(state), references=self.references.latest()),
                     warnings=facts['warnings'],
                     dividends=facts['history'], model_version=MODEL_VERSION, schema_version=SCHEMA_VERSION)
 
-    def read_version(self, version_id):
+    def read_version(self, version_id, *, code=CODE):
         with self.db.connection() as conn:
-            row = conn.execute(f'SELECT * FROM {TABLE} WHERE id=?', (_identifier(version_id),)).fetchone()
+            row = conn.execute(f'SELECT * FROM {TABLE} WHERE code=? AND id=?', (code, _identifier(version_id))).fetchone()
         if not row:
             raise LookupError('版本不存在')
         version = dict(row)
@@ -143,15 +164,12 @@ class AluminumForecast:
             context = snapshot['context']
             evidence = dict(annual=[context['financial']] if context['financial'] else [],
                             market=context['market'], sensitivity=context['sensitivity'], as_of=context['as_of'])
-            if 'automatic' in context:
-                evidence['automatic'] = context['automatic']
-            if 'current_year' in context:
-                evidence['current_year'] = context['current_year']
-            if 'annual_equity' in context:
-                evidence['annual_equity'] = context['annual_equity']
+            for field in ('automatic', 'current_year', 'annual_equity', 'paid_dividends'):
+                if field in context:
+                    evidence[field] = context[field]
             registry = {key: dict(value=quote, proof=self._sign('quote', quote))
                         for key, quote in context['quote_registry'].items()}
-            version.update(evidence=evidence, proof=self._sign('facts', evidence), quote_registry=registry)
+            version.update(evidence=evidence, proof=self._sign(f'facts:{code}', evidence), quote_registry=registry)
         return dict(version, compatible=compatible)
 
     def _verified_quotes(self, command, scenarios):
@@ -181,7 +199,7 @@ class AluminumForecast:
                           for product, entry in row.items()} for row, inputs in zip(rows, scenarios[key])]
         return registry, current, used
 
-    def save(self, command):
+    def save(self, command, *, code=CODE):
         fields = {'name', 'note', 'parent_version_id', 'start', 'base', 'scenarios',
                   'evidence', 'proof', 'quotes', 'adopted'}
         if not isinstance(command, dict) or set(command) != fields:
@@ -196,7 +214,7 @@ class AluminumForecast:
         start, base, scenarios = command['start'], command['base'], command['scenarios']
         validate(base, start, scenarios)
         evidence = command['evidence']
-        self._verify('facts', evidence, command['proof'])
+        self._verify(f'facts:{code}', evidence, command['proof'])
         reference = evidence['sensitivity']
         for rows in scenarios.values():
             for row in rows:
@@ -223,7 +241,7 @@ class AluminumForecast:
         if any(row['profit'] is None for result in results.values() for row in result['rows']):
             raise ValueError('请补齐三个情景共九年的利润参数')
         anchor = next((row for row in evidence['annual'] if row['year'] == base['year']), None)
-        context = dict(code=CODE, start=start, base=base, financial=anchor, market=evidence['market'],
+        context = dict(code=code, start=start, base=base, financial=anchor, market=evidence['market'],
                        sensitivity=reference, as_of=evidence['as_of'], quotes=quotes,
                        quote_registry=registry, adopted=adopted,
                        profit_origin='本地财报' if anchor and anchor['profit'] == base['profit'] else '手填',
@@ -232,6 +250,9 @@ class AluminumForecast:
             context['automatic'] = evidence['automatic']
         if equity is not None:
             context['annual_equity'] = {key: value for key, value in equity.items() if key == str(start - 1)}
+        if 'paid_dividends' in evidence:
+            context['paid_dividends'] = {key: value for key, value in evidence['paid_dividends'].items()
+                                         if start <= int(key) < start + 3}
         if progress and start <= progress['year'] <= start + 2:
             context['current_year'] = dict(progress, prior={
                 key: value for key, value in progress['prior'].items() if key == str(base['year'])})
@@ -239,17 +260,20 @@ class AluminumForecast:
         snapshot = dict(context=context, scenarios=scenarios, results=results, note=note)
         created_at = utc_now()
         with self.db.connection(write=True) as conn:
-            version_id = conn.execute(f'INSERT INTO {TABLE}(name,forecast_start_year,model_version,schema_version,'
-                                      'input_hash,snapshot_json,created_at,parent_version_id) VALUES(?,?,?,?,?,?,?,?)',
-                                      (name.strip(), start, MODEL_VERSION, SCHEMA_VERSION, input_hash,
+            if parent is not None and not conn.execute(
+                    f'SELECT 1 FROM {TABLE} WHERE code=? AND id=?', (code, parent)).fetchone():
+                raise LookupError('来源版本不存在')
+            version_id = conn.execute(f'INSERT INTO {TABLE}(code,name,forecast_start_year,model_version,schema_version,'
+                                      'input_hash,snapshot_json,created_at,parent_version_id) VALUES(?,?,?,?,?,?,?,?,?)',
+                                      (code, name.strip(), start, MODEL_VERSION, SCHEMA_VERSION, input_hash,
                                        encoded(snapshot), created_at, parent)).lastrowid
-        version = dict(id=version_id, name=name.strip(), forecast_start_year=start, model_version=MODEL_VERSION,
+        version = dict(id=version_id, code=code, name=name.strip(), forecast_start_year=start, model_version=MODEL_VERSION,
                        schema_version=SCHEMA_VERSION, created_at=created_at, parent_version_id=parent)
         return dict(id=version_id, version=version, results=results)
 
-    def delete(self, version_id):
+    def delete(self, version_id, *, code=CODE):
         with self.db.connection(write=True) as conn:
-            deleted = conn.execute(f'DELETE FROM {TABLE} WHERE id=?', (_identifier(version_id),))
+            deleted = conn.execute(f'DELETE FROM {TABLE} WHERE code=? AND id=?', (code, _identifier(version_id)))
             if deleted.rowcount != 1:
                 raise LookupError('版本不存在')
         return dict(deleted=version_id)

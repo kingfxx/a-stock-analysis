@@ -88,12 +88,13 @@ def get(self):
     self.send_error(404)
 
 def post(self):
-    path = urlparse(self.path).path
+    parsed = urlparse(self.path)
+    path = parsed.path
     if self._post_source_archive(path):
         return
     if self._post_shipping_forecast_save(path):
         return
-    if self._post_aluminum_forecast(path):
+    if self._post_aluminum_forecast(parsed):
         return
     if self._post_notes(path):
         return

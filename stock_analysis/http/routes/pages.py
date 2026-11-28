@@ -4,6 +4,7 @@ from __future__ import annotations
 from stock_analysis.http.assets import asset_path
 from urllib.parse import parse_qs
 from plotly.offline import get_plotlyjs
+from stock_analysis.domains.research.sectors.aluminum.forecast import COMPANIES
 from stock_analysis.http import rendering
 
 
@@ -70,8 +71,10 @@ class PagesRoutes:
         if parsed.path == "/":
             query = parse_qs(parsed.query)
             code = query.get("code", ["601919"])[0]
-            if query.get('tab') == ['aluminum-forecast'] and code == '601600':
-                body = asset_path('aluminum-forecast.html').read_bytes()
+            if query.get('tab') == ['aluminum-forecast'] and code in COMPANIES:
+                body = (asset_path('aluminum-forecast.html').read_text(encoding='utf-8')
+                        .replace('__COMPANY_CODE__', code)
+                        .replace('__COMPANY_NAME__', COMPANIES[code]).encode('utf-8'))
             elif query.get('tab')==['shipping-forecast'] and code=='601919':
                 body=(asset_path('shipping-forecast.html')).read_bytes()
             else:

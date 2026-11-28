@@ -3,21 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>中国铝业周期盈利分析</title>
+  <title>__COMPANY_NAME__周期盈利分析</title>
   <link rel="stylesheet" href="/aluminum-forecast.css">
   <script src="/datetime.js" defer></script>
   <script src="/plotly.min.js" defer></script>
   <script src="/dividend-forecast.js" defer></script>
   <script src="/aluminum-forecast.js" defer></script>
 </head>
-<body>
+<body data-code="__COMPANY_CODE__">
   <main class="shell">
     <header class="page-head">
       <div>
-        <a href="/?code=601600">← 企业经营趋势</a>
-        <h1>中国铝业周期盈利分析</h1>
+        <a href="/?code=__COMPANY_CODE__">← 企业经营趋势</a>
+        <h1>__COMPANY_NAME__周期盈利分析</h1>
       </div>
-      <span class="ticker">601600 · SH</span>
+      <nav class="company-selection" aria-label="切换公司">
+        <a class="ticker" data-company="601600" href="/?code=601600&amp;tab=aluminum-forecast">中国铝业 601600</a>
+        <a class="ticker" data-company="000807" href="/?code=000807&amp;tab=aluminum-forecast">云铝股份 000807</a>
+      </nav>
     </header>
     <section class="panel quote-panel" aria-labelledby="quote-heading">
       <div class="section-head">
@@ -45,7 +48,7 @@
         <p id="remaining-price-source" class="muted" hidden></p>
         <p id="evidence" class="muted"></p>
         <details>
-          <summary>历史敏感度测算依据</summary>
+          <summary>敏感度测算依据</summary>
           <div id="sensitivity"></div>
         </details>
         <details>
