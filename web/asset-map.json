@@ -1,4 +1,5 @@
 {
+  "stock-lookup.js": "features/stocks/stock-lookup.js",
   "ai-assessment.css": "features/research/assessment/ai-assessment.css",
   "ai-assessment.js": "features/research/assessment/ai-assessment.js",
   "ai-checklist.css": "features/research/assessment/ai-checklist.css",

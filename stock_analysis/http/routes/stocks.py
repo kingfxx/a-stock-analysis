@@ -17,6 +17,7 @@ from stock_analysis.domains.stocks.stock_library import StockLibrary
 from stock_analysis.domains.stocks.cached_charts import read as read_cached_chart
 from stock_analysis.domains.valuation.valuation_transport import compact_valuation
 from stock_analysis.domains.stocks.identity import stock_identity
+from stock_analysis.domains.stocks.stock_lookup import lookup_stocks
 from stock_analysis import application as app
 
 
@@ -28,8 +29,13 @@ class StocksRoutes:
         try:
             query = parse_qs(parsed.query, keep_blank_values=True)
             if query.get('lookup') == ['1']:
-                exchange, code = stock_identity(query.get('code', [''])[0])
-                has_data = app.data.has_stock_data(Database(app.settings.DATABASE_PATH), code)
+                db = Database(app.settings.DATABASE_PATH)
+                matches = lookup_stocks(db, query.get('code', [''])[0])
+                if len(matches) != 1:
+                    self._ai_reply({'candidates': matches[:20], 'more': len(matches) > 20})
+                    return True
+                exchange, code = matches[0]['exchange'], matches[0]['code']
+                has_data = app.data.has_stock_data(db, code)
                 result = {'code': code, 'has_stock_data': has_data}
                 if exchange == 'hk':
                     result['exchange'] = exchange

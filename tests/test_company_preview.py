@@ -269,6 +269,7 @@ def test_stock_lookup_uses_published_stock_data(preview_db, protocol_server, mon
     monkeypatch.setattr(Database, 'initialize', forbidden)
     monkeypatch.setattr(application.data, 'page_payload', forbidden)
     monkeypatch.setattr(application, 'stock_collections', forbidden)
+    monkeypatch.setattr('stock_analysis.domains.stocks.stock_search.generate_keys', forbidden)
 
     def lookup(code):
         return session.get(base + '/api/stock-collection', params={'code': code, 'lookup': '1'})
@@ -277,6 +278,10 @@ def test_stock_lookup_uses_published_stock_data(preview_db, protocol_server, mon
     assert lookup('300750').json() == {'code': '300750', 'has_stock_data': False}
     assert lookup('000001').json() == {'code': '000001', 'has_stock_data': False}
     assert lookup('').status_code == lookup('999999').status_code == 400
+    with preview_db.connection() as conn:
+        name = conn.execute('SELECT name FROM sw_memberships WHERE stock_code=? LIMIT 1', ('300750',)).fetchone()[0]
+    assert lookup(name).json() == {'code': '300750', 'has_stock_data': False}
+    assert lookup('没有这家测试公司').json() == {'candidates': [], 'more': False}
     assert preview_db.path.read_bytes() == before
 
     legacy = settings.CHIP_CACHE/'financing'/'000001.json'
@@ -293,3 +298,16 @@ def test_stock_lookup_uses_published_stock_data(preview_db, protocol_server, mon
     before = preview_db.path.read_bytes()
     assert lookup('300750').json() == {'code': '300750', 'has_stock_data': True}
     assert preview_db.path.read_bytes() == before
+
+
+def test_stock_name_lookup_keeps_ambiguous_markets_and_exact_names(preview_db):
+    from stock_analysis.domains.stocks.stock_lookup import lookup_stocks
+
+    preview_db.ensure_instrument('01919', '中远海控')
+    preview_db.ensure_instrument('601919', '中远海控')
+    preview_db.ensure_instrument('600026', '中远海能')
+    exact = lookup_stocks(preview_db, ' 中远海控 ')
+    assert {row['code'] for row in exact} == {'01919', '601919'}
+    assert {row['exchange'] for row in exact} == {'hk', 'sh'}
+    assert {row['code'] for row in lookup_stocks(preview_db, '中远海')} >= {'01919', '601919', '600026'}
+    assert lookup_stocks(preview_db, 'hk01919') == [{'exchange': 'hk', 'code': '01919'}]

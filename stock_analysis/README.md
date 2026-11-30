@@ -18,6 +18,7 @@
 | `collection/` | 公共运行控制、来源归档、预算、锁、限速、调度及已注册任务适配；publication_counts提供不含IO的发布计数，collection_progress只读汇总公共批次 |
 | `maintenance/` | 统计、备份恢复、空间整理和清理 |
 | `domains/stocks/` | 股票库、行情、公告、分红、筹码；data_service 负责个股加载和数据组装，source_parsers 负责离线解析，sync_support 提供共享同步状态与策略 |
+| `domains/stocks/stock_lookup.py` | 顶部名称／代码只读查询，名称来自本地股票库和最新申万成员，完整名称优先，返回明确候选 |
 | `domains/etfs/` | 场内 ETF 采集范围、行情交接、分红核对和事实发布。来源适配通过公共 RequestCollector，解析与存储独立 |
 | `domains/stocks/stock_search.py` / `stock_search_worker.py` | 股票全拼及首字母预生成；初始化批量补缺，名称写入同事务发布，pypinyin 仅在短命离线子进程加载；股票库读取只读持久字段 |
 | `domains/stocks/collection_operations.py` | 个股首次/手动/分组执行编排与轻量运行状态；复用事实服务及公共来源，不复制业务缓存 |
