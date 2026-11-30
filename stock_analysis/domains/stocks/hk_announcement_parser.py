@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
+from html import unescape
 
 SOURCE = 'hkexnews:title-search'
 VERSION = 'hkex_title_search_v1'
@@ -42,7 +43,8 @@ def filings(payload, code, start, end):
         return None
     result, seen = [], set()
     for row in records:
-        if code not in re.split(r'[\s,;]+', row['STOCK_CODE'].strip()):
+        codes = re.split(r'(?:[\s,;]|<br\s*/?>)+', unescape(row['STOCK_CODE']).strip(), flags=re.I)
+        if code not in codes:
             raise ValueError('披露易返回了不同证券的公告')
         key = row['NEWS_ID']
         instant = datetime.strptime(row['DATE_TIME'], '%d/%m/%Y %H:%M').replace(tzinfo=LOCAL)

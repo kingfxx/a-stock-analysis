@@ -59,7 +59,7 @@ def report_catalog(payload, code):
     return catalog
 
 
-def statement_page(payload, code, periods, page, size):
+def statement_page(payload, code, start, end, page, size):
     result = payload.get('result') or {}
     if payload.get('success') is not True or not isinstance(result.get('data'), list):
         raise ValueError('东财港股报表无有效分页')
@@ -69,9 +69,27 @@ def statement_page(payload, code, periods, page, size):
             or len(records) != min(size, count - (page - 1) * size)):
         raise ValueError('东财港股报表分页长度不符')
     for record in records:
-        if record['SECUCODE'] != code + '.HK' or _day(record['REPORT_DATE']) not in periods:
-            raise ValueError('东财港股报表证券或报告期不符')
+        if record['SECUCODE'] != code + '.HK':
+            raise ValueError('东财港股报表证券不符')
+        if not start <= _day(record['REPORT_DATE']) <= end:
+            raise ValueError('东财港股报表报告期超出请求范围')
     return count, pages, records
+
+
+def catalog_statement_records(records, catalog):
+    eligible, excluded = [], {}
+    seen = set()
+    for record in records:
+        period = _day(record['REPORT_DATE'])
+        key = period, record['STD_ITEM_CODE']
+        if key in seen:
+            raise ValueError('东财港股报表字段重复')
+        seen.add(key)
+        if period not in catalog:
+            excluded[period] = excluded.get(period, 0) + 1
+        else:
+            eligible.append(record)
+    return eligible, excluded
 
 
 def normalize_statements(records, kind, catalog):

@@ -14,12 +14,13 @@ import requests
 
 from stock_analysis.collection.collection import RequestCollector
 from stock_analysis.domains.financials.business_segment_service import BusinessSegmentService
-from stock_analysis.domains.financials.hk_statement_parser import CATALOG, REPORTS
+from stock_analysis.domains.financials.hk_statement_parser import CATALOG, REPORTS, catalog_statement_records, statement_page
 from stock_analysis.domains.financials.statements import read_statements
 from stock_analysis.domains.stocks.collection_operations import StockCollections
 from stock_analysis.domains.stocks.collection_schedules import configure
 from stock_analysis.domains.stocks.data_service import StockDataService
 from stock_analysis.domains.stocks.hk_dividend_parser import INTERFACE as DIVIDENDS
+from stock_analysis.domains.stocks.hk_announcement_parser import filings
 from stock_analysis.domains.stocks.stock_library import StockLibrary
 from stock_analysis.infrastructure.app_settings import AppSettings
 from stock_analysis.infrastructure import storage
@@ -132,6 +133,27 @@ def run(stock, **params):
     assert detail['status'] == 'complete', [(item['dataset'], item['status'], item.get('error'))
                                              for item in detail['items']]
     return detail
+
+
+def test_hk_financial_range_records_missing_catalog_separately():
+    covered = {'SECUCODE': '00883.HK', 'REPORT_DATE': '2011-12-31 00:00:00', 'STD_ITEM_CODE': '004025002'}
+    extra = {**covered, 'REPORT_DATE': '2011-09-30 00:00:00'}
+    start, end = '2011-06-30', '2011-12-31'
+    _, _, rows = statement_page(result([covered, extra]).json(), '00883', start, end, 1, 500)
+    assert catalog_statement_records(rows, {'2011-12-31': {}}) == ([covered], {'2011-09-30': 1})
+    with pytest.raises(ValueError, match='证券不符'):
+        statement_page(result([{**extra, 'SECUCODE': '80883.HK'}]).json(), '00883', start, end, 1, 500)
+    with pytest.raises(ValueError, match='超出请求范围'):
+        statement_page(result([extra]).json(), '00883', '2011-10-01', end, 1, 500)
+
+
+def test_hk_filing_accepts_dual_counter_code_as_exact_token():
+    row = dict(NEWS_ID='12389762', STOCK_CODE='00883<br/>80883', DATE_TIME='30/10/2026 18:00',
+               FILE_LINK='/listedco/report.pdf', TITLE='Third Quarterly Report of 2026', LONG_TEXT='Quarterly Report')
+    payload = dict(result=json.dumps([row]), recordCnt=1, loadedRecord=1, hasNextRow=False)
+    assert filings(payload, '00883', '2026-10-01', '2026-10-31')[0]['id'] == '12389762'
+    with pytest.raises(ValueError, match='不同证券'):
+        filings(payload, '00884', '2026-10-01', '2026-10-31')
 
 
 def test_hk_data_publishes_in_shared_tables(stock):

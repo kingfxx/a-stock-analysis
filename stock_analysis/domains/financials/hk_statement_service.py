@@ -4,7 +4,7 @@ import json
 
 from stock_analysis.collection.collection import parsed_source
 from stock_analysis.domains.financials.hk_statement_parser import (
-    CATALOG, REPORTS, SOURCE, VERSION, normalize_statements, report_catalog, statement_page,
+    CATALOG, REPORTS, SOURCE, VERSION, catalog_statement_records, normalize_statements, report_catalog, statement_page,
 )
 from stock_analysis.domains.stocks.collection_plan import selected
 from stock_analysis.domains.stocks.fact_revisions import retain_previous
@@ -68,11 +68,9 @@ def _collect_statement(db, collector, identity, code, kind, interface, full, cat
         params = {**base, 'filter': base['filter'] + bounds, 'reportName': interface,
                   'columns': 'ALL', 'sortColumns': 'REPORT_DATE,STD_ITEM_CODE',
                   'sortTypes': '-1,1', 'pageSize': PAGE_SIZE}
-        allowed_periods = set(periods)
-
         def read_page(page):
             return request({**params, 'pageNumber': page},
-                           lambda payload: statement_page(payload, code, allowed_periods, page, PAGE_SIZE))
+                           lambda payload: statement_page(payload, code, periods[0], periods[-1], page, PAGE_SIZE))
 
         first = read_page(1)
         if first[1] > 100:
@@ -85,8 +83,10 @@ def _collect_statement(db, collector, identity, code, kind, interface, full, cat
             records.extend(result[2])
         if first[1] > 1 and read_page(1) != first:
             raise ValueError('东财港股报表首页复核不一致')
-        reports = normalize_statements(records, kind, catalog)
-        if not reports or (saved.keys() & set(periods)) - reports.keys():
+        eligible, excluded = catalog_statement_records(records, catalog)
+        reports = normalize_statements(eligible, kind, catalog)
+        expected_saved = {period for period in saved if full or lower is None or period >= lower}
+        if not reports or expected_saved - reports.keys():
             raise ValueError('东财港股报表遗漏已有报告期')
         db.ensure_instrument(code, catalog[max(catalog)]['name'])
         rows = [{'period': period, 'raw_json': encoded(report)} for period, report in reports.items()]
@@ -104,7 +104,8 @@ def _collect_statement(db, collector, identity, code, kind, interface, full, cat
             return db.upsert_financial_reports(conn, key, run, rows)
 
         db.complete_sync(run, result, write, collection_batch_id=batch,
-                         batch_result={'actual_periods': sorted(reports), 'catalog_source_id': catalog_source_id})
+                         batch_result={'actual_periods': sorted(reports), 'catalog_source_id': catalog_source_id,
+                                       'periods_without_catalog': excluded})
         return catalog_snapshot
     except Exception as exc:
         for source in sources:
