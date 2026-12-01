@@ -30,6 +30,24 @@ class StockLibrary:
             group["codes"] = [row["code"] for row in members if row["group_id"] == group["id"]]
         return {"stocks": stocks, "groups": groups, "recent": recent, "selected_group": selected}
 
+    def stocks_for_group(self, key):
+        library = self.read()
+        stocks = library['stocks']
+        if key == 'all':
+            return stocks
+        if key == 'ungrouped':
+            grouped = {code for group in library['groups'] for code in group['codes']}
+            return [stock for stock in stocks if stock['code'] not in grouped]
+        if key == 'recent':
+            codes = library['recent']
+        else:
+            group = next((group for group in library['groups'] if f"group:{group['id']}" == key), None)
+            if group is None:
+                raise LookupError('分组已不存在，请重新打开「我的股票」')
+            codes = group['codes']
+        by_code = {stock['code']: stock for stock in stocks}
+        return [by_code[code] for code in codes if code in by_code]
+
     def is_unfollowed(self, code):
         with self.db.connection() as conn:
             return bool(conn.execute("SELECT 1 FROM stock_unfollowed u JOIN instruments i ON i.id=u.instrument_id "

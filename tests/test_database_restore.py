@@ -133,7 +133,8 @@ def test_http_restore_reloads_listener_and_protects_session(tmp_path,monkeypatch
     from stock_analysis.http import server
     db,backup,_=setup_db(tmp_path)
     monkeypatch.setattr(app.settings,'DATABASE_PATH',db.path)
-    for name in ('_SERVICES','_AI_SERVICES','_INDUSTRY_SERVICES','_MAINTENANCE_SERVICES','_PORTFOLIO_SERVICES','_DATA_LOCKS'):
+    for name in ('_SERVICES','_AI_SERVICES','_INDUSTRY_SERVICES','_MAINTENANCE_SERVICES',
+                 '_PORTFOLIO_SERVICES','_LOCAL_REFERENCE_SERVICES','_DATA_LOCKS'):
         monkeypatch.setattr(app.data if name in ('_SERVICES', '_DATA_LOCKS') else app, name, {})
     starts=[]
     def initialize(database,skip_legacy=False):

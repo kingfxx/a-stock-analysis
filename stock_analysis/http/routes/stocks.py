@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -82,6 +83,27 @@ class StocksRoutes:
             self._send_body(status, body, content_type)
             return True
         return False
+
+    def _get_stock_group_valuation(self, parsed):
+        if parsed.path != '/api/stock-group-valuation':
+            return False
+        try:
+            self._ai_host()
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            values = query.get('group', [])
+            if query.keys() != {'group'} or len(values) != 1 or not re.fullmatch(
+                    r'recent|all|ungrouped|group:[1-9][0-9]{0,18}', values[0]):
+                raise ValueError('请选择有效的股票分组')
+        except ValueError as exc:
+            self._ai_reply({'error': str(exc)}, 400)
+            return True
+        try:
+            self._ai_reply(app.group_valuation_reader()(values[0]))
+        except LookupError as exc:
+            self._ai_reply({'error': str(exc)}, 404)
+        except (OSError, StorageError, sqlite3.DatabaseError, ValueError) as exc:
+            self._ai_reply({'error': f'分组估值读取失败：{exc}'}, 503)
+        return True
 
     def _get_institution_forecast(self, parsed):
         status = 200

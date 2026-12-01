@@ -21,12 +21,13 @@ from stock_analysis.domains.portfolio.projected_snapshot import (
     book_view, build_book, quote_for_close, read_accounts, read_quotes,
 )
 from stock_analysis.domains.portfolio.reference import (
-    ETF_INDEXES, previous_market_day, read_etf_index_reference, read_hk_reference,
+    ETF_INDEXES, previous_market_day, read_etf_index_reference,
 )
 from stock_analysis.domains.portfolio.revaluation import (
     book_quotes, delete_revaluation, display_revaluation, load_saved_revaluation, previous_revaluation_closes, read_revaluation,
     revaluation_directory, saved_revaluation, save_revaluation,
 )
+from stock_analysis.domains.valuation.local_reference import read_equity_reference
 from stock_analysis.infrastructure.storage import utc_now
 
 
@@ -218,23 +219,20 @@ class Portfolio:
             yield db, lambda position, day: self._reference(db, position, day, revision)
 
     def _reference(self, db, position, day, revision):
-        code = position['code']
-        cache_key = (position['exchange'], code, day)
-        if position['asset_type'] == 'stock' and position['exchange'] in ('sh', 'sz'):
-            load = lambda: self.reference_reader(db, code, day)
-        elif position['asset_type'] == 'hong_kong' and position_included(position):
-            load = lambda: read_hk_reference(db, code, day)
-        elif position['asset_type'] == 'etf' and (index := ETF_INDEXES.get((position['exchange'], code))):
-            load = lambda: read_etf_index_reference(db, index, day)
-            if revision is not None:
-                index_revision = db.conn.execute(
-                    "SELECT revision FROM index_read_revisions WHERE scope='indices'").fetchone()[0]
-                cache_key += (index_revision,)
-        else:
+        exchange, code, asset_type = position['exchange'], position['code'], position['asset_type']
+        if ((asset_type == 'stock' and exchange in ('sh', 'sz'))
+                or (asset_type == 'hong_kong' and position_included(position))):
+            return read_equity_reference(db, exchange, code, day, stock_reader=self.reference_reader,
+                                         cache=self.reference_cache, revision=revision)
+        index = ETF_INDEXES.get((exchange, code)) if asset_type == 'etf' else None
+        if index is None:
             return None
         if revision is None:
-            return load()
-        return self.reference_cache.read(revision, cache_key, load)
+            return read_etf_index_reference(db, index, day)
+        index_revision = db.conn.execute(
+            "SELECT revision FROM index_read_revisions WHERE scope='indices'").fetchone()[0]
+        return self.reference_cache.read(revision, (exchange, code, day, index_revision),
+                                         lambda: read_etf_index_reference(db, index, day))
 
     @staticmethod
     def _load_snapshot(conn, entry):

@@ -50,8 +50,8 @@ class PagesRoutes:
 
     def _get_stock_picker_js(self, parsed):
         status = 200
-        if parsed.path == "/stock-picker.js":
-            body = (asset_path('stock-picker.js')).read_bytes()
+        if parsed.path in {"/stock-picker.js", "/stock-picker-valuation.js"}:
+            body = asset_path(parsed.path[1:]).read_bytes()
             content_type = "text/javascript; charset=utf-8"
             self._send_body(status, body, content_type)
             return True

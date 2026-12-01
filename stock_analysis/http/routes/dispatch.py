@@ -63,6 +63,8 @@ def get(self):
         return
     if self._get_stock_groups(parsed):
         return
+    if self._get_stock_group_valuation(parsed):
+        return
     if self._get_maintenance_unfollowed(parsed):
         return
     if self._get_maintenance_stock_cleanup(parsed):

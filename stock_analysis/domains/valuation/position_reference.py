@@ -37,7 +37,8 @@ def summarize_position_metric(rows, metric, as_of, *, observed, trading_dates=No
     }
 
 
-def summarize_position_valuation(saved, prices, dividends, as_of, *, include_dividend_yield=True):
+def summarize_position_valuation(saved, prices, dividends, as_of, *, include_dividend_yield=True,
+                                 observation_source=None, monthly_source=None):
     reference = {}
     trading_dates = [row['date'] for row in prices]
     observations = saved.get('observation_rows', [])
@@ -45,7 +46,15 @@ def summarize_position_valuation(saved, prices, dividends, as_of, *, include_div
     metrics = ('pe', 'pb', 'dividend_yield') if include_dividend_yield else ('pe', 'pb')
     for metric in metrics:
         observed = metric != 'dividend_yield' and bool(observations)
-        rows = (observations if observed else yield_rows if metric == 'dividend_yield' and yield_rows else
-                [{**row, 'date': row.get(f'{metric}_date') or row['date']} for row in saved.get('rows', [])])
-        reference[metric] = summarize_position_metric(rows, metric, as_of, observed=observed, trading_dates=trading_dates)
+        if observed:
+            rows, source = observations, observation_source
+        elif metric == 'dividend_yield' and yield_rows:
+            rows, source = yield_rows, '本地已实施分红 · 未复权收盘价'
+        else:
+            rows = [{**row, 'date': row.get(f'{metric}_date') or row['date']} for row in saved.get('rows', [])]
+            source = monthly_source
+        summary = summarize_position_metric(rows, metric, as_of, observed=observed, trading_dates=trading_dates)
+        if source and summary['value'] is not None:
+            summary['source'] = source
+        reference[metric] = summary
     return reference

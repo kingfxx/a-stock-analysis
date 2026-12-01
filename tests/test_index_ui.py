@@ -255,10 +255,73 @@ def test_browser_index_sidebar_restores_shared_stock_picker(index_server):
             assert page.locator('#cached-search').is_visible()
             assert page.locator('#stock-groups').inner_text().find('全部股票')>=0
             page.locator('#stock-groups .stock-group-row button').nth(1).click()
-            assert '浦发银行' in page.locator('#cached-list').inner_text()
+            playwright.expect(page.locator('#cached-list')).to_contain_text('浦发银行')
             assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')
             assert not errors
         finally:browser.close()
+
+
+def test_browser_group_valuation_is_on_demand_and_preserves_stock_typography(index_server):
+    from stock_analysis.domains.stocks.stock_library import StockLibrary
+
+    playwright = pytest.importorskip('playwright.sync_api')
+    base, _, database = index_server
+    for code, name in [('600000', '浦发银行'), ('601919', '中远海控'), ('01919', '中远海控')]:
+        database.ensure_instrument(code, name)
+    library = StockLibrary(database)
+    group_id = library.change({'action': 'create', 'name': '关注'})['groups'][0]['id']
+    group = f'group:{group_id}'
+    library.change({'action': 'membership', 'id': group_id, 'codes': ['601919', '600000', '01919'], 'add': True})
+    library.change({'action': 'select', 'group': 'all'})
+    with playwright.sync_playwright() as runtime:
+        browser = runtime.chromium.launch(channel='msedge', headless=True)
+        try:
+            page = browser.new_page(viewport={'width': 390, 'height': 844})
+            page.add_init_script("""(() => {
+                const fetchNative = window.fetch.bind(window);
+                window.valuationReads = [];
+                window.fetch = (url, options) => {
+                    if (!url.startsWith('/api/stock-group-valuation?')) return fetchNative(url, options);
+                    const group = new URL(url, location.href).searchParams.get('group');
+                    window.valuationReads.push(group);
+                    const make = (exchange, code, percentile) => ({exchange, code, valuation: {
+                        pe: {value: 12, years: percentile == null ? null : 5, percentile, date: '2026-11-30'}
+                    }});
+                    const response = new Response(JSON.stringify({rows: group === 'all' ? [] : [
+                        make('sh', '601919', 70), make('sh', '600000', 10), make('hk', '01919', null)
+                    ]}));
+                    if (group === 'all') return new Promise(resolve => { window.finishOld = () => resolve(response); });
+                    return Promise.resolve(response);
+                };
+            })();""")
+            page.goto(base + '/indices', wait_until='networkidle')
+            page.locator('#cached-picker summary').click()
+            ordinary_label = page.locator('#cached-list .stock-name').filter(has_text='601919')
+            font = '(node) => ["fontFamily","fontSize","fontWeight","lineHeight"].map(key => getComputedStyle(node)[key])'
+            original_font = ordinary_label.evaluate(font)
+            assert page.evaluate('valuationReads') == []
+            page.get_by_role('button', name='组内估值').click()
+            playwright.expect(page.get_by_text('正在读取本地估值…')).to_be_visible()
+            page.locator('#stock-groups').get_by_role('button', name='关注 3').click()
+            rows = page.locator('#stock-valuation-list tbody tr')
+            playwright.expect(rows).to_have_count(3)
+            assert page.evaluate('valuationReads') == ['all', group]
+            page.evaluate('finishOld()')
+            page.locator('[data-sort="pe"]').click()
+            playwright.expect(rows.first).to_contain_text('浦发银行')
+            playwright.expect(rows.last).to_contain_text('01919')
+            page.locator('[data-sort="pe"]').click()
+            playwright.expect(rows.first).to_contain_text('601919')
+            assert rows.first.locator('.stock-name').evaluate(font) == original_font
+            page.locator('#cached-search').fill('浦发')
+            playwright.expect(rows).to_have_count(1)
+            assert page.evaluate('valuationReads') == ['all', group]
+            assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+            page.get_by_role('button', name='返回选股').click()
+            playwright.expect(page.locator('#cached-list .stock-picker-stock')).to_have_count(3)
+            assert page.evaluate('valuationReads') == ['all', group]
+        finally:
+            browser.close()
 
 
 def test_index_views_match_stock_rules_and_preserve_raw_values():

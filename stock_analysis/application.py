@@ -35,20 +35,42 @@ _ALUMINUM_SERVICES = {}
 
 _PORTFOLIO_SERVICES = {}
 
+_LOCAL_REFERENCE_SERVICES = {}
+
 LOCAL_SESSION_TOKEN = secrets.token_urlsafe(32)
 
+
+def _local_references(key):
+    """Assemble the shared reader and cache while the caller holds the service lock."""
+    from stock_analysis.domains.valuation.local_reference import LocalReferenceCache, read_stock_reference
+
+    if key not in _LOCAL_REFERENCE_SERVICES:
+        reader = partial(read_stock_reference, cache=settings.CACHE, valuation_cache=settings.VALUATION_CACHE)
+        _LOCAL_REFERENCE_SERVICES[key] = (reader, LocalReferenceCache())
+    return _LOCAL_REFERENCE_SERVICES[key]
+
+
 def portfolio_service():
-    from stock_analysis.domains.portfolio.reference import PortfolioReferenceCache, read_stock_reference
     from stock_analysis.domains.portfolio.service import Portfolio
 
     with _SERVICE_LOCK:
         key = Path(settings.DATABASE_PATH).resolve()
         if key not in _PORTFOLIO_SERVICES:
             db = Database(key)
-            reference = partial(read_stock_reference, cache=settings.CACHE, valuation_cache=settings.VALUATION_CACHE)
+            reference, cache = _local_references(key)
             _PORTFOLIO_SERVICES[key] = Portfolio(db, db.path.parent / 'portfolio_sources', reference,
-                                                 reference_cache=PortfolioReferenceCache())
+                                                 reference_cache=cache)
         return _PORTFOLIO_SERVICES[key]
+
+
+def group_valuation_reader():
+    from stock_analysis.domains.stocks.group_valuation import read_group_valuation
+
+    with _SERVICE_LOCK:
+        key = Path(settings.DATABASE_PATH).resolve()
+        reader, cache = _local_references(key)
+        return partial(read_group_valuation, Database(key), stock_reader=reader, cache=cache)
+
 
 def aluminum_forecast():
     from stock_analysis.domains.research.sectors.aluminum.forecast import AluminumForecast
@@ -140,13 +162,14 @@ def _clear_runtime_services():
         data._DATA_LOCKS.clear()
         _ALUMINUM_SERVICES.clear()
         _PORTFOLIO_SERVICES.clear()
+        _LOCAL_REFERENCE_SERVICES.clear()
 
 
 def _expire_idle_caches(server):
     """Expire existing owners, then reclaim process heaps during verified idle time."""
     with _SERVICE_LOCK:
         owners = [*_INDUSTRY_SERVICES.values(), *_MAINTENANCE_SERVICES.values(), *_ALUMINUM_SERVICES.values()]
-        owners.extend(service.reference_cache for service in _PORTFOLIO_SERVICES.values())
+        owners.extend(cache for _, cache in _LOCAL_REFERENCE_SERVICES.values())
         index_reader = getattr(server, 'index_reader', None)
         if index_reader is not None:
             owners.append(index_reader)

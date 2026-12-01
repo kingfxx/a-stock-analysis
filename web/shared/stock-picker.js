@@ -2,6 +2,9 @@
 window.initStockPicker = function (state) {
   const get = id => document.getElementById(id);
   const picker = get('cached-picker'), search = get('cached-search'), list = get('cached-list');
+  const valuationList = get('stock-valuation-list'), valuationToggle = get('stock-valuation-toggle');
+  const valuation = window.createStockPickerValuation(valuationList, stockButton);
+  let valuing = false;
   let library = state.stock_library || {}, managing = false, busy = false, visited = false, revision = 0;
   let selected = library.selected_group || 'recent', target = '', checked = new Set(), drag = null, dragClickUntil = 0;
   const fixed = [{key:'recent',name:'最近查看'}, {key:'all',name:'全部股票'}, {key:'ungrouped',name:'未分组'}];
@@ -18,7 +21,8 @@ window.initStockPicker = function (state) {
   }
   function results() {
     const query = search.value.trim().toLowerCase();
-    return query ? stocks().filter(stock => (stock.search || stock.code + ' ' + (stock.name || '')).toLowerCase().includes(query)) : groupStocks(selected);
+    const candidates = valuing || !query ? groupStocks(selected) : stocks();
+    return query ? candidates.filter(stock => (stock.search || stock.code + ' ' + (stock.name || '')).toLowerCase().includes(query)) : candidates;
   }
   function message(text) { get('stock-picker-message').textContent = text; }
   function positionMenu() {
@@ -53,6 +57,31 @@ window.initStockPicker = function (state) {
   function button(text, action, disabled = false) {
     const node = document.createElement('button'); node.type = 'button'; node.textContent = text;
     node.disabled = busy || disabled; node.addEventListener('click', action); return node;
+  }
+  function stockIdentity(stock) {
+    const text = document.createElement('span'); text.className = 'stock-name';
+    text.textContent = (stock.name || '名称暂缺') + ' · ' + stock.code + (stock.exchange ? (stock.exchange==='hk' ? ' · 港股' : ' · A 股') : '');
+    return text;
+  }
+  function stockButton(stock) {
+    const node = button('', () => choose(stock.code));
+    node.className = 'stock-picker-stock';
+    node.append(stockIdentity(stock));
+    return node;
+  }
+  function setValuation(active) {
+    valuing = active;
+    if (!active) valuation.reset();
+    picker.classList.toggle('stock-picker-valuing', active);
+    valuationToggle.setAttribute('aria-pressed', String(active));
+    valuationToggle.textContent = active ? '返回选股' : '组内估值';
+    const scope = active ? '筛选当前组' : '搜索全部股票';
+    search.placeholder = scope + '：代码、名称或拼音首字母';
+    search.setAttribute('aria-label', search.placeholder);
+    search.value = '';
+    get('stock-picker-hint').textContent = active ? '历史分位基于各股票自身历史' : '搜索覆盖全部分组';
+    list.hidden = active;
+    valuationList.hidden = !active;
   }
   function stopDrag() {
     const current = drag;
@@ -126,20 +155,24 @@ window.initStockPicker = function (state) {
     list.replaceChildren();
     const matched = results();
     const orderedGroup = managing && !search.value.trim() && groups().find(group => selected === 'group:' + group.id);
-    get('stock-results-label').textContent = (search.value.trim() ? '搜索全部股票' : entries().find(entry => entry.key === selected)?.name || '全部股票') + ' · ' + matched.length + ' 只' + (orderedGroup ? ' · 拖动 ⠿ 调整顺序' : '');
+    get('stock-results-label').textContent = (!valuing && search.value.trim() ? '搜索全部股票' : entries().find(entry => entry.key === selected)?.name || '全部股票') + ' · ' + matched.length + ' 只' + (orderedGroup ? ' · 拖动 ⠿ 调整顺序' : '');
+    if (valuing) {
+      if (picker.open) valuation.show(selected, groupStocks(selected), matched, busy);
+      return;
+    }
     for (const stock of matched) {
-      const node = managing ? document.createElement('label') : button('', () => choose(stock.code));
+      const node = managing ? document.createElement('label') : stockButton(stock);
+      const text = managing ? stockIdentity(stock) : node.firstElementChild;
       if (managing) {
         node.className = 'stock-check-row';
         const input = document.createElement('input'); input.type = 'checkbox'; input.checked = checked.has(stock.code); input.disabled = busy;
         input.addEventListener('change', () => { if(input.checked)checked.add(stock.code);else checked.delete(stock.code);updateCount(); });
         node.appendChild(input);
       }
-      const text = document.createElement('span'); text.className = 'stock-name';
-      text.textContent = (stock.name || '名称暂缺') + ' · ' + stock.code + (stock.exchange ? (stock.exchange==='hk' ? ' · 港股' : ' · A 股') : '');
       const tags = document.createElement('span'); tags.className = 'stock-tags';
       tags.textContent = (stock.code === state.code ? '当前查看 · ' : '') + (memberGroups(stock.code).map(group => group.name).join(' / ') || '未分组');
-      text.appendChild(tags); node.appendChild(text);
+      text.appendChild(tags);
+      if (managing) node.appendChild(text);
       if (orderedGroup) {
         const row = document.createElement('div'); row.className = 'stock-member-row'; row.dataset.stockCode=stock.code;
         const handle = button('⠿', () => {}, orderedGroup.codes.length<2);
@@ -176,13 +209,18 @@ window.initStockPicker = function (state) {
     get('stock-group-edit').hidden = !managing; get('stock-group-target').hidden = !managing; get('stock-batch').hidden = !managing;
     get('stock-manage').textContent = managing ? '完成' : '管理分组';
     get('stock-manage').disabled = busy;
+    valuationToggle.hidden = managing;
+    valuationToggle.disabled = busy;
     const nav = get('stock-groups'); nav.replaceChildren();
     for (const entry of entries()) {
       const row = document.createElement('div'); row.className = 'stock-group-row';
       const selectButton = button(entry.name + ' ' + groupStocks(entry.key).length, async () => {
-        search.value = ''; const old = selected; selected = entry.key;
+        search.value = ''; const old = selected;
+        if (valuing) {
+          if (entry.key !== selected) valuation.clear();
+        } else selected = entry.key;
         if(entry.key.startsWith('group:'))target=entry.key.slice(6);
-        if(!await change({action:'select',group:entry.key})){selected=old;render();}
+        if (!await change({action:'select',group:entry.key})) {selected=old;render();}
       });
       selectButton.setAttribute('aria-pressed', String(entry.key === selected)); row.appendChild(selectButton);
       if (managing && entry.key.startsWith('group:')) {
@@ -202,7 +240,11 @@ window.initStockPicker = function (state) {
     for (const id of ['stock-group-rename','stock-group-delete','stock-group-add','stock-group-remove']) get(id).disabled=busy || !target;
     renderList(); positionMenu();
   }
-  get('stock-manage').addEventListener('click', () => {managing=!managing;checked.clear();message('');render();});
+  valuationToggle.addEventListener('click', () => {setValuation(!valuing);renderList();positionMenu();});
+  get('stock-manage').addEventListener('click', () => {
+    if (valuing) setValuation(false);
+    managing=!managing;checked.clear();message('');render();
+  });
   get('stock-target-group').addEventListener('change', event => {target=event.target.value;});
   get('stock-group-create').addEventListener('click', async () => {
     if(await change({action:'create',name:get('stock-group-name').value})){target=String(groups().at(-1).id);get('stock-group-name').value='';render();}
@@ -227,18 +269,26 @@ window.initStockPicker = function (state) {
   get('stock-select-results').addEventListener('click', () => {results().forEach(stock=>checked.add(stock.code));renderList();});
   search.addEventListener('input', renderList);
   search.addEventListener('keydown', event => {
-    if(event.key==='Enter' && !managing && results()[0]){event.preventDefault();choose(results()[0].code);}
-    if(event.key==='ArrowDown'){event.preventDefault();list.querySelector('button,input')?.focus();}
+    if (event.key === 'Enter' && !managing) {
+      const first = (valuing ? valuationList : list).querySelector('.stock-picker-stock:not(:disabled)');
+      if (first) { event.preventDefault(); first.click(); }
+    }
+    if(event.key==='ArrowDown'){event.preventDefault();(valuing ? valuationList : list).querySelector('button,input')?.focus();}
   });
   list.addEventListener('keydown', event => {
     if(!['ArrowDown','ArrowUp'].includes(event.key))return;
     const nodes=[...list.querySelectorAll('button,input')],index=nodes.indexOf(document.activeElement);
     event.preventDefault();nodes[index+(event.key==='ArrowDown'?1:-1)]?.focus();
   });
-  picker.addEventListener('toggle', () => {if(picker.open){search.value='';renderList();positionMenu();search.focus();}});
+  picker.addEventListener('toggle', () => {
+    if (picker.open) {search.value='';renderList();positionMenu();search.focus();}
+    else if (valuing) setValuation(false);
+  });
   window.addEventListener('resize', positionMenu);
   window.addEventListener('scroll', positionMenu, {passive:true});
-  document.addEventListener('click', event => {if(picker.open && !picker.contains(event.target) && !busy)picker.open=false;});
+  document.addEventListener('click', event => {
+    if (picker.open && !event.composedPath().includes(picker) && !busy) picker.open = false;
+  });
   document.addEventListener('keydown', event => {if(event.key==='Escape' && drag){event.preventDefault();stopDrag();return;}if(event.key==='Escape' && picker.open){picker.open=false;get('stock-picker-summary').focus();}});
   render();
   window.addEventListener('stock-library-updated', event => {

@@ -13,10 +13,17 @@
       </div>
       <div class="stock-picker-body">
         <nav id="stock-groups" class="stock-groups" aria-label="股票分组"></nav>
-        <div><div id="stock-results-label" aria-live="polite"></div><div id="cached-list" class="cached-list" aria-label="股票列表"></div></div>
+        <div class="stock-picker-results">
+          <div class="stock-results-toolbar">
+            <div id="stock-results-label" aria-live="polite"></div>
+            <button id="stock-valuation-toggle" type="button" aria-controls="stock-valuation-list" aria-pressed="false">组内估值</button>
+          </div>
+          <div id="cached-list" class="cached-list" aria-label="股票列表"></div>
+          <div id="stock-valuation-list" class="stock-valuation-list" hidden></div>
+        </div>
       </div>
       <div id="stock-batch" class="stock-batch" hidden><span id="stock-selected-count">0 只已选</span><button type="button" id="stock-select-results">选择结果</button><button type="button" id="stock-group-add">加入所选组</button><button type="button" id="stock-group-remove">移出当前管理组</button><button type="button" id="stock-unfollow">取消关注</button></div>
-      <div class="stock-picker-footer"><span>搜索覆盖全部分组</span><button id="stock-manage" type="button">管理分组</button></div>
+      <div class="stock-picker-footer"><span id="stock-picker-hint">搜索覆盖全部分组</span><button id="stock-manage" type="button">管理分组</button></div>
       <p id="stock-picker-message" role="status" aria-live="polite"></p>
     </div>
   </details>

@@ -38,6 +38,8 @@
 | `collection/execution_context.py` | 组合采集执行中的父任务元数据与取消回调，作用域退出自动恢复 |
 | `domains/financials/` | 财务周期、报表、指标与主营构成；payloads 组装财务视图数据 |
 | `domains/valuation/` | 估值、DCF、股息预测；纯计算在 calculations，视图数据组装在 payloads |
+| `domains/valuation/local_reference.py` | 持仓与组内估值共享证券本地参考读取、事实版本校验及有界缓存 |
+| `domains/stocks/group_valuation.py` | 在一致的只读快照中解析可见组成员并投影估值摘要 |
 | `domains/valuation/institution_forecast_parser.py` | 标准库 HTML 表格纯解析与机构净利润预测校验，无 pandas、网络或存储依赖；请求仍由 institution_forecast 复用公共采集 |
 | `domains/indices/` | 指数定义、采集、查询、行情与编码 |
 | `domains/indices/sina_index_collection.py` · `sina_index_parser.py` | 创业板50新浪日线采集与历史文件、收盘快照解析 |

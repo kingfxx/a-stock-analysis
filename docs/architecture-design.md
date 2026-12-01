@@ -70,6 +70,8 @@ PS(TTM)、ROIC、ROE、自由现金流、分红率、股息率及分位统计并
 | [stock_analysis/domains/financials/fundamental_service.py](../stock_analysis/domains/financials/fundamental_service.py) | 新浪三表独立窗口/全量同步、旧缓存与手工覆盖合并、原始事实读取。 |
 | [stock_analysis/domains/stocks/dividend_service.py](../stock_analysis/domains/stocks/dividend_service.py) | 分红公告/除权窗口、未完成预案复查、事件身份与已实施现金查询。 |
 | [stock_analysis/domains/valuation/valuation_service.py](../stock_analysis/domains/valuation/valuation_service.py) | 百度多窗口观察、行业快照、旧月度兼容快照与覆盖元数据。 |
+| [stock_analysis/domains/valuation/local_reference.py](../stock_analysis/domains/valuation/local_reference.py) | 本地证券参考读法与版本缓存，由应用按数据库路径组装，持仓和组内估值共同使用。 |
+| [stock_analysis/domains/stocks/group_valuation.py](../stock_analysis/domains/stocks/group_valuation.py) | 由股票 GET 路由调用，在同一 SQLite 只读快照中取分组成员和共享估值摘要。 |
 | [stock_analysis/domains/stocks/price_projection.py](../stock_analysis/domains/stocks/price_projection.py) | 财务、估值和筹码图表的共享价格日期匹配。 |
 | [stock_analysis/domains/stocks/chips.py](../stock_analysis/domains/stocks/chips.py) | 筹码数据适配、完整分页检查、股东人数价格快照匹配、融资一年窗口和历史覆盖保护。 |
 | [stock_analysis/infrastructure/network.py](../stock_analysis/infrastructure/network.py) | 统一数据源 Session，默认直连，可通过 `DASHBOARD_USE_SYSTEM_PROXY=1` 启用系统／环境代理。 |

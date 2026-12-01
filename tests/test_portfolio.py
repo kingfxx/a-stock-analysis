@@ -26,7 +26,7 @@ from stock_analysis.domains.portfolio.performance import (
     sum_domestic_performance,
 )
 from stock_analysis.domains.portfolio.performance_events import reconcile_etf_dividends
-from stock_analysis.domains.portfolio.reference import PortfolioReferenceCache
+from stock_analysis.domains.valuation.local_reference import LocalReferenceCache
 from stock_analysis.domains.portfolio.service import ImportConflict, Portfolio
 from stock_analysis.domains.stocks.stock_library import StockLibrary
 from stock_analysis.http.server import Handler, ThreadingHTTPServer
@@ -100,7 +100,7 @@ def test_etf_snapshot_uses_index_valuation_as_of_and_updates_after_revision(isol
             dict(pb, frequency='monthly', observation_date='2025-11-20', pe_rolling=None, pb=1.3),
             dict(pb, frequency='monthly', observation_date='2025-11-28', pe_rolling=None, pb=1.9),
         ])
-    isolated.reference_cache = PortfolioReferenceCache()
+    isolated.reference_cache = LocalReferenceCache()
 
     def etf_position():
         return next(row for row in isolated.snapshot(snapshot_id)['positions'] if row['asset_type'] == 'etf')
@@ -140,7 +140,7 @@ def test_snapshot_reuses_local_reference_until_idle_or_market_data_changes(isola
         value = reader.valuation_observations(identity, key.source, 'pe')[0]['value']
         return {'valuation': {'pe': {'value': value}}}
 
-    cache = PortfolioReferenceCache(clock=lambda: now[0])
+    cache = LocalReferenceCache(clock=lambda: now[0])
     store = Portfolio(isolated.db, isolated.source_root, reference, reference_cache=cache)
 
     def local_reference():
@@ -708,7 +708,7 @@ def test_portfolio_reference_revision_upgrade_from_60(tmp_path, monkeypatch):
         patch.setattr(storage, 'MIGRATIONS', tuple(row for row in storage.MIGRATIONS if row[0] <= 60))
         assert db.initialize()['schema_version'] == 60
         identity = db.ensure_instrument('000001')
-    assert db.initialize()['schema_version'] == 61
+    assert db.initialize()['schema_version'] == storage.MIGRATIONS[-1][0]
     with db.connection() as conn:
         assert conn.execute('SELECT id FROM instruments WHERE code=?', ('000001',)).fetchone()[0] == identity
         assert conn.execute('SELECT revision FROM portfolio_reference_revision').fetchone()[0] == 0

@@ -27,6 +27,25 @@ button.industry-navigation:active:not(:disabled),a.industry-navigation:active{ba
 button.industry-navigation:focus-visible,a.industry-navigation:focus-visible{outline:2px solid #78d7e5;outline-offset:3px}
 .stock-sidebar .cached-picker[open] summary{border-color:var(--cyan)}
 .stock-sidebar .cached-menu{left:0;right:auto;max-height:calc(100dvh - 220px)}
+.stock-sidebar .stock-picker-valuing .cached-menu{width:min(900px,calc(100vw - 24px))}
+.stock-picker-results{min-width:0}
+.stock-results-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.stock-sidebar .cached-menu #stock-valuation-toggle{border:1px solid #49616b;border-radius:6px;padding:4px 8px;font-size:12px;white-space:nowrap}
+.stock-sidebar .cached-menu #stock-valuation-toggle[aria-pressed="true"]{background:#355363}
+.stock-sidebar .cached-menu .stock-picker-stock{font:500 var(--research-input-size)/1.55 var(--research-font-family);text-align:left}
+.stock-valuation-list{max-height:360px;overflow:auto;margin-top:6px}
+.stock-valuation-list p{margin:7px 9px;color:var(--muted);font-size:var(--research-detail-size)}
+.stock-valuation-list .stock-valuation-table{width:100%;min-width:540px;border-collapse:collapse;font:inherit}
+.stock-valuation-table thead{position:sticky;top:0;background:#17232a;z-index:1}
+.stock-valuation-list .stock-valuation-table :is(th,td){border-bottom:1px solid var(--line);padding:8px;text-align:left;white-space:normal;min-width:0}
+.stock-valuation-list .stock-valuation-table th{font-weight:var(--research-table-header-weight)}
+.stock-valuation-table thead th:first-child{width:29%}
+.stock-sidebar .cached-menu .stock-valuation-table button{border:0;padding:4px;background:transparent}
+.stock-sidebar .cached-menu .stock-valuation-table button:hover{background:#355363}
+.stock-sidebar .cached-menu .stock-valuation-table th[aria-sort] button{color:var(--cyan)}
+.stock-valuation-value{display:block;font-weight:var(--research-emphasis-weight);font-variant-numeric:tabular-nums}
+.stock-valuation-muted{display:block;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.stock-valuation-position{display:inline-block;margin-inline-start:5px;white-space:nowrap}
 .metric-mode-group{display:inline-flex;border:1px solid #4b616d;border-radius:6px;overflow:hidden}
 .metric-mode{padding:4px 9px;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:12px}
 .metric-mode + .metric-mode{border-left:1px solid #4b616d}
