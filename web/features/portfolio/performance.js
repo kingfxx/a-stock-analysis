@@ -477,8 +477,8 @@
     const useRate = $('performance-chart-metric').value === 'rate';
     $('performance-benchmark-row').hidden = !useRate;
     const kind = $('performance-range').value;
-    let start = `${data.year}-01-01`;
     let end = data.as_of;
+    let start = `${end.slice(0, 4)}-01-01`;
     $('performance-dates').hidden = kind !== 'custom';
     $('performance-year-control').hidden = kind !== 'by-year';
     if (kind === 'month') start = `${data.as_of.slice(0, 7)}-01`;
