@@ -8,9 +8,10 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from stock_analysis.collection.collection import (
-    Cancelled, RequestCollector, encoded, finish_batch, parsed_source, read_source,
+    Cancelled, RequestCollector, encoded, finish_batch, parsed_source,
 )
 from stock_analysis.domains.indices.index_price_codec import decode_day
+from stock_analysis.domains.market.trading_calendar import prepare_calendar
 from stock_analysis.infrastructure.storage import instance_lock, utc_now
 from . import parsers, sources, storage
 
@@ -80,23 +81,6 @@ def market_days(conn):
         AND s.frequency='daily' AND p.close IS NOT NULL ORDER BY p.observation_date
     """)
     return {decode_day(row[0]) for row in rows}
-
-
-def cached_market_days(db, conn):
-    local = market_days(conn)
-    evidence = conn.execute("""
-        SELECT id FROM collection_sources WHERE dataset='index.calendar' AND parse_status='complete'
-        AND file_path IS NOT NULL ORDER BY obtained_at DESC,id DESC LIMIT 1
-    """).fetchone()
-    if evidence:
-        try:
-            raw,_ = read_source(db,evidence[0])
-            archived = sources.decode_calendar(raw.decode('utf-8-sig'))
-            if len(archived)>=1000:
-                return local | archived
-        except (ValueError,OSError):
-            pass
-    return local
 
 
 def has_result(conn, identity, dataset, kind=None, provider=None):
@@ -317,13 +301,22 @@ def _run_locked(db, ref, collector_factory, get_data):
         """,(utc_now(),ref,TASK_KEY)).rowcount:
             raise ValueError('ETF 任务不可领取')
         batches = conn.execute('SELECT * FROM collection_batches WHERE operation_id=? ORDER BY sequence,id',(ref,)).fetchall()
-    with db.connection() as conn:
-        days = cached_market_days(db,conn) if any(batch['dataset']=='etf.prices' for batch in batches) else set()
     collector = collector_factory(db,cancelled=check_cancelled)
     failed_identities, failed_increments = set(),set()
     errors, notices = [],[]
     status = 'complete'
     try:
+        days, calendar_source = set(), None
+        if any(batch['dataset']=='etf.prices' for batch in batches):
+            with db.connection() as conn:
+                days = market_days(conn)
+            try:
+                saved, calendar_source = prepare_calendar(db)
+                days.update(saved)
+            except (ValueError, OSError):
+                pass
+            if calendar_source is None:
+                notices.append('缺少可用的完整交易日历，未核实区间覆盖待核。可通过指数估值与行情采集准备日历。')
         for batch in batches:
             collector.check_cancelled()
             scope = json.loads(batch['scope_json'])
@@ -374,6 +367,7 @@ def _run_locked(db, ref, collector_factory, get_data):
                         observations,coverage = prepare_prices(conn,batch,scope,records,days)
                         written = storage.save_prices(conn,batch,scope,observations,source_id)
                         result = dict(published=written,returned=len(records),row_count=len(observations),
+                            calendar_source_id=calendar_source,
                             first_date=min(observations,default=None),last_date=max(observations,default=None),
                             field_counts={key:sum(row[key] is not None for row in observations.values()) for key in parsers.PRICE_FIELDS})
                         if kind=='handoff':

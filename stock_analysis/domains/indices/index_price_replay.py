@@ -6,9 +6,11 @@ import re
 from uuid import uuid4
 
 from stock_analysis.collection.collection import begin_batch, encoded, atomic_write, read_source, finish_batch, Cancelled
-from stock_analysis.domains.indices.index_collection import IndexCollector, publish_segment, start_operation
+from stock_analysis.domains.indices.index_collection import publish_segment, start_operation
 from stock_analysis.domains.indices.index_prices import parse_prices, version_for
 from stock_analysis.domains.indices.index_repository import catalog
+from stock_analysis.domains.market.sina_klc import history_decoder
+from stock_analysis.domains.market.trading_calendar import decode_sina_calendar
 from stock_analysis.infrastructure.storage import Database, DEFAULT_DATABASE, instance_lock, utc_now
 
 DATASETS={
@@ -55,11 +57,9 @@ def replay(db, *, start='2016-10-11', end='2026-10-09', report_path=None):
             if not cal:
                 raise ValueError('没有已归档交易日历，不自动联网')
             raw,_=read_source(db,cal[0])
-            calendar=IndexCollector.decode_calendar(None,raw.decode('utf-8'))
+            calendar=decode_sina_calendar(raw.decode('utf-8-sig'))
             report['calendar_source_id']=cal[0]
-            from py_mini_racer import MiniRacer
-            js=MiniRacer()
-            js.eval((Path(__file__).parent/'resources/sina_index_history.js').read_text(encoding='utf-8'))
+            js=history_decoder()
             for original_batch in batches:
                 check_cancelled()
                 original_id=original_batch['id']

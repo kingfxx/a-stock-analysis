@@ -22,11 +22,12 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from stock_analysis.collection.collection import (Cancelled, ProviderBlocked, RequestCollector, archive_source, atomic_write,
-                         begin_batch, digest, encoded, finish_batch, parsed_source, read_source)
+                         begin_batch, digest, encoded, finish_batch, parsed_source)
 from stock_analysis.domains.indices.index_definitions import BOARD_CODES, CS_CODES, CS_CANDIDATES, DEFINITIONS, LG_CODES, METRICS, STRATEGY_CODES, canonical
 from stock_analysis.domains.indices.index_repository import catalog, publish
 from stock_analysis.domains.indices.index_prices import parse_prices, publish_prices, price_coverage
 from stock_analysis.domains.indices import sina_index_collection
+from stock_analysis.domains.market.trading_calendar import decode_sina_calendar, prepare_calendar, publish_calendar
 from stock_analysis.infrastructure.storage import DEFAULT_DATABASE, Database, instance_lock, utc_now
 
 CS_HISTORY='https://www.csindex.com.cn/csindex-home/perf/index-perf'
@@ -358,6 +359,7 @@ class IndexCollector:
         from stock_analysis.domains.industries.industry_sources import SWAdapter
         self.http.session.mount('https://www.swsresearch.com/',SWAdapter())
         self.trading_days=set()
+        self.calendar_source_id=None
         self.lg_token=None
         self.lg_headers=None
         self.task_progress=None
@@ -432,38 +434,23 @@ class IndexCollector:
                 ','.join('?' for _ in batch_ids)+')',tuple(batch_ids))} if batch_ids else set()
         for batch_id in opened:finish_batch(self.db,batch_id,status,error=exc)
 
-    def decode_calendar(self,text):
-        from py_mini_racer import MiniRacer
-        js=MiniRacer()
-        js.eval((Path(__file__).parent/'resources/sina_trade_calendar.js').read_text(encoding='utf-8'))
-        dates=js.call('d',text.split('=')[1].split(';')[0].replace('"',''))
-        return {day(value) for value in dates}
-
     def load_calendar(self, *, cached=False):
+        today=datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
         if cached:
-            with self.db.connection() as conn:
-                row=conn.execute("SELECT id FROM collection_sources WHERE dataset='index.calendar' "
-                    "AND parse_status='complete' ORDER BY id DESC LIMIT 1").fetchone()
-            if row:
-                try:
-                    raw,_=read_source(self.db,row[0])
-                except FileNotFoundError:
-                    self.progress(f'交易日历来源 #{row[0]} 的历史归档缺失，重新获取新浪交易日历')
-                else:
-                    dates=self.decode_calendar(raw.decode('utf-8'))
-                    today=datetime.now(ZoneInfo('Asia/Shanghai')).date()
-                    if len(dates)>=1000 and max(dates)>=today.isoformat():
-                        self.trading_days=dates
-                        return
+            dates,source=prepare_calendar(self.db,decode=decode_sina_calendar,progress=self.progress)
+            if dates and min(dates)<=today<=max(dates):
+                self.trading_days,self.calendar_source_id=dates,source
+                return
         batch=begin_batch(self.db,self.operation_id,'index.calendar','sina')
         try:
             response,source=self.http.get(batch,'sina','index.calendar',CALENDAR,expect='text')
-            # AKShare's vendored public decoder executes only its fixed source, not network JS.
-            self.trading_days=self.decode_calendar(response.text)
-            if len(self.trading_days)<1000:
-                raise ValueError('交易日历响应不完整')
-            parsed_source(self.db,source,fields=['trading_date'])
-            finish_batch(self.db,batch,'complete','unknown',result=dict(count=len(self.trading_days),source_id=source))
+            dates=decode_sina_calendar(response.text)
+            self.http.check_cancelled()
+            self.trading_days,self.calendar_source_id=publish_calendar(self.db,dates,source,
+                batch_id=batch,required_day=today)
+        except Cancelled as exc:
+            finish_batch(self.db,batch,'cancelled',error=exc,result=self.http.report())
+            raise
         except Exception as exc:
             if 'source' in locals():
                 parsed_source(self.db,source,error=exc)
@@ -1140,7 +1127,8 @@ def _run_operation_locked(db,operation,*,collector=None):
             conn.execute('UPDATE collection_operations SET status=?,finished_at=?,result_json=?,error=? WHERE operation_id=?',
                 (status,utc_now(),encoded(dict(message=_operation_message(status,row['mode'],valuation_batches,derived_result),
                     providers=progress_result.get('providers',{}),work_progress=progress_result.get('work_progress'),
-                    batches=totals,errors=errors,bond_yields=bond_result,derived=derived_result,dependency=dependency_result,**collector.http.report())),
+                    batches=totals,errors=errors,bond_yields=bond_result,derived=derived_result,dependency=dependency_result,
+                    calendar_source_id=getattr(collector,'calendar_source_id',None),**collector.http.report())),
                  encoded(errors) if errors else None,operation))
         report=db.path.parent/'verification'/'reports'/('index-collection-'+operation+'.json')
         with db.connection() as conn:

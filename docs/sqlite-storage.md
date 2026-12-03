@@ -1,5 +1,9 @@
 # SQLite 存储、数据更新与备份
 
+## v63 沪深交易日历
+
+`market_trading_calendar` 以 ISO 交易日为主键，每个日期一行，保留当前清单。`market_trading_calendar_state` 保存日期数、覆盖首末日、清单哈希、解析版本和发布／核验来源，维护统计使用实际核验时间。校验通过后在同一事务中增删变更日期并更新状态。两表随 SQLite 备份迁移，历史响应仍通过 `collection_sources` 对应的归档复核。旧库可从归档离线生成，缺少适用日历时可通过原指数采集入口取得。
+
 v47 在源码中新增 `collection_source_archive_members`，以原文件相对路径为唯一键记录归档包、成员、哈希、大小及实际归档时间；维护统计分类为运行与配置，时间依据为 `archived_at`。归档使用已有计划与槽位表；原来源记录和双哈希不变。使用及备份边界见[公共响应归档](source-response-archive.md)，部署和验收状态见[计划进度](plans/done/20261030_公共响应按月归档/PROGRESS.md)。SQLite 备份仍不包含来源文件。
 
 当前结构版本为v44，部署与验收状态见[当前计划进度](plans/done/20261025_统一采集管理/PROGRESS.md)。v36新增`market_indicator_observations`（单表市场拥挤度及收盘点位、两类亿元金额、来源通道和修订）和`collection_schedules`（每日检查配置），不建立指标序列表。观察表更新时间依据真实obtained_at/updated_at，配置依据updated_at，空表不以交易日代替。首次来源归档，后续拥挤度HTML更新经用户授权仅保存公共请求元数据及事实，不落响应/逐次报告文件。详见[大盘拥挤度](index-data-collection.md#大盘拥挤度采集与查询)。

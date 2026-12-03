@@ -9,11 +9,13 @@ import math
 from pathlib import Path
 
 from stock_analysis.collection.collection import atomic_write, encoded, read_source, digest
-from stock_analysis.domains.indices.index_collection import IndexCollector, day
+from stock_analysis.domains.indices.index_collection import day
 from stock_analysis.domains.indices.index_prices import FIELDS, OHLC_FIELDS, DEFINITIONS, legacy_definition, parse_prices, price_hash
 from stock_analysis.domains.indices.index_price_replay import DATASETS
 from stock_analysis.domains.indices import sina_index_collection
 from stock_analysis.domains.indices.sina_index_parser import parse_history, parse_quote
+from stock_analysis.domains.market.sina_klc import history_decoder
+from stock_analysis.domains.market.trading_calendar import decode_sina_calendar
 from stock_analysis.infrastructure.storage import Database, DEFAULT_DATABASE
 
 
@@ -53,7 +55,7 @@ def audit(db, *, report_path=None, samples_per_series=3):
     calendar=None
     if calendar_source:
         raw,_=read_source(db,calendar_source[0])
-        calendar=IndexCollector.decode_calendar(None,raw.decode('utf-8'))
+        calendar=decode_sina_calendar(raw.decode('utf-8-sig'))
     cache={}
     js=None
     def source_values(sid):
@@ -72,9 +74,8 @@ def audit(db, *, report_path=None, samples_per_series=3):
             rows=[parse_quote(raw,symbol)] if dataset==sina_index_collection.QUOTE_DATASET else parse_history(raw,symbol)
         elif provider=='sina':
             import re
-            from py_mini_racer import MiniRacer
             if js is None:
-                js=MiniRacer();js.eval((Path(__file__).parent/'resources/sina_index_history.js').read_text(encoding='utf-8'))
+                js=history_decoder()
             expected=re.search(r'/company/((?:sh|sz)\d{6})/',request['url'])[1][2:]
             rows=[{**r,'_code':expected} for r in js.call('d',raw.decode('utf-8').split('=',1)[1].split(';',1)[0].replace('"',''))]
         else:

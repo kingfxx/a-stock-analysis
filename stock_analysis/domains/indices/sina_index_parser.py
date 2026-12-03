@@ -1,8 +1,9 @@
 """Decode the two Sina index responses without executing response scripts."""
 
 from datetime import date, time
-from pathlib import Path
 import re
+
+from stock_analysis.domains.market.sina_klc import history_decoder
 
 
 def parse_quote(raw, symbol):
@@ -18,15 +19,11 @@ def parse_quote(raw, symbol):
 
 
 def parse_history(raw, symbol):
-    from py_mini_racer import MiniRacer
-
     match = re.match(r'\s*var KLC_KL_' + re.escape(symbol) + r'\s*=\s*"([A-Za-z0-9+/=]+)";',
                      raw.decode('utf-8-sig'))
     if not match:
         raise ValueError('新浪历史行情代码或数据格式无效')
-    decoder = MiniRacer()
-    decoder.eval((Path(__file__).parent / 'resources/sina_index_history.js').read_text(encoding='utf-8'))
-    rows = decoder.call('d', match[1])
+    rows = history_decoder().call('d', match[1])
     if not isinstance(rows, list) or not rows:
         raise ValueError('新浪历史行情为空')
     return [{**row, '_code': symbol[2:]} for row in rows]

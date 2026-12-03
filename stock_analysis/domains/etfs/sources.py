@@ -6,6 +6,7 @@ from io import BytesIO
 from urllib.parse import urlsplit
 
 from stock_analysis.collection.collection import parsed_source
+from stock_analysis.domains.market.sina_klc import history_decoder
 from . import parsers
 
 
@@ -41,27 +42,10 @@ def parse_announcement(response, code):
 
 
 def decode_sina(raw, identity):
-    from akshare.stock.cons import hk_js_decode
-    from py_mini_racer import MiniRacer
-
     match = re.match(r'^\s*var\s+(\w+)\s*=\s*"([^"]+)"', raw)
     if not match or not match[1].lower().endswith(identity):
         raise ValueError('新浪日线响应未确认证券')
-    js = MiniRacer()
-    js.eval(hk_js_decode)
-    return parsers.prices_sina(js.call('d', match[2]))
-
-
-def decode_calendar(raw):
-    from akshare.stock.cons import hk_js_decode
-    from py_mini_racer import MiniRacer
-
-    match = re.search(r'=\s*"([^"]+)"',raw)
-    if not match:
-        raise ValueError('新浪交易日历结构无效')
-    js = MiniRacer()
-    js.eval(hk_js_decode)
-    return {parsers.day(value[:10]) for value in js.call('d',match[1])}
+    return parsers.prices_sina(history_decoder().call('d', match[2]))
 
 
 def get_data(collector, batch, scope):

@@ -14,9 +14,10 @@ from pathlib import Path
 import requests
 
 from stock_analysis.collection.collection import archive_source, begin_batch, digest, encoded, finish_batch, parsed_source
-from stock_analysis.domains.indices.index_collection import (CS_CODES, LG_CODES, IndexCollector, coverage_summary, day, json_data,
+from stock_analysis.domains.indices.index_collection import (CS_CODES, LG_CODES, coverage_summary, day, json_data,
                                parse_rows, publish_segment, start_operation)
 from stock_analysis.domains.indices.index_definitions import canonical
+from stock_analysis.domains.market.trading_calendar import decode_sina_calendar
 from stock_analysis.infrastructure.storage import DEFAULT_DATABASE, Database, instance_lock, utc_now
 
 
@@ -55,10 +56,7 @@ def import_probe(db, reports, *, tag, start, end):
             request=next(r for r in cal['requests'] if r['http_status']==200)
             batch=begin_batch(db,operation,'index.calendar','sina')
             response,sid=reuse(request,batch,'sina','index.calendar')
-            from py_mini_racer import MiniRacer
-            js=MiniRacer()
-            js.eval((Path(__file__).parent/'resources/sina_trade_calendar.js').read_text(encoding='utf-8'))
-            calendar={day(d) for d in js.call('d',response.text.split('=')[1].split(';')[0].replace('"',''))}
+            calendar=decode_sina_calendar(response.text)
             parsed_source(db,sid,fields=['trading_date'])
             finish_batch(db,batch,'complete',result=dict(cache_reused=True,count=len(calendar)))
             for provider,codes,datasets in [('csindex',CS_CODES,['history']),('legu',LG_CODES,['pe','pb'])]:

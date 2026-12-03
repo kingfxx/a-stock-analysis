@@ -168,7 +168,8 @@ def test_archive_replay_no_network_idempotent_and_original_time(db,monkeypatch):
     # Fixed calendar decoder is independently tested; use a synthetic calendar for this replay test.
     cid=archive_source(db,cal,'sina','index.calendar',{},1,raw=b'calendar',response=response())
     parsed_source(db,cid);finish_batch(db,cal,'complete')
-    monkeypatch.setattr('stock_analysis.domains.indices.index_collection.IndexCollector.decode_calendar',lambda self,text:{'2026-10-09'})
+    monkeypatch.setattr('stock_analysis.domains.indices.index_price_replay.decode_sina_calendar',lambda text:{'2026-10-09'})
+    monkeypatch.setattr('stock_analysis.domains.indices.index_price_audit.decode_sina_calendar',lambda text:{'2026-10-09'})
     monkeypatch.setattr(requests.Session,'get',lambda *a,**k:pytest.fail('replay must not request sources'))
     first=replay(db,start='2026-10-09',end='2026-10-09')
     assert first['network_requests']==0 and first['results'][0]['price_counts']['inserted']==1
@@ -196,7 +197,7 @@ def test_sina_archive_replay_uses_klc_decoder_without_payload_branch_leak(db,mon
     cal=begin_batch(db,'test','index.calendar','sina')
     cid=archive_source(db,cal,'sina','index.calendar',{},1,raw=b'calendar',response=response())
     parsed_source(db,cid);finish_batch(db,cal,'complete')
-    monkeypatch.setattr('stock_analysis.domains.indices.index_collection.IndexCollector.decode_calendar',lambda self,text:{'2026-10-09'})
+    monkeypatch.setattr('stock_analysis.domains.indices.index_price_replay.decode_sina_calendar',lambda text:{'2026-10-09'})
     class Decoder:
         def eval(self,source):pass
         def call(self,name,text):return [dict(date='2026-10-09',open=99,high=102,low=98,close=101)]
@@ -217,7 +218,7 @@ def test_replay_cancellation_keeps_first_segment_and_resume_skips_it(db,monkeypa
     cal=begin_batch(db,'test','index.calendar','sina')
     calendar_source=archive_source(db,cal,'sina','index.calendar',{},1,raw=b'calendar',response=response())
     parsed_source(db,calendar_source);finish_batch(db,cal,'complete')
-    monkeypatch.setattr('stock_analysis.domains.indices.index_collection.IndexCollector.decode_calendar',lambda self,text:{'2026-10-09'})
+    monkeypatch.setattr('stock_analysis.domains.indices.index_price_replay.decode_sina_calendar',lambda text:{'2026-10-09'})
     monkeypatch.setattr(requests.Session,'get',lambda *a,**k:pytest.fail('replay must stay offline'))
     original=replay_module.publish_segment;calls={'count':0}
     def cancel_after_commit(*args,**kwargs):
@@ -252,7 +253,7 @@ def test_sws_replay_rejects_request_level_mismatch(db,monkeypatch):
     cal=begin_batch(db,'test','index.calendar','sina')
     calendar_source=archive_source(db,cal,'sina','index.calendar',{},1,raw=b'calendar',response=response())
     parsed_source(db,calendar_source);finish_batch(db,cal,'complete')
-    monkeypatch.setattr('stock_analysis.domains.indices.index_collection.IndexCollector.decode_calendar',lambda self,text:{'2026-10-09'})
+    monkeypatch.setattr('stock_analysis.domains.indices.index_price_replay.decode_sina_calendar',lambda text:{'2026-10-09'})
     with pytest.raises(ValueError,match='明确层级'):
         replay(db,start='2026-10-09',end='2026-10-09')
 

@@ -440,7 +440,7 @@ def test_review_keeps_explicit_overlap_and_does_not_skip_latest(db):
 
 
 @pytest.mark.parametrize('missing', [None, 'file', 'zip'])
-def test_calendar_cache_reuses_verified_file_or_refetches(db,missing):
+def test_calendar_cache_reuses_verified_file_or_refetches(db,missing,monkeypatch):
     batch=begin_batch(db,'old','index.calendar','sina')
     sid=archive_source(db,batch,'sina','index.calendar',{'url':'https://example.test/calendar'},1,
         raw=b'calendar fixture',response=response(),obtained_at='2026-10-11T01:00:00+00:00')
@@ -456,7 +456,7 @@ def test_calendar_cache_reuses_verified_file_or_refetches(db,missing):
     client,session,_=http(db,[response(body=b'new calendar')] if missing else [])
     collector=ic.IndexCollector(db,'test',request_collector=client)
     dates={(date(2020,1,1)+ic.timedelta(days=d)).isoformat() for d in range(5000)}
-    collector.decode_calendar=lambda text:dates
+    monkeypatch.setattr(ic,'decode_sina_calendar',lambda text:dates)
     collector.load_calendar(cached=True)
     assert collector.trading_days==dates
     assert len(session.calls)==int(bool(missing))

@@ -43,6 +43,8 @@ def compact_database(db, validate):
         conn.close()
 
 DESCRIPTIONS={
+ 'market_trading_calendar':('市场数据','当前已核验的沪深 A 股交易日期，每日一行'),
+ 'market_trading_calendar_state':('市场数据','当前交易日历的覆盖、来源与核验记录'),
  'portfolio_accounts':('持仓分析','券商账户及建立时间'),
  'portfolio_snapshots':('持仓分析','券商同日资金与持仓快照、原件哈希及修订关系'),
  'portfolio_revaluation_snapshots':('持仓分析','本地收盘估算快照、券商仓位依据及保存的报价结果'),
@@ -165,6 +167,9 @@ def quote(name):
 
 
 def table_time(conn, name, columns):
+    if name in ('market_trading_calendar','market_trading_calendar_state'):
+        row=conn.execute('SELECT checked_at FROM market_trading_calendar_state WHERE id=1').fetchone()
+        return row[0] if row else None, 'market_trading_calendar_state.checked_at'
     if name=='sovereign_yield_observations':
         value=conn.execute('SELECT max(f.updated_at),max(s.obtained_at) FROM sovereign_yield_observations f '
             'LEFT JOIN collection_sources s ON s.id=f.source_id').fetchone()
