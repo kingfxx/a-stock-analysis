@@ -17,6 +17,7 @@ from stock_analysis.domains.portfolio.huatai_snapshot import HUATAI, parse_trans
 from stock_analysis.domains.portfolio.ledger_storage import archive, find_overlaps, save_entries
 from stock_analysis.domains.portfolio.manual_entries import manual_options, save_manual_entry
 from stock_analysis.domains.portfolio.performance_read import read_performance_reports
+from stock_analysis.domains.portfolio.performance_revision import PerformanceRevision
 from stock_analysis.domains.portfolio.projected_snapshot import (
     book_view, build_book, quote_for_close, read_accounts, read_quotes,
 )
@@ -56,6 +57,7 @@ class Portfolio:
         self.source_root = source_root
         self.reference_reader = reference_reader
         self.reference_cache = reference_cache
+        self._performance_cache = PerformanceRevision(db)
 
     @staticmethod
     def _assess(conn, broker, data, digest, day, session, cash):
@@ -285,7 +287,14 @@ class Portfolio:
                 'missing_accounts': missing, 'totals': totals}
 
     def performance(self, *, account=None, types=()):
-        return read_performance_reports(self.db, BROKER, account=account, types=types)
+        return read_performance_reports(self.db, BROKER, account=account, types=types,
+                                        now=datetime.now(ZoneInfo('Asia/Shanghai')))
+
+    def read_cached_performance(self, account, types, known):
+        return self._performance_cache.read(account, types, known, lambda: self.performance(account=account, types=types))
+
+    def expire_idle(self):
+        return self._performance_cache.expire_idle()
 
     def current_snapshot(self, account_id=None):
         now = datetime.now(ZoneInfo('Asia/Shanghai'))

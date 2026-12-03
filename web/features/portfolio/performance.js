@@ -18,6 +18,18 @@
   let payload;
   const securityInputs = () => [...$('performance-security-scope').querySelectorAll('input')];
   let preferredTypes = new Set(['stocks', 'etfs', 'hong_kong']);
+  const selectionKey = 'portfolio:last-performance-selection';
+  let lastAccount = 'combined';
+  try {
+    const selection = JSON.parse(sessionStorage.getItem(selectionKey));
+    if (typeof selection?.account === 'string' && selection.account && Array.isArray(selection.types)) {
+      lastAccount = selection.account;
+      const availableTypes = preferredTypes;
+      preferredTypes = new Set(selection.types.filter((type) => availableTypes.has(type)));
+    }
+  } catch {
+    // The page works when session storage is unavailable.
+  }
   let byDate;
   let calendarMonths;
   let calendarYears;
@@ -609,7 +621,7 @@
       '证券筛选影响盈亏金额和资产曲线。外部流水采用已入库的银证转账，同日转入转出按净额计算。所选区间采用此前最近一次收盘估值作为期初，缺少有效估值、流水或唯一可识别的收益率时留空。';
     $('asset-cash-basis').textContent = '现金以券商确认的收盘余额为锚点，按已识别人民币流水计算。' +
       (hasFixedFx ? '含已核对的港股买入和人民币净股息。' : '此证券范围的现金复算沿用境内证券流水。') +
-      (data.local_close_from ? '券商快照之后，按已录流水推算持仓与现金，并按已保存的本地收盘日复算。' : '');
+      (data.local_close_from ? '券商快照之后，按已录流水推算持仓与现金，并用本地收盘行情复算。' : '');
     $('performance-opening-note').textContent = returnReport()?.opening_assumed_zero
       ? '开户至今的起点按首笔已录净入金前资产为零估算。' : '';
     renderCalendar();
@@ -651,25 +663,36 @@
     await renderScope(resetDates);
   }
 
-  async function requestSelection(account = $('performance-account').value || 'combined') {
-    pendingSelection = { account, scope: [...preferredTypes].join(','), revision: ++loadRevision };
-    chartRequest++;
+  async function requestSelection(account = $('performance-account').value || 'combined', revalidate = false) {
+    const scope = [...preferredTypes].join(',');
+    const known = revalidate && payload?.account === account && payload.scopeKey === scope ? payload.revision : null;
+    pendingSelection = { account, scope, known, revision: ++loadRevision };
     const status = $('performance-status');
-    status.hidden = false;
-    status.textContent = '正在读取本地成交与行情。';
-    $('performance-data').setAttribute('data-no-scope', '');
+    if (!known) {
+      chartRequest++;
+      status.hidden = false;
+      status.textContent = '正在读取本地成交与行情。';
+      $('performance-data').setAttribute('data-no-scope', '');
+    }
     if (activeSelection) return;
     try {
       // Coalesce rapid changes without running several expensive requests at once.
       while (pendingSelection) {
         activeSelection = pendingSelection;
-        const { account, scope, revision } = activeSelection;
+        const { account, scope, known, revision } = activeSelection;
         pendingSelection = null;
         try {
-          const response = await fetch(`/api/portfolio/performance?${new URLSearchParams({ account, scope })}`);
+          const query = new URLSearchParams({ account, scope });
+          if (known) query.set('known', known);
+          const response = await fetch(`/api/portfolio/performance?${query}`);
           const result = await response.json();
           if (revision !== loadRevision) continue;
+          if (response.status === 404 && !payload && account !== 'combined') {
+            requestSelection('combined');
+            continue;
+          }
           if (!response.ok) throw new Error(result.error || '无法读取盈亏数据');
+          if (result.unchanged) continue;
           const resetDates = !payload || payload.account !== account;
           if (!payload) {
             $('performance-account').replaceChildren(new Option('合并盈亏', 'combined', true, true),
@@ -678,7 +701,13 @@
             $('performance-range').value = 'all';
           }
           $('performance-account-control').hidden = !result.accounts.length;
-          payload = { ...result, account };
+          payload = { ...result, account, scopeKey: scope };
+          lastAccount = account;
+          try {
+            sessionStorage.setItem(selectionKey, JSON.stringify({ account, types: [...preferredTypes] }));
+          } catch {
+            // Preserve the in-page selection independently of session storage.
+          }
           await renderSelection(account, resetDates);
         } catch (error) {
           if (revision === loadRevision) {
@@ -694,13 +723,14 @@
 
   function loadPerformance() {
     if (!payload) {
-      if (!pendingSelection && activeSelection?.revision !== loadRevision) requestSelection('combined');
+      if (!pendingSelection && activeSelection?.revision !== loadRevision) requestSelection(lastAccount);
       return;
     }
     if (activeSelection) return;
     for (const id of ['performance-chart', 'performance-assets']) {
       if (!$('performance-data').hidden && $(id).data) window.Plotly.Plots.resize($(id));
     }
+    requestSelection(payload.account, true);
   }
 
   function updateDrawdownHighlight() {
@@ -808,7 +838,7 @@
     $('performance-data').hidden = true;
     $('performance-account-control').hidden = true;
     $('performance-account-coverage').hidden = true;
-    if (!$('performance').hidden) requestSelection('combined');
+    if (!$('performance').hidden) requestSelection(lastAccount);
   }
   document.addEventListener('portfolio:ledger-changed', invalidatePerformance);
   document.addEventListener('portfolio:performance-changed', invalidatePerformance);

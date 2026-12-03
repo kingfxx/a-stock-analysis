@@ -41,7 +41,7 @@ class PortfolioRoutes:
                 return True
             query = parse_qs(parsed.query, keep_blank_values=True)
             allowed = {'snapshot', 'account', 'day', 'estimate'} if path in SNAPSHOT_READS else (
-                {'account', 'scope'} if path.endswith('/performance') else {'start', 'end', 'offset', *ACTIVITY_FIELDS})
+                {'account', 'scope', 'known'} if path.endswith('/performance') else {'start', 'end', 'offset', *ACTIVITY_FIELDS})
             if path == MANUAL_OPTIONS:
                 allowed = {'q', 'account'}
             if path.endswith('/snapshots'):
@@ -76,12 +76,15 @@ class PortfolioRoutes:
                     result['session_token'] = app.LOCAL_SESSION_TOKEN
             elif path.endswith('/performance'):
                 if args:
+                    known = args.pop('known', None)
+                    if known is not None and len(known) != 64:
+                        raise ValueError('盈亏版本无效')
                     if set(args) != {'account', 'scope'} or not args['account']:
                         raise ValueError('请选择券商账户与证券范围')
                     types = tuple(args['scope'].split(',')) if args['scope'] else ()
                     if len(types) != len(set(types)) or set(types) - set(SECURITY_TYPES):
                         raise ValueError('证券范围无效')
-                    result = service.performance(account=args['account'], types=types)
+                    result = service.read_cached_performance(args['account'], types, known)
                 else:
                     result = service.performance()
             else:

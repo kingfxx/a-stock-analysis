@@ -26,6 +26,7 @@ from stock_analysis.domains.portfolio.performance import (
     sum_domestic_performance,
 )
 from stock_analysis.domains.portfolio.performance_events import reconcile_etf_dividends
+from stock_analysis.domains.portfolio.performance_revision import PerformanceRevision
 from stock_analysis.domains.valuation.local_reference import LocalReferenceCache
 from stock_analysis.domains.portfolio.service import ImportConflict, Portfolio
 from stock_analysis.domains.stocks.stock_library import StockLibrary
@@ -627,11 +628,19 @@ def test_manual_hk_requires_actual_rmb_net(isolated):
     assert event['gross_amount'] is None
 
 
-def test_performance_extends_saved_close_using_post_snapshot_ledger(isolated, monkeypatch):
+def test_performance_extends_unsaved_close_using_post_snapshot_ledger(isolated, monkeypatch):
     import_snapshot(isolated, cash='900')
     prior, following = '2025-11-21', '2025-11-25'
     stock = {prior: Decimal('9'), DAY: Decimal('10'), following: Decimal('11')}
     etf = {prior: Decimal('2.3'), DAY: Decimal('2.5'), following: Decimal('2.6')}
+    class SessionTime(datetime):
+        hour_of_day = 14
+
+        @classmethod
+        def now(cls, tz):
+            return cls(2025, 11, 25, cls.hour_of_day, tzinfo=tz)
+
+    monkeypatch.setattr('stock_analysis.domains.portfolio.service.datetime', SessionTime)
 
     def stock_closes(reader, keys, start, end, **kwargs):
         return {('sz', '000001'): {day: (price, None) for day, price in stock.items() if day <= end}}
@@ -653,10 +662,15 @@ def test_performance_extends_saved_close_using_post_snapshot_ledger(isolated, mo
 
     official = isolated.performance()
     assert official['as_of'] == DAY
+    SessionTime.hour_of_day = 17
+    last_quote = etf.pop(following)
+    assert isolated.performance()['combined']['as_of'] == DAY
+    etf[following] = last_quote
+    updated = isolated.performance()
+    assert isolated.snapshot()['revaluations'] == []
     payload = isolated.snapshot()
     estimate = revaluation.read_revaluation(isolated.db, payload, datetime.fromisoformat(following + 'T16:30:00'))
     saved_id = revaluation.save_revaluation(isolated.db, payload, estimate)['saved_id']
-    updated = isolated.performance()
     assert updated['as_of'] == updated['combined']['as_of'] == following
     assert updated['local_close_from'] == updated['combined']['local_close_from'] == following
     assert updated['records'][:-1] == official['records']
@@ -668,8 +682,17 @@ def test_performance_extends_saved_close_using_post_snapshot_ledger(isolated, mo
     assert updated['etfs']['records'][-1]['market_value'] == '520.00'
     assert updated['combined']['etfs']['records'][-1]['pnl'] == '20.00'
     assert set(updated['etfs']['monthly_security_pnl']['2025-11']) == {'sz:159915'}
+    for account in ('combined', '招商证券'):
+        for scope, amount in [('stocks', '104.00'), ('etfs', '20.00')]:
+            selected = isolated.performance(account=account, types=(scope,))
+            rows = selected['scope_data']
+            assert selected['scope'] == scope and selected['selected'] == [scope]
+            assert rows['start'] == DAY and rows['as_of'] == following
+            assert rows['records'][-1]['pnl'] == amount
+            assert selected['returns']['records'][-1]['market_value'] == '1730.00'
+            assert set(selected['benchmark_closes']) == set(performance_read.BENCHMARK_PROVIDERS)
     revaluation.delete_revaluation(isolated.db, saved_id)
-    assert isolated.performance()['combined']['as_of'] == DAY
+    assert isolated.performance()['combined']['as_of'] == following
 
 
 def test_revaluation_schema_upgrades_from_54(tmp_path, monkeypatch):
@@ -986,6 +1009,59 @@ def test_bank_transfers_ignore_balance_checks_and_separate_cash_from_trade_histo
     assert isolated.snapshot()['totals']['cash'] == '900'
 
 
+def test_performance_revision_changes_after_commit_and_session_cutoffs(isolated):
+    revision = PerformanceRevision(isolated.db)
+    instrument = isolated.db.ensure_instrument('000001')
+    before = datetime.fromisoformat('2026-12-03T14:00')
+    stamp = revision.stamp('combined', ('stocks', 'etfs'), now=before)
+    with isolated.db.connection(write=True) as conn:
+        conn.execute('INSERT INTO stock_recent_views VALUES (?,?)', (instrument, DAY))
+    assert revision.stamp('combined', ('stocks', 'etfs'), now=before) == stamp
+    with isolated.db.connection(write=True) as conn:
+        conn.execute('UPDATE stock_recent_views SET viewed_at=? WHERE instrument_id=?', ('2025-11-25', instrument))
+    assert revision.stamp('combined', ('stocks', 'etfs'), now=before) == stamp
+    assert revision.stamp('combined', ('etfs', 'stocks'), now=before) == stamp
+    assert revision.stamp('招商证券', ('stocks', 'etfs'), now=before) != stamp
+    afternoon = revision.stamp('combined', ('stocks', 'etfs'), now=datetime.fromisoformat('2026-12-03T15:00'))
+    assert afternoon != stamp
+    assert revision.stamp('combined', ('stocks', 'etfs'), now=datetime.fromisoformat('2026-12-03T16:15')) != afternoon
+    assert revision.stamp('combined', ('stocks', 'etfs'), now=datetime.fromisoformat('2026-12-04T14:00')) != stamp
+    import_snapshot(isolated)
+    assert revision.stamp('combined', ('stocks', 'etfs'), now=before) != stamp
+    stats = next(row for row in MaintenanceService(isolated.db).read()['tables']
+                 if row['name'] == 'portfolio_performance_revision')
+    assert stats['category'] == '持仓分析' and stats['rows'] == 1 and stats['time_basis'] == 'updated_at'
+
+
+def test_performance_cache_reuses_only_last_report_across_requests(isolated):
+    cache = PerformanceRevision(isolated.db)
+    instrument = isolated.db.ensure_instrument('000001')
+    calls = []
+
+    def load():
+        calls.append(True)
+        return {'calculation': len(calls)}
+
+    first = cache.read('combined', ('stocks',), None, load)
+    with isolated.db.connection(write=True) as conn:
+        conn.execute('INSERT INTO stock_recent_views VALUES (?,?)', (instrument, DAY))
+    assert cache.read('combined', ('stocks',), first['revision'], load) == {'unchanged': True}
+    assert cache.read('combined', ('stocks',), None, load) == first
+    assert cache.read('招商证券', ('stocks',), None, load)['calculation'] == 2
+    assert cache.read('combined', ('stocks',), None, load)['calculation'] == 3
+    key = SyncKey(instrument, 'prices_raw', 'tencent')
+    run_id = isolated.db.start_sync(key, parser_version='fixture', methodology_version='fixture')
+    with isolated.db.connection(write=True) as conn:
+        conn.execute("""
+            INSERT INTO raw_daily_prices(instrument_id,source,trade_date,close,raw_json,content_hash,obtained_at,run_id)
+            VALUES (?,'tencent',?,10,'{}','fixture',?,?)
+        """, (instrument, DAY, DAY, run_id))
+    assert cache.read('combined', ('stocks',), None, load)['calculation'] == 4
+    with isolated.db.connection(write=True) as conn:
+        conn.execute('UPDATE raw_daily_prices SET close=11 WHERE instrument_id=? AND trade_date=?', (instrument, DAY))
+    assert cache.read('combined', ('stocks',), None, load)['calculation'] == 5
+
+
 def test_portfolio_http_gate_and_import(isolated, monkeypatch):
     monkeypatch.setattr(application, 'portfolio_service', lambda: isolated)
     http = None
@@ -1005,7 +1081,14 @@ def test_portfolio_http_gate_and_import(isolated, monkeypatch):
             page = session.get(base + '/portfolio', timeout=5)
             assert page.ok and '<title>持仓分析</title>' in page.text
             performance = base + '/api/portfolio/performance'
-            assert session.get(performance, params={'account': 'combined', 'scope': 'stocks'}, timeout=5).ok
+            selection = {'account': 'combined', 'scope': 'stocks'}
+            result = session.get(performance, params=selection, timeout=5)
+            assert result.ok
+            known = result.json()['revision']
+            cached = session.get(performance, params={**selection, 'known': known}, timeout=5)
+            assert cached.json() == {'unchanged': True} and cached.headers['Cache-Control'] == 'no-store'
+            assert session.get(performance, params={**selection, 'scope': 'etfs', 'known': known},
+                               timeout=5).json()['revision'] != known
             assert session.get(performance, params={'account': 'combined', 'scope': 'stocks,stocks'}, timeout=5).status_code == 400
             assert session.get(performance, params={'account': 'missing', 'scope': ''}, timeout=5).status_code == 404
             response = session.get(base + '/api/portfolio/snapshots', timeout=5)
@@ -1028,6 +1111,7 @@ def test_portfolio_http_gate_and_import(isolated, monkeypatch):
             assert isolated.history()['total_count'] == 0
             posted = session.post(path + 'confirm', json=dict(body, preview=preview['preview']), headers=headers, timeout=5)
             assert posted.ok and posted.json()['saved_count'] == 2
+            assert session.get(performance, params={**selection, 'known': known}, timeout=5).json()['revision'] != known
             with isolated.db.connection(write=True) as conn:
                 account_id = conn.execute(
                     'INSERT INTO portfolio_accounts(broker,created_at) VALUES (?,?)', ('华泰证券', DAY)

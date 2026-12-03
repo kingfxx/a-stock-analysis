@@ -15,6 +15,8 @@ from stock_analysis.domains.portfolio.performance_events import normalize_events
 from stock_analysis.domains.portfolio.reference import local_market_days
 from stock_analysis.domains.portfolio.history_prices import read_closes
 from stock_analysis.domains.portfolio.hk_performance import SECURITY as HK_SECURITY, read_hk_performance
+from stock_analysis.domains.portfolio.calculations import position_included
+from stock_analysis.domains.portfolio.projected_snapshot import quotes_cover, read_account, read_quotes
 
 
 COMBINED_ACCOUNT = 'combined'
@@ -59,7 +61,42 @@ def _saved_close_days(conn, account, anchor_day):
     """, (account, anchor_day))]
 
 
-def _read_performance(reader, broker, security_names, cash_inputs, *, use_local_closes=True):
+def _latest_local_close(reader, brokers, now):
+    today = now.date().isoformat()
+    sources = []
+    for broker in brokers:
+        snapshot = reader.conn.execute("""
+            SELECT s.id,s.account_id,s.snapshot_date,s.confirmed_cash,a.broker
+            FROM portfolio_snapshots s JOIN portfolio_accounts a ON a.id=s.account_id
+            WHERE a.broker=? AND s.session='close' AND s.snapshot_date<=?
+            ORDER BY s.snapshot_date DESC,s.id DESC LIMIT 1
+        """, (broker, today)).fetchone()
+        if snapshot is not None:
+            positions = [dict(row) for row in reader.conn.execute(
+                'SELECT * FROM portfolio_snapshot_positions WHERE snapshot_id=?', (snapshot['id'],))]
+            sources.append((snapshot, positions))
+    if not sources:
+        return None
+    anchor = max(snapshot['snapshot_date'] for snapshot, _ in sources)
+    try:
+        accounts = [read_account(reader, snapshot, positions, today) for snapshot, positions in sources]
+        securities = [row for account in accounts for row in account['positions'].values() if position_included(row)]
+        prices, days = read_quotes(reader, securities, now)
+        for day in reversed(days[-2:] if today in days else days[-1:]):
+            if day <= anchor:
+                break
+            held = accounts if day == today else [
+                read_account(reader, snapshot, positions, day) for snapshot, positions in sources
+            ]
+            if quotes_cover(held, prices, day):
+                return day
+    except ValueError:
+        # Keep the existing report when post-snapshot ledger entries need reconciliation.
+        return None
+    return None
+
+
+def _read_performance(reader, broker, security_names, cash_inputs, *, live_close=None, use_local_closes=True):
     base = {'broker': broker, 'records': []}
     broker_label = broker.removesuffix('证券')
     conn = reader.conn
@@ -74,6 +111,8 @@ def _read_performance(reader, broker, security_names, cash_inputs, *, use_local_
     anchor_day = snapshot['snapshot_date']
     account = snapshot['account_id']
     local_days = _saved_close_days(conn, account, anchor_day) if use_local_closes else []
+    if use_local_closes and live_close and live_close > anchor_day and live_close not in local_days:
+        local_days = sorted([*local_days, live_close])
     end = local_days[-1] if local_days else anchor_day
     if broker == '招商证券':
         hk = read_hk_performance(reader, snapshot, local_days, security_names)
@@ -219,6 +258,9 @@ def _selected_report(report, requested, cash_inputs):
     hk = report.get('hong_kong')
     if scope in MIXED_SCOPES:
         scoped = _mix_performance(report, hk, scope)
+    elif scope in ('stocks', 'etfs'):
+        # Domestic subsets share the account's date range; only their records differ.
+        scoped = {'start': report['start'], 'as_of': report['as_of'], **report[scope]}
     else:
         scoped = report if scope == 'all' else report.get(scope)
 
@@ -261,7 +303,7 @@ def _read_benchmark_closes(db, scope, returns):
     }
 
 
-def read_performance_reports(db, default_broker, *, account=None, types=()):
+def read_performance_reports(db, default_broker, *, account=None, types=(), now):
     security_names = {}
     cash_inputs = {}
     with db.shared_reader() as reader:
@@ -271,7 +313,8 @@ def read_performance_reports(db, default_broker, *, account=None, types=()):
         covered_names = [row['broker'] for row in accounts if row['snapshot_date']]
         brokers = ([row['broker'] for row in accounts] if account is None else
                    covered_names if account == COMBINED_ACCOUNT else [account])
-        reports = {broker: _read_performance(reader, broker, security_names, cash_inputs)
+        live_close = _latest_local_close(reader, brokers, now)
+        reports = {broker: _read_performance(reader, broker, security_names, cash_inputs, live_close=live_close)
                    for broker in brokers}
         primary = reports.get(default_broker)
         if account is None and primary is None:

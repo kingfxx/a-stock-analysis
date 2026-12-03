@@ -162,6 +162,9 @@ def test_http_restore_reloads_listener_and_protects_session(tmp_path,monkeypatch
         listing=request('/api/maintenance/backups');token=listing['session_token']
         assert request('/api/portfolio/snapshots')['snapshot'] is None
         portfolio = app.portfolio_service()
+        performance = '/api/portfolio/performance?account=combined&scope=stocks'
+        revision = request(performance)['revision']
+        assert request(performance + '&known=' + revision) == {'unchanged': True}
         with pytest.raises(urllib.error.HTTPError) as rejected:request('/api/maintenance/restore/preview',{'backup':backup.name})
         assert rejected.value.code==400
         preview=request('/api/maintenance/restore/preview',{'backup':backup.name},token)
@@ -175,6 +178,7 @@ def test_http_restore_reloads_listener_and_protects_session(tmp_path,monkeypatch
             time.sleep(.05)
         assert state['phase']=='complete' and len(starts)==2 and starts==[False,True]
         assert request('/api/portfolio/snapshots')['snapshot'] is None
+        assert request(performance + '&known=' + revision)['revision'] != revision
         assert app.portfolio_service() is not portfolio
         assert request('/api/maintenance/storage')['summary']['schema_version']==MIGRATIONS[-1][0]
         assert db.check()['instruments']==0

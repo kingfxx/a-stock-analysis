@@ -71,7 +71,8 @@ MIGRATIONS = ((1, "001_initial.sql"), (2, "002_shared_data.sql"), (3, "003_p4_fa
               (60, "060_portfolio_revaluation_version_ids.sql"),
               (61, "061_portfolio_reference_revision.sql"),
               (62, "062_aluminum_forecast_security.sql"),
-              (63, "063_market_trading_calendar.sql"))
+              (63, "063_market_trading_calendar.sql"),
+              (64, "064_portfolio_performance_revision.sql"))
 
 
 class StorageError(RuntimeError):

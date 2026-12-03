@@ -23,16 +23,17 @@ def read_accounts(reader, payload, through, *, ledger_ids=None):
         sources = [(entry['snapshot'], positions[entry['snapshot']['broker']]) for entry in payload['funds']]
     else:
         sources = [(payload['snapshot'], payload['positions'])]
-    accounts = []
-    for snapshot, held in sources:
-        rows = reader.conn.execute("""
-            SELECT id,event_date,event_type,source_label,exchange,code,asset_type,name,quantity,net_cash,gross_amount,fees
-            FROM portfolio_ledger_entries WHERE account_id=? AND duplicate_of_id IS NULL
-            AND event_date>? AND event_date<=? ORDER BY event_date,coalesce(event_time,'23:59:59'),id
-        """, (snapshot['account_id'], snapshot['snapshot_date'], through))
-        selected = rows if ledger_ids is None else (row for row in rows if row['id'] in ledger_ids)
-        accounts.append(advance_account(snapshot, held, selected))
-    return accounts
+    return [read_account(reader, snapshot, held, through, ledger_ids=ledger_ids) for snapshot, held in sources]
+
+
+def read_account(reader, snapshot, held, through, *, ledger_ids=None):
+    rows = reader.conn.execute("""
+        SELECT id,event_date,event_type,source_label,exchange,code,asset_type,name,quantity,net_cash,gross_amount,fees
+        FROM portfolio_ledger_entries WHERE account_id=? AND duplicate_of_id IS NULL
+        AND event_date>? AND event_date<=? ORDER BY event_date,coalesce(event_time,'23:59:59'),id
+    """, (snapshot['account_id'], snapshot['snapshot_date'], through))
+    selected = rows if ledger_ids is None else (row for row in rows if row['id'] in ledger_ids)
+    return advance_account(snapshot, held, selected)
 
 
 def read_quotes(reader, positions, now):
@@ -43,12 +44,14 @@ def read_quotes(reader, positions, now):
 
 
 def quote_for_close(accounts, prices, days, today):
-    if days and days[-1] == today and all(
-        today in prices.get(key, {}) for account in accounts for key, row in account['positions'].items()
-        if row['quantity'] and position_included(row)
-    ):
+    if days and days[-1] == today and quotes_cover(accounts, prices, today):
         return today
     return next((day for day in reversed(days) if day < today), None)
+
+
+def quotes_cover(accounts, prices, day):
+    return all(day in prices.get(key, {}) for account in accounts for key, row in account['positions'].items()
+               if row['quantity'] and position_included(row))
 
 
 def _marked(account, prices, days, quote, through):

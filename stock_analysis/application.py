@@ -168,7 +168,8 @@ def _clear_runtime_services():
 def _expire_idle_caches(server):
     """Expire existing owners, then reclaim process heaps during verified idle time."""
     with _SERVICE_LOCK:
-        owners = [*_INDUSTRY_SERVICES.values(), *_MAINTENANCE_SERVICES.values(), *_ALUMINUM_SERVICES.values()]
+        owners = [*_INDUSTRY_SERVICES.values(), *_MAINTENANCE_SERVICES.values(), *_ALUMINUM_SERVICES.values(),
+                  *_PORTFOLIO_SERVICES.values()]
         owners.extend(cache for _, cache in _LOCAL_REFERENCE_SERVICES.values())
         index_reader = getattr(server, 'index_reader', None)
         if index_reader is not None:
