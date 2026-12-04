@@ -215,7 +215,7 @@ def derive_scenario(years, neutral_parameters, price, factors):
     return result
 
 
-def read_dividend_forecast(db, code, *, include_annual_equity=False):
+def read_dividend_forecast(db, code, *, include_annual_equity=False, equity_period=None):
     code = normalize_code(code)
     now = datetime.now(timezone(timedelta(hours=8)))
     as_of, year = now.date().isoformat(), now.year
@@ -324,14 +324,19 @@ def read_dividend_forecast(db, code, *, include_annual_equity=False):
     warnings.append(dict(code='dividend_evidence_gap', message='分红金额为估算；实际派息日、特别分红性质及年度覆盖尚未核实。历史分红率不构成公司承诺。'))
     history = build_history(reports, events, year, exclude_special=False)
     annual_equity = {}
-    if include_annual_equity:
-        for period in raw:
-            if not period.endswith('-12-31'):
-                continue
-            detail = reported_metric(raw, period, 'fzb', 'PARESHARRIGH', '归母股东权益')
-            if detail['value'] is not None:
-                detail['provenance'] = evidence[(period, detail['source'])]
-                annual_equity[period[:4]] = detail
+    equity = None
+    for period in raw:
+        annual = include_annual_equity and period.endswith('-12-31')
+        if not annual and period != equity_period:
+            continue
+        detail = reported_metric(raw, period, 'fzb', 'PARESHARRIGH', '归母股东权益')
+        if detail['value'] is None:
+            continue
+        detail['provenance'] = evidence[(period, detail['source'])]
+        if annual:
+            annual_equity[period[:4]] = detail
+        if period == equity_period:
+            equity = detail
     return dict(code=code, name=name, as_of_date=as_of, years=[year, year+1, year+2], calculated_at=now.isoformat(), methodology_version=VERSION,
                 units=dict(amount='CNY元', shares='股', dps='元/股', rate='小数'), reports=reports, events=events, market=market,
                 history=history, payout_bases={str(n): payout_basis(history, year, n) for n in (1, 3, 5)},
@@ -339,4 +344,5 @@ def read_dividend_forecast(db, code, *, include_annual_equity=False):
                 profit_bases={s: profit_basis(reports, year, scenario=s) for s in SCENARIOS},
                 scenario_factors=scenario_factors(reports, year),
                 policy=dict(available=False, reason='本地暂无可靠结构化分红政策，允许手填并记录依据'),
-                **({'annual_equity': annual_equity} if include_annual_equity else {}))
+                **({'annual_equity': annual_equity} if include_annual_equity else {}),
+                **({'equity': equity} if equity_period is not None else {}))

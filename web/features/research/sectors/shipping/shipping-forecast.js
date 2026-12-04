@@ -18,16 +18,84 @@
     const previous=c.history.filter(r=>r.label<c.target&&r.label.slice(0,4)===c.target.slice(0,4)).map(r=>r.profit);
     return {profit,revenue,cost,cumulative:previous.length===Number(c.target.slice(-1))-1&&previous.every(v=>v!=null)?previous.reduce((s,v)=>s+v,0)+profit:null,growth:growth*100};
   }
-  function explanation(p,r){const c=data.context,a=c.anchor,b=c.business,m=Object.prototype.hasOwnProperty.call(c,'forecast_model')?c.forecast_model:c.model,aw=(c.forecast_anchor_window||c.anchor_window)?.value;if(r.profit==null)return `<p>${esc(r.reason)}</p>`;const growthFormula=p.override!=null?`收入增幅覆盖：${fmt(p.override)}%`:(p.revenue_model==='linear'?`财报线性锚定： (1 + ${fmt(m?.slope)} × (${fmt(p.rate)} − ${fmt(aw)}) ÷ ${fmt(b.unit_rmb)}) × (1 + ${fmt(p.fx)} ÷ 100) − 1`:`手动弹性： (1 + ${fmt(p.elasticity)} × (${fmt(p.rate)} ÷ ${fmt(aw)} − 1)) × (1 + ${fmt(p.fx)} ÷ 100) − 1`);return `<ol><li>${esc(growthFormula)} = ${fmt(r.growth)}%</li><li>收入 = [国际航线收入 ${fmt(b.international)} × (1 + ${fmt(r.growth)}% ) + 锚点总收入 ${fmt(a.revenue)} − 国际航线收入 ${fmt(b.international)}] × (1 + 箱量变化 ${fmt(p.volume)}%) = ${fmt(r.revenue)} 亿元</li><li>成本 = 锚点成本 ${fmt(a.cost)} × (1 + 箱量变化 ${fmt(p.volume)}%) × (1 + 单位成本变化 ${fmt(p.cost)}%) = ${fmt(r.cost)} 亿元</li><li>税前利润 = 收入 ${fmt(r.revenue)} − 成本 ${fmt(r.cost)} + 毛利以下净额 ${fmt(p.below)} = ${fmt(r.revenue-r.cost+p.below)} 亿元</li><li>单季度归母 = 税前利润 × 转归母比例 ${fmt(p.conversion)}% + 额外归母损益 ${fmt(p.extra)} = <strong>${fmt(r.profit)} 亿元</strong></li><li>年初累计${r.cumulative==null?'缺少前序已披露季度，暂不可计算':` = 前序累计归母净利润 + 本季度归母净利润 = ${fmt(r.cumulative)} 亿元`}</li></ol>`;}
+  function explanation(p,r,v){const c=data.context,a=c.anchor,b=c.business,m=Object.prototype.hasOwnProperty.call(c,'forecast_model')?c.forecast_model:c.model,aw=(c.forecast_anchor_window||c.anchor_window)?.value;if(r.profit==null)return `<p>${esc(r.reason)}</p>`;const growthFormula=p.override!=null?`收入增幅覆盖：${fmt(p.override)}%`:(p.revenue_model==='linear'?`财报线性锚定： (1 + ${fmt(m?.slope)} × (${fmt(p.rate)} − ${fmt(aw)}) ÷ ${fmt(b.unit_rmb)}) × (1 + ${fmt(p.fx)} ÷ 100) − 1`:`手动弹性： (1 + ${fmt(p.elasticity)} × (${fmt(p.rate)} ÷ ${fmt(aw)} − 1)) × (1 + ${fmt(p.fx)} ÷ 100) − 1`);return `<ol><li>${esc(growthFormula)} = ${fmt(r.growth)}%</li><li>收入 = [国际航线收入 ${fmt(b.international)} × (1 + ${fmt(r.growth)}% ) + 锚点总收入 ${fmt(a.revenue)} − 国际航线收入 ${fmt(b.international)}] × (1 + 箱量变化 ${fmt(p.volume)}%) = ${fmt(r.revenue)} 亿元</li><li>成本 = 锚点成本 ${fmt(a.cost)} × (1 + 箱量变化 ${fmt(p.volume)}%) × (1 + 单位成本变化 ${fmt(p.cost)}%) = ${fmt(r.cost)} 亿元</li><li>税前利润 = 收入 ${fmt(r.revenue)} − 成本 ${fmt(r.cost)} + 毛利以下净额 ${fmt(p.below)} = ${fmt(r.revenue-r.cost+p.below)} 亿元</li><li>单季度归母 = 税前利润 × 转归母比例 ${fmt(p.conversion)}% + 额外归母损益 ${fmt(p.extra)} = <strong>${fmt(r.profit)} 亿元</strong></li><li>年初累计${r.cumulative==null?'缺少前序已披露季度，暂不可计算':` = 前序累计归母净利润 + 本季度归母净利润 = ${fmt(r.cumulative)} 亿元`}</li>${valuationExplanation(r.profit,v)}</ol>${v?'<small>计算使用原始精度，页面数字最多显示两位小数。</small>':''}`;}
   function profitComparisons(profit){const target=data.context.target,year=Number(target.slice(0,4)),quarter=Number(target.slice(-1)),previous=quarter===1?`${year-1}Q4`:`${year}Q${quarter-1}`;return [['同比',`${year-1}Q${quarter}`],['环比',previous]].map(([name,label])=>{const base=data.context.history.find(r=>r.label===label)?.profit,change=base==null||base===0?null:(profit-base)/Math.abs(base)*100,direction=change>0?'up':change<0?'down':'flat',note=base==null?'比较期数据缺失':base===0?'比较期为零，无法计算':base<0?'基期亏损，按绝对值计算':'';return `<span class="profit-comparison-row" title="${note}">${name}：<strong class="profit-change ${change==null?'flat':direction}" aria-label="${change==null?'无法计算':`${change>0?'增长':change<0?'下降':'持平'} ${fmt(Math.abs(change))}%`}">${change==null?'无法计算':`${fmt(Math.abs(change))}%`}</strong> 比较期 ${base==null?'未记录':`${fmt(base)} 亿元`}</span>`;}).join('');}
-  function results(){for(const [key,p] of Object.entries(scenarios)){const r=calc(p);$(`result-${key}`).textContent=r.profit==null?r.reason:`${fmt(r.profit)} 亿元`;$(`comparison-${key}`).innerHTML=r.profit==null?'':profitComparisons(r.profit);$(`detail-${key}`).textContent=r.profit==null?'':`年初累计 ${fmt(r.cumulative)} 亿元 · 收入 ${fmt(r.revenue)} · 成本 ${fmt(r.cost)} · 单箱收入变化 ${fmt(r.growth)}%`;$(`explanation-${key}`).innerHTML=explanation(p,r);}}
+  function results(){for(const [key,p] of Object.entries(scenarios)){const r=calc(p),v=calcValuation(r.profit);$(`result-${key}`).textContent=r.profit==null?r.reason:`${fmt(r.profit)} 亿元`;$(`comparison-${key}`).innerHTML=r.profit==null?'':profitComparisons(r.profit);$(`valuation-${key}`).textContent=valuationSummary(v);$(`detail-${key}`).textContent=r.profit==null?'':`年初累计 ${fmt(r.cumulative)} 亿元 · 收入 ${fmt(r.revenue)} · 成本 ${fmt(r.cost)} · 单箱收入变化 ${fmt(r.growth)}%`;$(`explanation-${key}`).innerHTML=explanation(p,r,v);}}
+  function calcValuation(profit) {
+    const basis = data.valuation_basis;
+    if (profit == null || !basis) return null;
+    const ttm = basis.prior_profit == null ? null : basis.prior_profit + profit;
+    const equity = basis.previous_equity == null ? null : basis.previous_equity + profit;
+    const marketCap = basis.market_cap;
+    const pe = marketCap > 0 && ttm > 0 ? marketCap / ttm : null;
+    const pb = marketCap > 0 && equity > 0 ? marketCap / equity : null;
+    const dividend = ttm > 0 && basis.payout_ratio != null ? ttm * basis.payout_ratio : null;
+    const yieldRate = marketCap > 0 && dividend != null ? dividend / marketCap * 100 : null;
+    return {basis, ttm, equity, marketCap, pe, pb, dividend, yieldRate};
+  }
+  const valuationMetric = (value, unit) => value == null ? '—' : `${fmt(value)}${unit}`;
+  function valuationSummary(v) {
+    if (!v) return '';
+    return `预估 PE（TTM） ${valuationMetric(v.pe, '×')} · PB ${valuationMetric(v.pb, '×')} · 股息率 ${valuationMetric(v.yieldRate, '%')}`;
+  }
+  function valuationExplanation(profit, v) {
+    if (!v) return '';
+    const amount = value => valuationMetric(value, ' 亿元');
+    const {basis, ttm, equity, marketCap, pe, pb, dividend, yieldRate} = v;
+    const payout = basis.payout_ratio == null ? null : basis.payout_ratio * 100;
+    return `<li>估算市值 = 本地未复权收盘价 × 总股本 = ${amount(marketCap)}</li>
+      <li>预测 TTM 归母净利润 = 前 3 季实际利润 ${amount(basis.prior_profit)} + 本季预测利润 ${amount(profit)} = ${amount(ttm)}<br>
+      预估 PE（TTM） = 市值 ${amount(marketCap)} ÷ TTM 归母净利润 ${amount(ttm)} = <strong>${valuationMetric(pe, '×')}</strong></li>
+      <li>预计归母净资产（分红前） = 上季末归母净资产 ${amount(basis.previous_equity)} + 本季预测利润 ${amount(profit)} = ${amount(equity)}<br>
+      预估 PB = 市值 ${amount(marketCap)} ÷ 预计归母净资产 ${amount(equity)} = <strong>${valuationMetric(pb, '×')}</strong></li>
+      <li>预计现金分红 = 预测 TTM 归母净利润 ${amount(ttm)} × 目标年前 3 个财年估算派息率 ${valuationMetric(payout, '%')} = ${amount(dividend)}<br>
+      预估股息率 = 预计现金分红 ${amount(dividend)} ÷ 市值 ${amount(marketCap)} = <strong>${valuationMetric(yieldRate, '%')}</strong></li>`;
+  }
   function controls(){
-    $('scenarios').innerHTML=scenarioOrder.map(key=>{const p=scenarios[key];return `<article class="scenario"><h3>${names[key]}情景</h3><div class="result" id="result-${key}"></div><p id="comparison-${key}"></p><p id="detail-${key}"></p><label>收入方法<select data-case="${key}" data-key="revenue_model"><option value="linear" ${p.revenue_model==='linear'?'selected':''}>财报线性锚定</option><option value="manual" ${p.revenue_model==='manual'?'selected':''}>手动弹性</option></select></label>${fields.map(([field,label])=>`<label>${label}<input type="number" step="any" data-case="${key}" data-key="${field}" aria-label="${names[key]} ${label}" value="${p[field]==null?'':Number(p[field]).toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:2})}" ${['rate','override'].includes(field)?'':'required'}></label>`).join('')}<small>空收入覆盖按模型；填写0保留为无增长。弹性仅手动模式有效；情景幅度并非置信区间。</small><details class="calc-explanation"><summary>计算说明</summary><div id="explanation-${key}"></div></details></article>`;}).join('');
+    $('scenarios').innerHTML=scenarioOrder.map(key=>{const p=scenarios[key];return `<article class="scenario"><h3>${names[key]}情景</h3><div class="result" id="result-${key}"></div><p id="comparison-${key}"></p><p class="scenario-valuation" id="valuation-${key}"></p><p id="detail-${key}"></p><label>收入方法<select data-case="${key}" data-key="revenue_model"><option value="linear" ${p.revenue_model==='linear'?'selected':''}>财报线性锚定</option><option value="manual" ${p.revenue_model==='manual'?'selected':''}>手动弹性</option></select></label>${fields.map(([field,label])=>`<label>${label}<input type="number" step="any" data-case="${key}" data-key="${field}" aria-label="${names[key]} ${label}" value="${p[field]==null?'':Number(p[field]).toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:2})}" ${['rate','override'].includes(field)?'':'required'}></label>`).join('')}<small>空收入覆盖按模型；填写0保留为无增长。弹性仅手动模式有效；情景幅度并非置信区间。</small><details class="calc-explanation"><summary>计算说明</summary><div id="explanation-${key}"></div></details></article>`;}).join('');
     $('scenarios').querySelectorAll('input,select').forEach(el=>el.addEventListener('input',()=>{const key=el.dataset.key;if(!el.checkValidity()){el.reportValidity();return;}scenarios[el.dataset.case][key]=key==='revenue_model'?el.value:el.value===''?null:Number(el.value);results();}));results();
   }
   function renderIndustry(){const selected=[...document.querySelectorAll('[data-industry-scope]:checked')].map(el=>el.dataset.industryScope),rows=data.industry.filter(r=>selected.includes(r.scope));$('industry').innerHTML=rows.length?table(['范围','统计口径','指标期','报告月','披露日','吞吐量','同比'],rows.map(r=>[r.scope,({monthly:'当月',ytd:'年初累计',annual:'全年'})[r.basis]||r.basis,r.period,r.report_month,r.published_on,`${fmt(r.value)} ${r.unit}`,r.yoy==null?'未披露':`${fmt(r.yoy)}%`])):'当前范围无已核验吞吐量记录。';$('industry-scope-all').checked=selected.length===3;}
   function renderVersions(){const rows=data.versions||[];$('versions').innerHTML=rows.length?rows.map(v=>`<label class="version-item"><input type="radio" name="forecast-version" value="${v.id}" ${String(v.id)===selectedVersionId?'checked':''} aria-label="选择预测版本 ${v.id}"><span class="version-copy"><strong>${esc(v.name||'未命名方案')}</strong><span>${esc(v.target)} · ${v.kind==='calibration'?'校准':'预测'}版本 #${v.id}</span></span><time>${esc(window.DashboardTime?.format(v.created_at)||v.created_at)}</time></label>`).join(''):'<p class="empty-list">暂无保存版本。</p>';$('load-version').disabled=!selectedVersionId;$('delete-version').disabled=!selectedVersionId;}
-  async function loadVersion(id){try{const v=await api('/api/shipping-forecast?version='+encodeURIComponent(id));$('target').value=v.target;$('weekly-lead-weeks').value=String(v.snapshot.context.weekly_lead_weeks||2);data=await api('/api/shipping-forecast?target='+encodeURIComponent(v.target)+'&weekly_lead_weeks='+$('weekly-lead-weeks').value);scenarios=structuredClone(v.snapshot.scenarios);selectedVersionId=String(id);render();$('version-detail').textContent=`已载入版本 #${v.id}（${v.target}，${window.DashboardTime?.format(v.created_at)||v.created_at}）。当前情景按最新本地数据即时试算；原预测净利润：${scenarioOrder.map(k=>`${names[k]} ${fmt(v.snapshot.results[k]?.profit)} 亿元`).join(' · ')}。`;$('status').textContent=`已载入版本 #${v.id} 的参数；当前试算使用最新本地数据，保存会生成新版本。`;$('scenarios').scrollIntoView({behavior:'smooth',block:'start'});}catch(e){$('status').textContent=e.message;}}
+  function fetchForecast(target, lead) {
+    return api('/api/shipping-forecast?' + new URLSearchParams({target, weekly_lead_weeks: lead}));
+  }
+
+  async function loadVersion(id, {scroll = true, initial} = {}) {
+    const v = await api('/api/shipping-forecast?version=' + encodeURIComponent(id));
+    const lead = v.snapshot.context.weekly_lead_weeks || 2;
+    data = initial?.context.target === v.target && initial.context.weekly_lead_weeks === lead
+      ? initial : await fetchForecast(v.target, lead);
+    $('target').value = v.target;
+    $('name').value = v.name || '三情景方案';
+    scenarios = structuredClone(v.snapshot.scenarios);
+    selectedVersionId = String(id);
+    render();
+    $('version-detail').textContent = `已载入版本 #${v.id}（${v.target}，${timeFmt(v.created_at)}）。当前情景按最新本地数据即时试算；原预测净利润：${scenarioOrder.map(k => `${names[k]} ${fmt(v.snapshot.results[k]?.profit)} 亿元`).join(' · ')}。`;
+    $('status').textContent = `已载入版本 #${v.id} 的参数；当前试算使用最新本地数据，保存会生成新版本。`;
+    if (scroll) $('scenarios').scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
+
+  async function initializeForecast() {
+    const [year, month] = window.DashboardTime.format(Date.now()).split('-');
+    const target = `${year}Q${Math.ceil(Number(month) / 3)}`;
+    $('target').value = target;
+    const initial = await fetchForecast(target, $('weekly-lead-weeks').value);
+    const latest = initial.versions?.[0];
+    let status = '已读取当前季度的本地数据；参数修改可即时试算。';
+    if (latest) {
+      try {
+        await loadVersion(latest.id, {scroll: false, initial});
+        return;
+      } catch (error) {
+        status = `未能载入最新版本，已载入当前季度。 ${error.message}`;
+      }
+    }
+    data = initial;
+    scenarios = structuredClone(data.defaults);
+    render();
+    $('status').textContent = status;
+  }
   async function deleteVersion(id){if(!id)return;const selected=(data.versions||[]).find(v=>String(v.id)===String(id));if(!selected)return;try{await api('/api/shipping-forecast/delete',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':data.session_token},body:JSON.stringify({id:Number(id)})});selectedVersionId='';$('version-detail').textContent=`已删除版本 #${id}（${selected.name||'未命名方案'}）。`;$('status').textContent=`已删除预测版本 #${id}。`;await load(true);}catch(e){$('status').textContent=e.message;}}
   function render(){const c=data.context;
     $('weekly-lead-weeks').value=String(c.weekly_lead_weeks||2);
@@ -38,10 +106,17 @@
     renderIndustry();
     $('limitations').textContent=data.limitations.join(' ');const displayRound=v=>typeof v==='number'?Number(v.toFixed(2)):Array.isArray(v)?v.map(displayRound):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,displayRound(x)])):v;$('model').textContent=JSON.stringify(displayRound({model_version:c.model_version,model:c.model,input_hash:c.input_hash,inputs:c.inputs}),null,2);
     $('sources').innerHTML=table(['来源ID','取得时间','解析状态','说明'],data.sources.map(r=>[r.id,timeFmt(r.obtained_at),r.parse_status,r.parse_status==='failed'?r.error:r.request_json]));
+    const valuationBasis = data.valuation_basis;
+    $('valuation-basis').hidden = !valuationBasis;
+    if (valuationBasis) {
+      const {price_date, shares_date, equity_period, payout_ratio, payout_years} = valuationBasis;
+      const payout = payout_ratio == null ? '未记录' : `${fmt(payout_ratio * 100)}%`;
+      $('valuation-basis').textContent = `估值按 ${price_date || '未记录'} 未复权收盘价及 ${shares_date || '未记录'} 总股本计算。PB 使用 ${equity_period} 归母净资产加预测利润（分红前），股息率采用 ${payout_years.join('–')} 年估算派息率 ${payout}。`;
+    }
     renderVersions();controls();$('save').disabled=!c.anchor;$('calibrate').disabled=Object.prototype.hasOwnProperty.call(c,'forecast_model')?!c.forecast_model:!c.model;
   }
-  async function load(preserve=false){const target=$('target').value;if(!$('target').checkValidity())return $('target').reportValidity();const old=scenarios,oldTarget=data?.context.target,lead=Number($('weekly-lead-weeks').value);data=await api('/api/shipping-forecast?target='+encodeURIComponent(target)+'&weekly_lead_weeks='+lead);scenarios=preserve&&oldTarget===target?old:structuredClone(data.defaults);render();$('status').textContent='已读取本地数据；参数修改在浏览器即时试算，尚未保存。';}
-  async function changeLeadWeeks(){const prior=data?.context.weekly_lead_weeks||2,oldValue=data?.context.forecast_window?.value,lead=Number($('weekly-lead-weeks').value),target=$('target').value;try{data=await api('/api/shipping-forecast?target='+encodeURIComponent(target)+'&weekly_lead_weeks='+lead);if(scenarios){for(const key of scenarioOrder){const p=scenarios[key];if(p.rate===oldValue)p.rate=data.context.forecast_window.value;}}else scenarios=structuredClone(data.defaults);render();$('status').textContent=`预测窗口和模型样本已改为提前${lead}周；未改动的情景CCFI同步为该窗口均值，手动值保留。`;}catch(e){$('weekly-lead-weeks').value=String(prior);$('status').textContent=e.message;}}
+  async function load(preserve=false){const target=$('target').value;if(!$('target').checkValidity())return $('target').reportValidity();const old=scenarios,oldTarget=data?.context.target,lead=Number($('weekly-lead-weeks').value);data=await fetchForecast(target,lead);scenarios=preserve&&oldTarget===target?old:structuredClone(data.defaults);if(!preserve)$('version-detail').textContent='';render();$('status').textContent='已读取本地数据；参数修改在浏览器即时试算，尚未保存。';}
+  async function changeLeadWeeks(){const prior=data?.context.weekly_lead_weeks||2,oldValue=data?.context.forecast_window?.value,lead=Number($('weekly-lead-weeks').value),target=$('target').value;try{data=await fetchForecast(target,lead);if(scenarios){for(const key of scenarioOrder){const p=scenarios[key];if(p.rate===oldValue)p.rate=data.context.forecast_window.value;}}else scenarios=structuredClone(data.defaults);render();$('status').textContent=`预测窗口和模型样本已改为提前${lead}周；未改动的情景CCFI同步为该窗口均值，手动值保留。`;}catch(e){$('weekly-lead-weeks').value=String(prior);$('status').textContent=e.message;}}
   async function save(kind='forecast'){try{for(const input of $('scenarios').querySelectorAll('input[type="number"]'))if(!input.checkValidity()){input.reportValidity();return;}const r=await api('/api/shipping-forecast/save',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':data.session_token},body:JSON.stringify({target:data.context.target,name:$('name').value,kind,weekly_lead_weeks:Number($('weekly-lead-weeks').value),input_hash:data.context.input_hash,scenarios})});selectedVersionId=String(r.id);await load(true);$('status').textContent=`已保存不可改写版本 #${r.id}`;}catch(e){$('status').textContent=e.message;}}
   let trendData=null,trendLoading=false,removedTrendYears=[];
   const queryYears=()=>[...$('trend-years').selectedOptions].map(o=>o.value);
@@ -92,12 +167,12 @@
   $('tab-forecast').onclick=()=>setView('forecast');$('tab-trend').onclick=()=>setView('trend');window.addEventListener('popstate',()=>setView(new URL(location.href).searchParams.get('view')==='trend'?'trend':'forecast',false));
   $('weekly-lead-weeks').addEventListener('change',changeLeadWeeks);
   $('versions').addEventListener('change',event=>{const input=event.target.closest('input[name="forecast-version"]');if(input){selectedVersionId=input.value;$('load-version').disabled=false;$('delete-version').disabled=false;}});
-  $('load-version').addEventListener('click',()=>loadVersion(selectedVersionId));$('delete-version').addEventListener('click',()=>{const selected=(data.versions||[]).find(v=>String(v.id)===selectedVersionId);if(selected&&confirm(`确认删除预测版本 #${selected.id}「${selected.name||'未命名方案'}」？此操作不可恢复。`))deleteVersion(selectedVersionId);});
+  $('load-version').addEventListener('click',()=>loadVersion(selectedVersionId).catch(e=>$('status').textContent=e.message));$('delete-version').addEventListener('click',()=>{const selected=(data.versions||[]).find(v=>String(v.id)===selectedVersionId);if(selected&&confirm(`确认删除预测版本 #${selected.id}「${selected.name||'未命名方案'}」？此操作不可恢复。`))deleteVersion(selectedVersionId);});
   $('industry-scope-all').addEventListener('change',event=>{document.querySelectorAll('[data-industry-scope]').forEach(input=>input.checked=event.target.checked);renderIndustry();});
   document.querySelectorAll('[data-industry-scope]').forEach(input=>input.addEventListener('change',renderIndustry));
   for(const id of ['trend-index','trend-frequency','trend-range','trend-quality','trend-profit'])$(id).addEventListener('change',()=>{if(id==='trend-index'||id==='trend-frequency')$('trend-route').value='综合';if($('trend-view').hidden)return;loadTrend().catch(e=>$('trend-note').textContent=e.message);});
   $('trend-route').addEventListener('change',()=>loadTrend().catch(e=>$('trend-note').textContent=e.message));$('trend-years').addEventListener('change',()=>{if(!trendData)return;const selected=queryYears().map(Number);trendData.selected_years=selected;trendData.comparison=trendData.points.filter(p=>selected.includes(p.year)).map(p=>({...p,compare_x:$('trend-frequency').value==='monthly'?Number(p.period_start.slice(5,7)):p.x}));renderTrend();});
   $('load').onclick=()=>load().catch(e=>$('status').textContent=e.message);$('save').onclick=()=>save();$('calibrate').onclick=async()=>{try{await load(true);await save('calibration');}catch(e){$('status').textContent=e.message;}};
   $('prepare-report').onclick=async()=>{try{$('prepare-report').disabled=true;const r=await api('/api/shipping-forecast/prepare-report',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':data.session_token},body:JSON.stringify({period:$('report-period').value})});await load(true);$('status').textContent=`已准备报告 #${r.document_id}、解析 #${r.parse_id}，提取${r.metrics}项业务值；预测版本需另存。`;}catch(e){$('status').textContent=e.message;}finally{$('prepare-report').disabled=false;}};
-  load().then(()=>setView(new URL(location.href).searchParams.get('view')==='trend'?'trend':'forecast',false)).catch(e=>$('status').textContent=e.message);
+  initializeForecast().then(()=>setView(new URL(location.href).searchParams.get('view')==='trend'?'trend':'forecast',false)).catch(e=>$('status').textContent=e.message);
 })();

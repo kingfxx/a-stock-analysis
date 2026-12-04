@@ -9,6 +9,8 @@ import numpy as np
 
 from stock_analysis.collection.collection import encoded
 from stock_analysis.domains.financials.financial_storage import decompress_json
+from stock_analysis.domains.financials.statements import previous_report_period
+from stock_analysis.domains.valuation.dividend_forecast import build_history, payout_basis, read_dividend_forecast
 from stock_analysis.infrastructure.storage import utc_now
 
 MODEL = 'shipping-linear-anchor-v1'
@@ -422,6 +424,29 @@ def save_version(db, command):
     return dict(id=id,results=result)
 
 
+def _valuation_basis(db, target):
+    year = int(target[:4])
+    period = f'{year}-' + ('03-31', '06-30', '09-30', '12-31')[int(target[-1]) - 1]
+    previous = previous_report_period(period)
+    second = previous_report_period(previous)
+    previous_periods = (previous, second, previous_report_period(second))
+
+    with db.connection() as conn:
+        actuals = {row['period']: row['quarter'] for row in _profit_trend(conn)}
+    profits = [actuals.get(period) for period in previous_periods]
+    facts = read_dividend_forecast(db, '601919', equity_period=previous)
+    market = facts['market']
+    equity = facts['equity']
+    dividends = build_history(facts['reports'], facts['events'], year, exclude_special=False)
+    return dict(
+        market_cap=market['price'] * market['shares'] / 1e8 if market['price'] and market['shares'] else None,
+        price_date=market['price_date'], shares_date=market['shares_date'],
+        previous_equity=equity['value'] / 1e8 if equity else None, equity_period=previous,
+        prior_profit=sum(profits) if all(value is not None for value in profits) else None,
+        payout_ratio=payout_basis(dividends, year, 3), payout_years=[year - 3, year - 1],
+    )
+
+
 def read_forecast(db,target='2026Q3',weekly_lead_weeks=2):
     context=model_context(db,target,weekly_lead_weeks)
     with db.connection() as conn:
@@ -431,6 +456,7 @@ def read_forecast(db,target='2026Q3',weekly_lead_weeks=2):
             '(SELECT 1 FROM research_shipping_industry_metrics n WHERE n.metric=p.metric AND n.scope=p.scope AND n.period=p.period AND n.basis=p.basis AND n.revision>p.revision) ORDER BY period DESC,id DESC LIMIT 36')]
         sources=[dict(r) for r in conn.execute("SELECT DISTINCT s.id,s.obtained_at,s.request_json,s.raw_sha256,s.parse_status,s.error FROM collection_sources s JOIN collection_batches b ON b.id=s.batch_id WHERE b.domain='research_shipping' ORDER BY s.id DESC LIMIT 60")]
     return dict(context=context,defaults=defaults(context),versions=versions,coverage=coverage,industry=industry,sources=sources,
+        valuation_basis=_valuation_basis(db, target),
         limitations=['官方优先仅替换已核验月份；Excel转录及推定日期保留独立身份。','SCFI、航线权重、吞吐量及非线性未获增益证据，不进入默认模型。','累计业务收入/箱量分别差分后相除；模型取目标季度之前的财务，历史回测仍有报告修订可得时点限制。'])
 
 

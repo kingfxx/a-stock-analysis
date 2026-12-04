@@ -2,6 +2,7 @@
 import json
 from copy import deepcopy
 from datetime import date,timedelta
+import pytest
 import requests
 from test_collection_management_ui import live
 from stock_analysis.domains.research.sectors.shipping import shipping_forecast as forecast
@@ -127,6 +128,14 @@ def test_http_read_only_auth_and_saved_snapshot(live,monkeypatch):
     s=requests.Session();s.trust_env=False
     payload=s.get(base+'/api/shipping-forecast',timeout=5).json()
     assert payload['context']['model']['n']==14
+    assert payload['valuation_basis']['equity_period']=='2026-06-30'
+    assert payload['valuation_basis']['prior_profit']==pytest.approx(29+26+23)
+    assert payload['valuation_basis']['market_cap'] is None
+    assert payload['valuation_basis']['previous_equity'] is None
+    assert payload['valuation_basis']['payout_ratio'] is None
+    first_quarter=s.get(base+'/api/shipping-forecast?target=2026Q1',timeout=5).json()['valuation_basis']
+    assert first_quarter['equity_period']=='2025-12-31'
+    assert first_quarter['prior_profit']==pytest.approx(29+26+23)
     with db.connection() as c:assert c.execute('SELECT count(*) FROM research_shipping_forecast_versions').fetchone()[0]==0
     command=dict(target='2026Q3',name='隔离验收',weekly_lead_weeks=2,input_hash=payload['context']['input_hash'],scenarios=payload['defaults'])
     for _ in range(5):
@@ -192,6 +201,37 @@ def assert_monthly_quarter_alignment(page):
         expect(page.locator('#trend-hover-card')).to_contain_text('2026Q2')
 
 
+def test_open_uses_latest_saved_version_or_beijing_quarter(live, monkeypatch):
+    base, db, _, _ = live
+    seed(db, monkeypatch)
+    from playwright.sync_api import expect, sync_playwright
+
+    url = base + '/?code=601919&tab=shipping-forecast'
+    with sync_playwright() as p, p.chromium.launch(channel='msedge', headless=True) as browser:
+        page = browser.new_page(timezone_id='America/Los_Angeles')
+        page.clock.set_fixed_time('2026-09-30T16:05:00Z')
+        page.goto(url)
+        expect(page.locator('#basis')).to_contain_text('2026Q4')
+        expect(page.locator('#target')).to_have_value('2026Q4')
+        expect(page.locator('.version-item')).to_have_count(0)
+
+        for target, lead, name in (('2026Q4', 2, '先保存的方案'), ('2026Q3', 4, '最后保存的方案')):
+            ctx = forecast.model_context(db, target, lead)
+            scenarios = forecast.defaults(ctx)
+            scenarios['base']['override'] = 12.5
+            latest = forecast.save_version(db, dict(target=target, weekly_lead_weeks=lead,
+                                                    name=name, input_hash=ctx['input_hash'], scenarios=scenarios))
+        page.reload()
+        expect(page.locator('#status')).to_contain_text(f"已载入版本 #{latest['id']}")
+        expect(page.locator('#target')).to_have_value('2026Q3')
+        expect(page.locator('#weekly-lead-weeks')).to_have_value('4')
+        expect(page.locator('#name')).to_have_value('最后保存的方案')
+        expect(page.locator('[data-case="base"][data-key="override"]')).to_have_value('12.5')
+        expect(page.locator('.version-item input:checked')).to_have_value(str(latest['id']))
+        assert page.evaluate('window.scrollY') == 0
+        assert len(forecast.read_forecast(db, '2026Q3')['versions']) == 2
+
+
 def test_browser_desktop_mobile_controls_versions_and_parity(live,monkeypatch):
     base,db,state,web=live;seed(db,monkeypatch)
     from playwright.sync_api import sync_playwright,expect
@@ -199,6 +239,7 @@ def test_browser_desktop_mobile_controls_versions_and_parity(live,monkeypatch):
         browser=p.chromium.launch(channel='msedge',headless=True)
         try:
             page=browser.new_page(viewport=dict(width=1440,height=1000),timezone_id='America/Los_Angeles');errors=[]
+            page.clock.set_fixed_time('2026-08-01T00:00:00Z')
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto(base+'/?code=601919&tab=trend')
             assert page.locator('#shipping-forecast-entry a').get_attribute('target')=='_blank'
@@ -236,6 +277,7 @@ def test_browser_desktop_mobile_controls_versions_and_parity(live,monkeypatch):
             stamp=page.locator('.version-item time').first.inner_text()
             assert len(stamp)==19 and stamp[4]=='-' and 'T' not in stamp
             page.reload();expect(page.locator('.version-item')).to_have_count(1)
+            expect(page.locator('#status')).to_contain_text('已载入版本 #')
             page.locator('#target').fill('2026Q4');page.click('#load')
             expect(page.locator('#basis')).to_contain_text('2026Q4')
             page.locator('.version-item input').first.click()
@@ -318,6 +360,7 @@ def test_browser_month_week_switch_preserves_quarter_alignment(live,monkeypatch)
         try:
             for width in (1440,390):
                 page=browser.new_page(viewport=dict(width=width,height=1000))
+                page.clock.set_fixed_time('2026-08-01T00:00:00Z')
                 page.goto(base+'/?code=601919&tab=shipping-forecast&view=trend')
                 page.wait_for_function("document.getElementById('trend-coverage').textContent.length>0")
                 page.select_option('#trend-quality','preferred')
@@ -369,6 +412,7 @@ def test_weekly_forecast_without_overlapping_actual_profits(live,monkeypatch):
         try:
             for width in (1440,390):
                 page=browser.new_page(viewport=dict(width=width,height=1000))
+                page.clock.set_fixed_time('2026-08-01T00:00:00Z')
                 page.goto(base+'/?code=601919&tab=shipping-forecast&view=trend')
                 page.wait_for_function("document.getElementById('trend-coverage').textContent.length>0")
                 page.select_option('#trend-frequency','weekly')

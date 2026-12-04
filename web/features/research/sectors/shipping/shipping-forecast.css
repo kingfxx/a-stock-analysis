@@ -4,5 +4,8 @@
 .calc-explanation{margin-top:14px;border-top:1px solid var(--line);padding-top:9px}.calc-explanation summary{display:inline-block;padding:5px 12px;border:1px solid #b8cacc;border-radius:6px;color:var(--accent);cursor:pointer;font-weight:600}.calc-explanation ol{padding-left:22px;color:var(--muted);font-size:13px}.calc-explanation li{margin:7px 0;overflow-wrap:anywhere}.calc-explanation strong{color:var(--accent)}
 .trend-hover-card{position:fixed}
 
+.scenario-valuation{margin:0;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
+.scenario-valuation:empty{display:none}
+
 .profit-comparison-row{display:block}.profit-change{font-weight:600;font-variant-numeric:tabular-nums}.profit-change.up{color:#c0392b}.profit-change.down{color:#16803c}.profit-change.flat{color:var(--muted)}
 .route-metric-control{display:grid;gap:5px;font-size:13px;color:var(--muted)}.route-metric-switch{display:inline-flex;border:1px solid #b8cacc;border-radius:6px;overflow:hidden;max-width:100%}.route-metric-switch button{border:0;border-right:1px solid #d5e1e3;border-radius:0;padding:7px 14px;white-space:nowrap;font-weight:600;color:#526b78}.route-metric-switch button:last-child{border-right:0}.route-metric-switch button[aria-pressed="true"]{color:white}.route-metric-switch button[data-route-metric="revenue"][aria-pressed="true"]{background:#126b68}.route-metric-switch button[data-route-metric="volume"][aria-pressed="true"]{background:#4566a0}.route-metric-switch button[data-route-metric="unit_revenue"][aria-pressed="true"]{background:#a45d33}@media(max-width:600px){.route-metric-control{flex:1 1 100%}.route-metric-switch{width:max-content;max-width:100%}.route-metric-switch button{padding:7px 12px}}
