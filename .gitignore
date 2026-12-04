@@ -23,6 +23,8 @@ data/
 *.sqlite3-shm
 *.sqlite3-journal
 *.sqlite3.lock
+*.sqlite3.stock-workers.lock
+*.sqlite3.automatic-backup.lock
 data/backups/
 data/ai-private/
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from stock_analysis.infrastructure import storage
-from stock_analysis.infrastructure.storage import Database, SyncKey, utc_now
+from stock_analysis.infrastructure.storage import Database, SyncKey, SyncResult, utc_now
 from stock_analysis.collection.collection import begin_batch, finish_batch
 from stock_analysis.collection.collection_management import CollectionManagement, ZONE
 from stock_analysis.collection.execution_context import execution_context
@@ -145,7 +145,10 @@ def test_pending_segments_have_no_fake_start_and_resume_only_failed_source(tmp_p
             run=db.start_sync(SyncKey(db.ensure_instrument(code),detail,'tencent'),parser_version='test',methodology_version='test')
             parser,definition=versions(detail)
             batch=begin_stock_batch(db,run,'tencent',detail,code,scope=dict(source_interface='fqkline/get'),parser_version=parser,definition_version=definition)
-            finish_batch(db,batch,'failed' if detail=='prices_adjusted' and failed[0] else 'complete')
+            if detail=='prices_adjusted' and failed[0]:
+                db.fail_sync(run,'fixture source failure',collection_batch_id=batch)
+            else:
+                db.complete_sync(run,SyncResult(0,no_data=True),lambda conn: None,collection_batch_id=batch)
     monkeypatch.setattr(stock,'collect',collect)
     stock.run(ref);stock.run(ref)
     assert calls==['prices_raw','prices_adjusted']

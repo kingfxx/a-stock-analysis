@@ -70,8 +70,11 @@ def group_members(conn, group_id, *, include_hk):
 
 
 class StockCollections:
-    def __init__(self, db, data):
-        self.db, self.data = db, data
+    def __init__(self, db, data, processes=None):
+        self.db, self.data, self.processes = db, data, processes
+
+    def workers_active(self):
+        return self.processes is not None and self.processes.active()
 
     def reserve(self, conn, params, *, trigger='manual', since=None, initial_code=None):
         params = validate_params(params)
@@ -159,7 +162,11 @@ class StockCollections:
                     return dict(operation_ref=None, status='existing')
                 params = dict(codes=[code], mode='full', datasets=list(DATASETS))
             ref = self.reserve(conn, params, trigger='initial' if initial else 'manual', initial_code=code if initial else None)
-        Thread(target=self.run, args=(ref,), daemon=True, name='stock-collection').start()
+        try:
+            Thread(target=self.run, args=(ref,), daemon=True, name='stock-collection').start()
+        except RuntimeError as exc:
+            self.finish_interrupted(ref, f'无法派发个股采集：{exc}')
+            raise
         return dict(operation_ref=ref, status='running')
 
     def cancelled(self, ref):
@@ -207,6 +214,9 @@ class StockCollections:
             chips.update(code, dataset, refresh=True, full=full)
 
     def run(self, ref):
+        if self.processes is not None:
+            self.processes.run(self, ref)
+            return
         with self.db.connection(write=True) as conn:
             claimed=conn.execute("UPDATE collection_operations SET worker_started_at=? WHERE operation_id=? AND task_key='stocks' AND status='running' AND worker_started_at IS NULL",(utc_now(),ref)).rowcount
         if not claimed:
@@ -214,9 +224,36 @@ class StockCollections:
         try:
             self._run(ref)
         except Exception as exc:
-            with self.db.connection(write=True) as conn:
-                conn.execute("UPDATE collection_batches SET status='failed',finished_at=?,error=? WHERE operation_id=? AND status IN ('pending','running')", (utc_now(), str(exc), ref))
-                conn.execute("UPDATE collection_operations SET status='failed',finished_at=?,error=? WHERE operation_id=?", (utc_now(), str(exc), ref))
+            self.finish_interrupted(ref, str(exc))
+
+    def finish_interrupted(self, ref, error):
+        with self.db.connection(write=True) as conn:
+            row = conn.execute("SELECT cancel_requested FROM collection_operations "
+                               "WHERE operation_id=? AND task_key='stocks' AND status='running'", (ref,)).fetchone()
+            if row is None:
+                return
+            from stock_analysis.domains.stocks.group_batches import finish_unresolved
+
+            cancelled = row['cancel_requested']
+            status = 'cancelled' if cancelled else 'failed'
+            error = '用户取消采集' if cancelled else error[:2000]
+            stamp = utc_now()
+            conn.execute("UPDATE collection_sources SET parse_status='failed',error=coalesce(error,?) "
+                         "WHERE parse_status='pending' AND batch_id IN (SELECT id FROM collection_batches "
+                         "WHERE operation_id=? AND status='running')", (error, ref))
+            finish_unresolved(conn, ref, cancelled)
+            self._close_sync_runs(conn, ref, stamp, error)
+            conn.execute("UPDATE collection_batches SET status=?,finished_at=?,error=? WHERE operation_id=? "
+                         "AND status IN ('pending','running')", (status, stamp, error, ref))
+            conn.execute('UPDATE collection_operations SET status=?,finished_at=?,error=? WHERE operation_id=?',
+                         (status, stamp, error, ref))
+
+    @staticmethod
+    def _close_sync_runs(conn, ref, stamp, error):
+        conn.execute("DELETE FROM adjusted_price_versions WHERE status='candidate' AND run_id IN "
+                     "(SELECT id FROM sync_runs WHERE operation_id=? AND status IN ('running','failed','superseded'))", (ref,))
+        return conn.execute("UPDATE sync_runs SET status='failed',finished_at=?,error=? "
+                            "WHERE operation_id=? AND status='running'", (stamp, error, ref)).rowcount
 
     def _run(self, ref):
         with self.db.connection() as conn:
@@ -266,10 +303,20 @@ class StockCollections:
             cancelled = conn.execute('SELECT cancel_requested FROM collection_operations WHERE operation_id=?', (ref,)).fetchone()[0]
             from stock_analysis.domains.stocks.group_batches import finish_unresolved
             finish_unresolved(conn, ref, cancelled)
+            unresolved = self._close_sync_runs(conn, ref, utc_now(), '个股业务同步未完成')
             conn.execute("UPDATE collection_batches SET status='cancelled',finished_at=? WHERE operation_id=? AND status='pending'", (utc_now(),ref))
             failed = conn.execute("SELECT count(*) FROM collection_batches WHERE operation_id=? AND status IN ('failed','running')", (ref,)).fetchone()[0]
             conn.execute('UPDATE collection_operations SET status=?,finished_at=?,error=? WHERE operation_id=?',
-                ('cancelled' if cancelled else 'failed' if failed else 'complete',utc_now(),f'{failed}个分段失败，已保留成功部分' if failed else None,ref))
+                ('cancelled' if cancelled else 'failed' if failed or unresolved else 'complete',utc_now(),
+                 f'{failed}个分段失败，已保留成功部分' if failed else '个股业务同步未完成' if unresolved else None,ref))
+
+    def recover_workers(self):
+        """Only at startup after confirming the prior process cannot write."""
+        with self.db.connection() as conn:
+            refs = [row[0] for row in conn.execute("SELECT operation_id FROM collection_operations "
+                                                 "WHERE task_key='stocks' AND status='running'")]
+        for ref in refs:
+            self.finish_interrupted(ref, '后台中断，需显式继续；定时槽位按公共规则恢复')
 
     def recover(self):
         with self.db.connection(write=True) as conn:

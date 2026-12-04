@@ -7,6 +7,7 @@ from stock_analysis.maintenance.database_restore import RestoreManager, RequestG
 from stock_analysis.collection.collection_management import Scheduler
 from stock_analysis.collection.source_archive_service import SourceArchiveService
 from stock_analysis.infrastructure.memory_reclaim import IdleMemoryReclaimer
+from stock_analysis.infrastructure.process_coordination import process_lock
 
 
 def run_server(port, open_browser, *, database_path, handler, server_factory,
@@ -36,7 +37,8 @@ def run_server(port, open_browser, *, database_path, handler, server_factory,
                     return
             if not manager.pending:
                 return
-            result = manager.execute()
+            with process_lock(db.path, 'stock-workers'):
+                result = manager.execute()
             print('数据库恢复：' + json.dumps(result, ensure_ascii=False), flush=True)
             clear_state()
             reloaded = True
@@ -45,7 +47,8 @@ def run_server(port, open_browser, *, database_path, handler, server_factory,
 def _serve_instance(server, db, reloaded, initialize, management_factory, idle_cleanup,
                     cleanup, control, activity_check, open_browser, open_url, port):
     """Keep cleanup registered before each resource's initialization can fail."""
-    initialize(db, skip_legacy=reloaded)
+    with process_lock(db.path, 'stock-workers'):
+        initialize(db, skip_legacy=reloaded)
     server.source_archive = SourceArchiveService(db, server.request_gate)
     scheduler = Scheduler(management_factory(db), gate=server.request_gate, archive=server.source_archive,
                           idle_cleanup=(lambda: idle_cleanup(server)) if idle_cleanup else None)

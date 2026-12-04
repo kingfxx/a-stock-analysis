@@ -17,11 +17,13 @@ from stock_analysis.domains.research.ai.ai_provider import ChatGPTProvider
 from stock_analysis.domains.stocks.source_parsers import normalize_code
 from stock_analysis.infrastructure.app_settings import AppSettings
 from stock_analysis.domains.stocks.data_service import StockDataService
+from stock_analysis.domains.stocks.collection_process import StockCollectionProcesses
 
 
 settings = AppSettings()
 
 data = StockDataService(settings)
+_STOCK_PROCESSES = StockCollectionProcesses()
 
 _SERVICE_LOCK = data._SERVICE_LOCK
 
@@ -82,7 +84,7 @@ def aluminum_forecast():
 
 def stock_collections():
     from stock_analysis.domains.stocks.collection_operations import StockCollections
-    return StockCollections(Database(settings.DATABASE_PATH), data)
+    return StockCollections(Database(settings.DATABASE_PATH), data, _STOCK_PROCESSES)
 
 
 def collection_management(db=None):
@@ -118,6 +120,8 @@ def business_service():
 
 def _initialize_runtime(db, skip_legacy=False):
     runtime=db.initialize();StockCleanupService(db).recover();db.check();db.automatic_backup()
+    from stock_analysis.domains.stocks.collection_operations import StockCollections
+    StockCollections(db, data).recover_workers()
     recover_operations(db)
     recovered=db.recover_interrupted_runs()
     industry_recovered=IndustryService(db).recover_interrupted_runs()
@@ -138,6 +142,8 @@ def _initialize_runtime(db, skip_legacy=False):
 
 def _runtime_worker_activity():
     """Check in-memory workers without opening SQLite during exclusive maintenance."""
+    if _STOCK_PROCESSES.active():
+        return True
     with _SERVICE_LOCK:
         for service in _INDUSTRY_SERVICES.values():
             with service._lock:

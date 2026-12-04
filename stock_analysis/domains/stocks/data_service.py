@@ -39,8 +39,9 @@ from stock_analysis.domains.stocks import data_contracts as contracts
 
 class StockDataService:
 
-    def __init__(self, settings):
+    def __init__(self, settings, *, initialized_db=None):
         self.settings = settings
+        self._initialized_db = initialized_db
         self._SERVICES = {}
         self._DATA_LOCKS = {}
         self._SERVICE_LOCK = Lock()
@@ -458,8 +459,8 @@ class StockDataService:
         key = (str(Path(self.settings.DATABASE_PATH).resolve()), str(self.settings.CHIP_CACHE.resolve()))
         with self._SERVICE_LOCK:
             if key not in self._SERVICES:
-                db = Database(self.settings.DATABASE_PATH)
-                if not initialized:
+                db = self._initialized_db or Database(self.settings.DATABASE_PATH)
+                if not initialized and self._initialized_db is None:
                     with instance_lock(db.path):
                         db.initialize()
                 self._SERVICES[key] = (ChipService(db, self.settings.CHIP_CACHE), PriceService(db))

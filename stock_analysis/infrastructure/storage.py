@@ -72,7 +72,8 @@ MIGRATIONS = ((1, "001_initial.sql"), (2, "002_shared_data.sql"), (3, "003_p4_fa
               (61, "061_portfolio_reference_revision.sql"),
               (62, "062_aluminum_forecast_security.sql"),
               (63, "063_market_trading_calendar.sql"),
-              (64, "064_portfolio_performance_revision.sql"))
+              (64, "064_portfolio_performance_revision.sql"),
+              (65, "065_stock_sync_operation.sql"))
 
 
 class StorageError(RuntimeError):
@@ -509,6 +510,11 @@ class Database:
 
     def start_sync(self, key: SyncKey, *, parser_version: str, methodology_version: str,
                    trigger_reason="refresh", requested_start=None, requested_end=None) -> int:
+        from stock_analysis.collection.execution_context import current_execution
+
+        context = current_execution.get() or {}
+        operation = context.get('operation_id')
+        operation = operation if isinstance(operation, str) and operation.startswith('stock:') else None
         _day(requested_start)
         _day(requested_end)
         if not parser_version or not methodology_version:
@@ -518,12 +524,15 @@ class Database:
                          "VALUES (?, ?, ?, ?, 'uninitialized') ON CONFLICT DO NOTHING", key.values())
             revision = conn.execute("SELECT revision FROM sync_state WHERE "
                                     "instrument_id=? AND dataset=? AND source=? AND adjustment=?", key.values()).fetchone()[0]
-            return conn.execute(
+            run = conn.execute(
                 "INSERT INTO sync_runs(instrument_id, dataset, source, adjustment, parser_version, "
                 "methodology_version, trigger_reason, requested_start, requested_end, started_at, status, base_revision) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)",
                 (*key.values(), parser_version, methodology_version, trigger_reason,
                  requested_start, requested_end, utc_now(), revision)).lastrowid
+            if operation is not None:
+                conn.execute('UPDATE sync_runs SET operation_id=? WHERE id=?', (operation, run))
+            return run
 
     def fail_sync(self, run_id: int, error: str, *, superseded=False, collection_batch_id: int | None = None):
         with self.connection(write=True) as conn:
@@ -782,6 +791,19 @@ class Database:
 
     def automatic_backup(self) -> None:
         """Apply regular snapshot retention and the seven-day UTC interval."""
+        from stock_analysis.collection.execution_context import current_execution
+        from stock_analysis.infrastructure.process_coordination import process_lock
+
+        cancel = (current_execution.get() or {}).get('cancelled')
+        def check_cancelled():
+            if cancel and cancel():
+                from stock_analysis.collection.collection import Cancelled
+                raise Cancelled('等待自动备份时收到取消请求')
+
+        with process_lock(self.path, 'automatic-backup', check_cancelled=check_cancelled if cancel else None):
+            self._automatic_backup()
+
+    def _automatic_backup(self) -> None:
         today = datetime.now(timezone.utc).date()
         earliest_recent = today - timedelta(days=6)
         snapshots = self._automatic_snapshots()

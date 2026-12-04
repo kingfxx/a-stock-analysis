@@ -21,7 +21,9 @@
 | `domains/stocks/stock_lookup.py` | 顶部名称／代码只读查询，名称来自本地股票库和最新申万成员，完整名称优先，返回明确候选 |
 | `domains/etfs/` | 场内 ETF 采集范围、行情交接、分红核对和事实发布。来源适配通过公共 RequestCollector，解析与存储独立 |
 | `domains/stocks/stock_search.py` / `stock_search_worker.py` | 股票全拼及首字母预生成；初始化批量补缺，名称写入同事务发布，pypinyin 仅在短命离线子进程加载；股票库读取只读持久字段 |
-| `domains/stocks/collection_operations.py` | 个股首次/手动/分组执行编排与轻量运行状态；复用事实服务及公共来源，不复制业务缓存 |
+| `domains/stocks/collection_operations.py` | 个股首次、手动和分组任务的范围、原子领取、执行及失联收尾，复用事实服务及公共来源 |
+| `domains/stocks/collection_process.py` / `collection_worker.py` | 主后台派发和回收短命子进程，子端绑定现有数据库并执行单个个股任务。进度、取消和结果继续通过 SQLite 共享 |
+| `infrastructure/process_coordination.py` | 采集子树的 Windows 生命周期管理及同库进程锁，服务启动、恢复换库和自动备份复用 |
 | `domains/stocks/group_execution.py` | 分组业务依赖及有界工作线程，复用唯一operation和取消生命周期 |
 | `domains/stocks/group_requests.py` | 独立来源通道、最多20股请求合并及全页校验/内存分流，同源仍走公共collector |
 | `domains/stocks/group_batches.py` | 真实共享分段合并、逐股同事务计数和批次终态，不复制source |

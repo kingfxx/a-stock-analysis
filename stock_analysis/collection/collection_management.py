@@ -418,6 +418,10 @@ class CollectionManagement:
                 "error='后台重启，已归档来源保留' WHERE domain='research_aluminum' AND status='running'",
                 (recovered_at,),
             )
+            conn.execute("UPDATE collection_schedule_slots SET status='complete',finished_at=(SELECT finished_at "
+                         "FROM collection_operations WHERE operation_id=operation_ref),updated_at=?,error=NULL "
+                         "WHERE status='running' AND EXISTS (SELECT 1 FROM collection_operations "
+                         "WHERE operation_id=operation_ref AND task_key='stocks' AND status='complete')", (recovered_at,))
             conn.execute("UPDATE collection_schedule_slots SET status=CASE WHEN attempts<2 THEN 'pending' ELSE 'failed' END,"
                          "updated_at=?,error='后台中断；已提交分段保留，最多自动恢复一次' WHERE status='running'", (recovered_at,))
             conn.execute("UPDATE collection_batches SET status='skipped',finished_at=?,error='后台中断，本轮未请求' "
@@ -589,7 +593,7 @@ class Scheduler:
             while True:
                 with self.management.db.connection() as conn:
                     active = conn.execute("SELECT 1 FROM collection_operations WHERE task_key='stocks' AND status='running' LIMIT 1").fetchone()
-                if not active:
+                if not active and not self.management.stocks.workers_active():
                     break
                 if time.monotonic() >= deadline:
                     raise RuntimeError('个股采集尚未退出，不能关闭数据库')
