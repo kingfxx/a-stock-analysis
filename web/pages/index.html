@@ -86,6 +86,8 @@
     .chart-explanation .below { margin:0 0 15px; }
     .chart-explanation .mini { background:#172026; }
     .chart-explanation .disclosure-audit { grid-column:1 / -1; }
+    .disclosure-audit summary { max-width:100%; margin-top:8px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; }
+    #disclosure-audit-rows { margin-top:8px; }
     .disclosure-audit-row { padding:9px 0; border-top:1px solid var(--line); }
     .disclosure-audit-row:first-child { border-top:0; }
     .disclosure-audit-row strong { display:block; margin-bottom:3px; color:var(--ink); font-size:13px; }
@@ -234,7 +236,13 @@
       <div class="below">
         <section class="mini"><h3>时间口径</h3><p>横轴是财报所属季度。披露日优先采用已核验的巨潮原始正式报告日期，人工覆盖优先；未核验时显示新浪校正候选并标明来源状态。修订公告日单独提示为最近已知修订日期。公告元数据不包含 PDF 正文，不能证明财务数值属于首次披露版本。股价取最终采用披露日或此前最近交易日的收盘价。相隔超过 15 天的价格不算披露日价格；若处于有前后交易记录的长间隔内，以空心圆点标出最近收盘参考值，与相邻价格点之间用虚线连接。悬停可查看实际交易日。</p></section>
         <section class="mini"><h3>来源与缺口</h3><p>季度财务和报告期末股本来自新浪财报三表；披露日前的不复权及前复权价格来自腾讯日 K。日线统一存储、供各图表复用，财务图按披露日期匹配价格快照及长间隔参考点。季末市值按季末当日或此前最近交易日的不复权收盘价×该报告期末总股本计算，实际价格日期见悬浮提示；相隔超过 15 天则留空。披露日估算市值按披露日价格×报告期末股本计算；缺少价格或股本时留空。</p></section>
-        <section class="mini disclosure-audit" id="disclosure-audit" hidden><h3>披露日期来源与核验</h3><div id="disclosure-audit-rows"></div></section>
+        <section class="mini disclosure-audit" id="disclosure-audit" hidden>
+          <p>查看各期用于匹配股价和估算市值的披露日、日期来源及核验状态。</p>
+          <details>
+            <summary>披露日期来源与核验</summary>
+            <div id="disclosure-audit-rows"></div>
+          </details>
+        </section>
       </div>
     </details>
   </section>
