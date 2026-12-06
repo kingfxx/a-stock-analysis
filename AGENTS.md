@@ -8,6 +8,7 @@
 | 新增／改造批量采集、采集元数据迁移、历史回填及覆盖验收 | [批量采集](./docs/agent-rules/collection.md) |
 | 财务指标、行业财务、Checklist、正式财报、研报技能 | [财务与财报](./docs/agent-rules/finance-and-reports.md) 对应章节 |
 | SQLite 表、采集存储、迁移及维护统计 | [SQLite 存储与维护](./docs/agent-rules/sqlite.md) |
+| 新增／修改研究页面、组件或指标图的主题样式 | [浅色与深色主题](./docs/agent-rules/architecture.md#浅色与深色主题) |
 | 新增／修改图表及悬浮提示 | [图表悬浮提示](./docs/chart-tooltip-style.md) |
 
 ## Git
