@@ -538,7 +538,7 @@
     function plot(id,traces,extra={}) {
       if(!el(id)._fullLayout)el(id).replaceChildren();
       if(typeof Plotly==='undefined'){el(id).textContent='图表组件未加载，明细表仍可查看。';return;}
-      return Plotly.react(id,traces,{paper_bgcolor:'transparent',plot_bgcolor:'transparent',font:{color:'#d8e6e9',family:'Microsoft YaHei UI, Arial'},
+      return (globalThis.ResearchTheme?.plot ?? Plotly.react)(id,traces,{paper_bgcolor:'transparent',plot_bgcolor:'transparent',font:{color:'#d8e6e9',family:'Microsoft YaHei UI, Arial'},
         margin:{l:65,r:25,t:30,b:95},showlegend:false,hovermode:'closest',
         xaxis:{tickangle:-25,automargin:true},yaxis:{gridcolor:'#304049',zerolinecolor:'#56717e',title:{text:el('fs-unit').value},automargin:true},...extra},
         {responsive:true,displaylogo:false,locale:'zh-CN'});

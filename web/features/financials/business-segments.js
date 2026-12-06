@@ -5,7 +5,14 @@
   const shares = {revenue:'revenue_share',cost:'cost_share',gross_profit:'profit_share'};
   const dimensions = {'1':'行业','2':'产品','3':'地区'};
   const frequencies = {'12-31':'年报','06-30':'中报','03-31':'一季报','09-30':'三季报'};
-  const colors = ['#38c4dc','#f4d35e','#72c9b3','#b79be8','#f09a75','#729fec','#df91ba','#9dbb73','#c9aa7c','#7cbdcb','#c4b9ee','#b7c6cf'];
+  const seriesPalette = [
+    ['#38c4dc', '#278e9a'], ['#8098f2', '#5376ba'], ['#72c9b3', '#4e9b80'],
+    ['#b79be8', '#8b66b0'], ['#f09a75', '#c67464'], ['#729fec', '#475c85'],
+    ['#df91ba', '#ab5b8e'], ['#9dbb73', '#6e8e55'], ['#d8a398', '#936e62'],
+    ['#7cbdcb', '#5992ad'], ['#c4b9ee', '#6965a5'], ['#b7c6cf', '#758899']
+  ];
+  const colors = seriesPalette.map(([dark])=>dark);
+  const lightSeriesColors = new Map(seriesPalette);
   const totals = new Set(['合计','总计','主营业务合计','主营收入合计','主营业务收入合计','营业收入合计','营业成本合计','主营业务成本合计']);
   const valid = value => typeof value === 'number' && Number.isFinite(value);
   const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -99,7 +106,7 @@
       target.setAttribute('aria-label',el(id+'-title').textContent);
       const hasValues=traces.some(t=>t.y.some(valid));
       if(typeof Plotly==='undefined') {target.textContent='图表组件未加载，请查看明细表。';return;}
-      Plotly.react(target,hasValues?traces:[],{
+      (globalThis.ResearchTheme?.plot ?? Plotly.react)(target,hasValues?traces:[],{
         paper_bgcolor:'transparent',plot_bgcolor:'transparent',font:{family:'Microsoft YaHei UI, Arial, sans-serif',color:'#9aadb3',size:12},
         margin:{l:72,r:25,t:25,b:95},barmode:mode,hovermode:'closest',
         hoverlabel:{bgcolor:'#202e35',bordercolor:'#526b78',font:{color:'#edf4f4',size:13},namelength:-1},
@@ -107,7 +114,7 @@
         yaxis:{title:{text:unit},gridcolor:'#304049',zerolinecolor:'#6c808b',tickformat:',.2~f',automargin:true},
         legend:{orientation:'h',y:-0.25,x:0,font:{size:11}},
         annotations:hasValues?[]:[{text:'当前选择暂无有效数据，请调整筛选或查看明细',xref:'paper',yref:'paper',x:0.5,y:0.5,showarrow:false,font:{color:'#9aadb3'}}]
-      },{responsive:true,displaylogo:false,modeBarButtonsToRemove:['select2d','lasso2d']});
+      },{responsive:true,displaylogo:false,modeBarButtonsToRemove:['select2d','lasso2d']},lightSeriesColors);
     }
     function traces(periods,dimension,field,keys,scale,percentMode=false,line=false) {
       const colorsByKey=colorMap(dimension);
@@ -135,7 +142,10 @@
         selectionDimension=dimension;
       }
       const mapping=colorMap(dimension);
-      el('bs-project-options').innerHTML='<button type="button" data-bs-selection="all">全选</button><button type="button" data-bs-selection="none">清空</button>'+rows.map((r,index)=>`<label><input type="checkbox" data-bs-project="${index}" ${selected.has(r.item_key)?'checked':''}><span style="background:${mapping.get(r.item_key)}" class="bs-swatch"></span>${esc(r.item_name)}</label>`).join('');
+      el('bs-project-options').innerHTML='<button type="button" data-bs-selection="all">全选</button><button type="button" data-bs-selection="none">清空</button>'+rows.map((r,index)=>{
+        const color=mapping.get(r.item_key);
+        return `<label><input type="checkbox" data-bs-project="${index}" ${selected.has(r.item_key)?'checked':''}><span style="background:light-dark(${lightSeriesColors.get(color)}, ${color})" class="bs-swatch"></span>${esc(r.item_name)}</label>`;
+      }).join('');
       el('bs-project-caption').textContent=`展示项目 ${rows.filter(r=>selected.has(r.item_key)).length} / ${rows.length} · 点击调整`;
       el('bs-project-options').querySelectorAll('[data-bs-project]').forEach(input=>input.addEventListener('change',()=>{const key=rows[Number(input.dataset.bsProject)].item_key;input.checked?selected.add(key):selected.delete(key);render();}));
       el('bs-project-options').querySelectorAll('[data-bs-selection]').forEach(button=>button.addEventListener('click',()=>{selected=new Set(button.dataset.bsSelection==='all'?rows.map(r=>r.item_key):[]);render();}));
@@ -163,7 +173,7 @@
       note('share').textContent='采用来源占比，负抵销保留，不强制合计100%；缺失、隐藏项目和分类层级差异均可能影响可见合计。';
       plot('bs-share',traces(periods,dimension,shares[field],selected,0.01,true),'%');
       title('yoy').textContent=`分项${fields[field]}同比`;
-      note('yoy').textContent=`最近三个已存同类报告期，纵轴为${unit}金额；悬浮查看金额、同比变化及占比。基期非正或缺失时不可比；三期都不可比的项目隐藏。颜色区分报告期。`;
+      note('yoy').textContent=`最近三个已存同类报告期，纵轴为${unit}金额；悬浮查看金额、同比变化及占比。基期非正或缺失时不可比；三期都不可比的项目隐藏。颜色区分业务项目。`;
       const comparePeriods=periods.filter(p=>!p.missing).slice(-3),allByDate=new Map(data.periods.map(p=>[p.report_date,p]));
       const yoyTraces=catalog(periods,dimension).filter(row=>selected.has(row.item_key)).map((item,index)=>{
         const points=comparePeriods.map(p=>{const previous=allByDate.get(`${Number(p.report_date.slice(0,4))-1}${p.report_date.slice(4)}`);const current=items(p,dimension).find(r=>r.item_key===item.item_key);const before=items(previous,dimension).find(r=>r.item_key===item.item_key);return {period:p,current,growth:growth(current?.[field],before?.[field])};});

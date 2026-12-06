@@ -177,7 +177,7 @@
     }
     if (emptyDataMessage && active.length && active.every(series => series.values.every(value => value == null)))
       layout.annotations = [{text:emptyDataMessage,xref:'paper',yref:'paper',x:.5,y:.5,showarrow:false,font:{color:'#9aadb3',size:17}}];
-    Plotly.react(elements.chart, traces, layout, {responsive:true,displaylogo:false,locale:'zh-CN'});
+    (globalThis.ResearchTheme?.plot ?? Plotly.react)(elements.chart, traces, layout, {responsive:true,displaylogo:false,locale:'zh-CN'});
     return {referenceCount, showQoq, comparisonText, periodOffsets};
   }
   function history({elements, rows, active, selectedPeriod, label, showQoq, comparisonText, periodOffsets, emptyDataMessage = '', marketComparisonLabel = '股价／市值'}) {

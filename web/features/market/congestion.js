@@ -214,7 +214,7 @@
     const thresholdShapes=levels.flatMap((value,i)=>!Number.isFinite(value)?[]:[{type:'line',xref:'paper',yref:'y',x0:0,x1:1,y0:value,y1:value,line:{color:colors[i],dash:'dash',width:1.5}}]);
     const chart=el('chart');
     chart._congestionBaseShapes=thresholdShapes;
-    const renderPromise=Plotly.react(chart,traces,{paper_bgcolor:'#1a2429',plot_bgcolor:'#1a2429',font:{color:'#edf4f4'},
+    const renderPromise=(globalThis.ResearchTheme?.plot ?? Plotly.react)(chart,traces,{paper_bgcolor:'#1a2429',plot_bgcolor:'#1a2429',font:{color:'#edf4f4'},
       uirevision:JSON.stringify([el('index').value,el('range').value,frequency,amountOverlay]),
       margin:{l:65,r:hasPointSeries?110:75,t:20,b:hasAmountSeries?68:76},hovermode:'x unified',barmode:'overlay',legend:{orientation:'h',x:0.5,xanchor:'center',y:-0.2},
       xaxis:{type:'date',gridcolor:'#30434d',tickformat:'%Y-%m',hoverformat:'%Y-%m-%d',range:[lower||series.firstCongestion||dates[0]||upper,upper],...(hasAmountSeries?{anchor:'y',showticklabels:false,showline:false}:{})},
@@ -231,11 +231,11 @@
           const hoveredDate=event?.points?.find(point=>point.x!==undefined)?.x;
           if(hoveredDate===undefined)return;
           const line={type:'line',xref:'x',yref:'paper',x0:hoveredDate,x1:hoveredDate,y0:0,y1:1,layer:'above',line:{color:'#9aadb3',width:1,dash:'dot'}};
-          Plotly.relayout(chart,{shapes:[...(chart._congestionBaseShapes||[]),line]});
+          (globalThis.ResearchTheme?.relayout ?? Plotly.relayout)(chart,{shapes:[...(chart._congestionBaseShapes||[]),line]});
         });
         chart.on('plotly_unhover',()=>{
           clearTimeout(crosshairTimer);
-          crosshairTimer=setTimeout(()=>Plotly.relayout(chart,{shapes:chart._congestionBaseShapes||[]}),60);
+          crosshairTimer=setTimeout(()=>(globalThis.ResearchTheme?.relayout ?? Plotly.relayout)(chart,{shapes:chart._congestionBaseShapes||[]}),60);
         });
       }
     });

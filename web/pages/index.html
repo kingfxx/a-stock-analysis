@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>A 股季度分析</title>
   <style>
-    :root { color-scheme: dark; --yellow:#f4d35e; --danger:#f4a9a3; }
+    :root { color-scheme: dark; --yellow:light-dark(var(--light-warm), #f4d35e); --danger:light-dark(var(--light-up), #f4a9a3); }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--research-font-family); }
     button,input,select { font:inherit; }
@@ -14,19 +14,19 @@
     h1 { margin:8px 0 4px; font-size:clamp(27px,3vw,42px); letter-spacing:.03em; font-weight:700; }
     .sub { margin:0; color:var(--muted); font-size:14px; }
     .search { display:flex; gap:8px; align-items:center; }
-    .search input { width:158px; border:1px solid var(--line); background:#202a30; color:var(--ink); padding:11px 13px; border-radius:7px; outline:none; }
+    .search input { width:158px; border:1px solid var(--line); background:light-dark(var(--light-hover), #202a30); color:var(--ink); padding:11px 13px; border-radius:7px; outline:none; }
     .lookup { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
     .lookup-candidates:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; width:100%; }
     .cached-picker { position:relative; min-width:210px; }
-    .cached-picker summary { cursor:pointer; list-style:none; border:1px solid var(--line); background:#202a30; border-radius:7px; padding:11px 13px; max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .cached-picker summary { cursor:pointer; list-style:none; border:1px solid var(--line); background:light-dark(var(--light-hover), #202a30); border-radius:7px; padding:11px 13px; max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .cached-picker summary::-webkit-details-marker { display:none; }
     .cached-picker summary::after { content:'⌄'; float:right; color:var(--muted); }
     .cached-picker[open] summary { border-color:var(--cyan); }
-    .cached-menu { position:absolute; z-index:10; top:calc(100% + 6px); right:0; width:600px; max-width:calc(100vw - 24px); padding:12px; overflow-y:auto; background:#202a30; border:1px solid #4b616d; border-radius:8px; box-shadow:0 12px 30px #0008; }
-    .cached-menu input { width:100%; border:1px solid #4b616d; background:#101a20; color:var(--ink); border-radius:6px; padding:9px 10px; outline:none; }
+    .cached-menu { position:absolute; z-index:10; top:calc(100% + 6px); right:0; width:600px; max-width:calc(100vw - 24px); padding:12px; overflow-y:auto; background:light-dark(var(--light-hover), #202a30); border:1px solid light-dark(var(--light-accent), #4b616d); border-radius:8px; box-shadow:0 12px 30px #0008; }
+    .cached-menu input { width:100%; border:1px solid light-dark(var(--light-accent), #4b616d); background:light-dark(var(--light-panel), #101a20); color:var(--ink); border-radius:6px; padding:9px 10px; outline:none; }
     .cached-list { max-height:360px; overflow:auto; padding-top:6px; min-width:0; }
     .cached-list button { display:block; width:100%; padding:9px 10px; text-align:left; color:var(--ink); background:transparent; font-weight:500; }
-    .cached-list button:hover,.cached-list button:focus-visible { background:#355363; }
+    .cached-list button:hover,.cached-list button:focus-visible { background:light-dark(var(--light-accent-bg), #355363); }
     .cached-list p { margin:7px 9px; color:var(--muted); font-size:13px; }
     .stock-picker-body { display:grid; grid-template-columns:155px minmax(0,1fr); gap:10px; margin-top:10px; }
     .stock-groups { max-height:360px; overflow:auto; border-right:1px solid var(--line); padding-right:8px; }
@@ -34,7 +34,7 @@
     .cached-menu button { background:transparent; color:var(--ink); font-weight:400; padding:8px 9px; }
     .cached-menu [hidden] { display:none !important; }
     .stock-group-row > button:first-child { flex:1; min-width:0; text-align:left; overflow-wrap:anywhere; }
-    .stock-group-row > button[aria-pressed="true"] { background:#355363; }
+    .stock-group-row > button[aria-pressed="true"] { background:light-dark(var(--light-accent-bg), #355363); }
     .stock-group-row .group-move { padding:7px 5px; font-size:13px; }
     .stock-group-row button:disabled { opacity:.4; cursor:default; }
     .stock-picker-footer,.stock-group-edit,.stock-group-target,.stock-batch { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; }
@@ -51,10 +51,10 @@
     .stock-member-row .stock-drag-handle { width:auto; flex-shrink:0; padding:8px 4px; color:var(--muted); cursor:grab; touch-action:none; user-select:none; }
     .stock-drag-handle:active { cursor:grabbing; }
     .stock-drag-handle:disabled { opacity:.4; cursor:default; }
-    .stock-dragging { opacity:.45; background:#355363; }
+    .stock-dragging { opacity:.45; background:light-dark(var(--light-accent-bg), #355363); }
     .stock-drop-before { box-shadow:inset 0 2px var(--cyan); }
     .stock-drop-after { box-shadow:inset 0 -2px var(--cyan); }
-    .stock-drag-preview { position:fixed; z-index:100; pointer-events:none; max-width:calc(100vw - 24px); padding:9px 12px; border:1px solid var(--cyan); border-radius:6px; background:#26343c; color:var(--ink); font-size:14px; box-shadow:0 8px 18px #0008; }
+    .stock-drag-preview { position:fixed; z-index:100; pointer-events:none; max-width:calc(100vw - 24px); padding:9px 12px; border:1px solid var(--cyan); border-radius:6px; background:light-dark(var(--light-hover), #26343c); color:var(--ink); font-size:14px; box-shadow:0 8px 18px #0008; }
     .cached-menu .stock-check-row input { width:17px; height:17px; flex-shrink:0; }
     .stock-name { display:block; }
     .stock-tags { display:block; margin-top:2px; overflow-wrap:anywhere; }
@@ -62,7 +62,7 @@
     #stock-picker-message:empty { display:none; }
     @media(max-width:800px) { .stock-picker-body{grid-template-columns:1fr} .stock-groups{display:flex;flex-wrap:wrap;gap:4px;border-right:0;border-bottom:1px solid var(--line);padding:0 0 8px;max-height:150px} .stock-group-row{max-width:100%} .stock-group-edit input{width:100%} .cached-picker summary{max-width:none} }
     .search input:focus, select:focus, button:focus-visible, a:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
-    button { cursor:pointer; border:0; background:var(--cyan); color:#071418; border-radius:7px; padding:11px 17px; font-weight:700; }
+    button { cursor:pointer; border:0; background:var(--button-primary-bg); color:var(--button-primary-ink); border-radius:7px; padding:11px 17px; font-weight:700; }
     .refresh { color:var(--muted); text-decoration:none; font-size:13px; padding:9px; }
     .refresh:hover { color:var(--ink); }
     button.refresh { background:transparent; font-weight:400; white-space:nowrap; }
@@ -76,7 +76,7 @@
     .panel-head h2 { margin:0 0 5px; font-size:22px; overflow-wrap:anywhere; }
     .panel-head p { margin:0; color:var(--muted); font-size:var(--research-detail-size); max-width:700px; line-height:1.55; }
     .controls { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
-    select { min-width:170px; border:1px solid #4b616d; background:#26343c; color:var(--ink); padding:10px 12px; border-radius:7px; }
+    select { min-width:170px; border:1px solid light-dark(var(--light-accent), #4b616d); background:light-dark(var(--light-hover), #26343c); color:var(--ink); padding:10px 12px; border-radius:7px; }
     .note { margin:0; padding:0 27px 23px; color:var(--muted); font-size:13px; line-height:1.6; }
     .note[role="status"]:empty { display:none; }
     .forecast-entry { margin:0 27px; }
@@ -84,7 +84,7 @@
     .chart-explanation summary { width:max-content; padding:12px 0; color:var(--cyan); font-size:13px; cursor:pointer; }
     .chart-explanation .note { padding:0 0 13px; }
     .chart-explanation .below { margin:0 0 15px; }
-    .chart-explanation .mini { background:#172026; }
+    .chart-explanation .mini { background:light-dark(var(--light-panel), #172026); }
     .chart-explanation .disclosure-audit { grid-column:1 / -1; }
     .disclosure-audit summary { max-width:100%; margin-top:8px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; }
     #disclosure-audit-rows { margin-top:8px; }
@@ -93,52 +93,49 @@
     .disclosure-audit-row strong { display:block; margin-bottom:3px; color:var(--ink); font-size:13px; }
     .disclosure-audit-row p { margin:2px 0; color:var(--muted); font-size:12px; line-height:1.65; }
     .below { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px; }
-    .mini { padding:20px 23px; background:#172026; border:1px solid var(--line); border-radius:10px; }
-    .mini h3 { margin:0 0 9px; font-size:14px; color:#d8e6e9; }
+    .mini { padding:20px 23px; background:light-dark(var(--light-panel), #172026); border:1px solid var(--line); border-radius:10px; }
+    .mini h3 { margin:0 0 9px; font-size:14px; color:light-dark(var(--light-ink), #d8e6e9); }
     .mini p { margin:0; color:var(--muted); font-size:13px; line-height:1.75; }
     .valuation-panel { margin-top:18px; }
-    .valuation-panel .panel-head { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; align-items:stretch; }
-    .valuation-caption-row,.valuation-controls { display:grid; grid-template-columns:445px 150px 170px 130px 178px; gap:12px; align-items:center; }
-    .valuation-caption-row p { margin:0; }
-    .valuation-caption-row label { display:block; margin:0; font-size:13px; white-space:nowrap; }
-    .valuation-controls { align-items:center; }
+    .valuation-panel .panel-head { display:grid; grid-template-columns:minmax(0,1fr); gap:7px; align-items:stretch; container-type:inline-size; }
+    .valuation-controls { display:flex; flex-wrap:wrap; align-items:end; gap:10px 12px; }
+    .valuation-filters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); flex:1 0 min(100%, 330px); gap:8px; }
+    .valuation-filters label { display:grid; gap:4px; margin:0; font-size:13px; }
+    .valuation-filters select { width:100%; min-width:0; padding:8px 9px; font-size:14px; }
     .valuation-navigation-row { flex:1 0 100%; display:flex; justify-content:flex-start; }
-    .valuation-controls .period { justify-self:start; }
-    .valuation-controls .period button { padding:8px 7px; font-size:15px; }
-    .valuation-controls > select { width:100%; min-width:0; padding:8px 9px; font-size:14px; }
-    .valuation-overlay { justify-self:start; width:max-content; border:1px solid #49616b; background:#202a30; color:var(--ink); font-size:inherit; padding:9px 12px; font-weight:400; white-space:nowrap; }
-    .valuation-overlay[aria-pressed="true"] { border-color:#d4ad57; color:#f4d35e; background:#3a3629; }
-    @media(max-width:1200px) {
-      .valuation-caption-row { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
-      .valuation-caption-row p { grid-column:1/-1; }
-      .valuation-controls { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
-      .valuation-controls .period,.valuation-controls .valuation-overlay { grid-column:1/-1; justify-self:start; }
+    .valuation-controls .period { flex:none; flex-wrap:nowrap; max-width:100%; overflow-x:auto; }
+    .valuation-controls .period button { flex:none; padding:8px 7px; font-size:15px; white-space:nowrap; }
+    .valuation-overlay { justify-self:start; width:max-content; border:1px solid light-dark(var(--light-accent), #49616b); background:light-dark(var(--light-hover), #202a30); color:var(--ink); font-size:inherit; padding:9px 12px; font-weight:400; white-space:nowrap; }
+    .valuation-overlay[aria-pressed="true"] { border-color:light-dark(var(--light-up), #d4ad57); color:light-dark(var(--light-up), #f4d35e); background:light-dark(var(--light-hover), #3a3629); }
+    @container (width < 440px) {
+      .valuation-controls .period button { padding-inline:6px; font-size:13px; }
+      .valuation-filters select { padding-inline:5px; font-size:13px; }
     }
     .valuation-overview { display:grid; grid-template-columns:210px minmax(0,1fr); gap:22px; padding:22px 27px 5px; }
-    .valuation-current { padding:18px 20px; background:#24343d; border:1px solid #3d5966; border-radius:10px; }
-    .valuation-current small { display:block; color:#afc2c9; font-size:12px; }
-    .valuation-current strong { display:block; color:#fff; font-size:34px; line-height:1.25; font-variant-numeric:tabular-nums; }
+    .valuation-current { padding:18px 20px; background:light-dark(var(--light-hover), #24343d); border:1px solid light-dark(var(--light-border), #3d5966); border-radius:10px; }
+    .valuation-current small { display:block; color:light-dark(var(--light-ink), #afc2c9); font-size:12px; }
+    .valuation-current strong { display:block; color:light-dark(var(--light-ink), #fff); font-size:34px; line-height:1.25; font-variant-numeric:tabular-nums; }
     .valuation-current span { color:var(--muted); font-size:12px; }
-    .valuation-position { display:inline-block; margin:0 0 8px; padding:3px 9px; border-radius:5px; color:#afc2c9; background:#30434d; font-size:20px; font-weight:650; }
+    .valuation-position { display:inline-block; margin:0 0 8px; padding:3px 9px; border-radius:5px; color:light-dark(var(--light-ink), #afc2c9); background:light-dark(var(--light-accent-bg), #30434d); font-size:20px; font-weight:650; }
     #valuation-standard[hidden] { display:none!important; }
-    .valuation-position[data-tone="extreme-low"] { color:#70f0ad; background:rgba(46,204,113,.24); }
-    .valuation-position[data-tone="low"] { color:#86d7be; background:rgba(106,201,170,.16); }
-    .valuation-position[data-tone="slightly-low"] { color:#a5cedb; background:rgba(113,173,194,.10); }
-    .valuation-position[data-tone="middle"] { color:#f4cf94; background:rgba(244,181,96,.12); }
-    .valuation-position[data-tone="slightly-high"] { color:#efb28a; background:rgba(230,153,104,.10); }
-    .valuation-position[data-tone="high"] { color:#f3a1a0; background:rgba(237,129,128,.16); }
-    .valuation-position[data-tone="extreme-high"] { color:#ff7d96; background:rgba(244,74,109,.24); }
+    .valuation-position[data-tone="extreme-low"] { color:light-dark(var(--light-down), #70f0ad); background:rgba(46,204,113,.24); }
+    .valuation-position[data-tone="low"] { color:light-dark(var(--light-down), #86d7be); background:rgba(106,201,170,.16); }
+    .valuation-position[data-tone="slightly-low"] { color:light-dark(var(--light-accent), #a5cedb); background:rgba(113,173,194,.10); }
+    .valuation-position[data-tone="middle"] { color:light-dark(var(--light-up), #f4cf94); background:rgba(244,181,96,.12); }
+    .valuation-position[data-tone="slightly-high"] { color:light-dark(var(--light-up), #efb28a); background:rgba(230,153,104,.10); }
+    .valuation-position[data-tone="high"] { color:light-dark(var(--light-up), #f3a1a0); background:rgba(237,129,128,.16); }
+    .valuation-position[data-tone="extreme-high"] { color:light-dark(var(--light-red), #ff7d96); background:rgba(244,74,109,.24); }
     .valuation-current .valuation-position-basis { margin:6px 0 4px; line-height:1.5; }
     .valuation-summary { display:flex; justify-content:center; flex-direction:column; gap:7px; min-width:0; }
-    .valuation-summary p { margin:0; color:#dce8e8; line-height:1.6; font-size:15px; }
-    .valuation-summary strong { color:#f4d35e; font-weight:700; }
+    .valuation-summary p { margin:0; color:light-dark(var(--light-ink), #dce8e8); line-height:1.6; font-size:15px; }
+    .valuation-summary strong { color:light-dark(var(--light-up), #f4d35e); font-weight:700; }
     .valuation-levels { display:flex; gap:20px; flex-wrap:wrap; padding:14px 27px 0; color:var(--muted); font-size:13px; }
     .valuation-levels span { display:inline-flex; align-items:center; gap:7px; }
     .valuation-levels i { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--level-color); }
     .valuation-levels b { color:var(--ink); font-weight:600; }
     #valuation-chart { height:400px; }
     .valuation-note { padding-top:2px; }
-    .valuation-negative-note { padding-top:14px; padding-bottom:10px; color:#ffe5a1; }
+    .valuation-negative-note { padding-top:14px; padding-bottom:10px; color:light-dark(var(--light-up), #ffe5a1); }
     .chip-region { margin-top:32px; }
     .chip-region > h2 { margin:0 0 7px; font-size:26px; }
     .chip-region > .sub { margin-bottom:18px; line-height:1.6; }
@@ -149,26 +146,26 @@
     .chip-controls select { width:100%; min-width:0; box-sizing:border-box; padding:8px 9px; font-size:var(--research-input-size); }
     .chip-chart { height:390px; }
     .chip-summary { padding:18px 27px 12px; color:var(--ink); font-size:14px; line-height:1.7; }
-    .chip-table-wrap { max-width:100%; overflow-x:auto; margin:0 27px 14px; border:1px solid #304049; border-radius:6px; }
+    .chip-table-wrap { max-width:100%; overflow-x:auto; margin:0 27px 14px; border:1px solid light-dark(var(--light-line), #304049); border-radius:6px; }
     .chip-table-toolbar { display:flex; margin:0 27px 10px; }
     .chip-data-table { width:max-content; min-width:100%; border-collapse:collapse; font-size:var(--research-detail-size); font-variant-numeric:tabular-nums; }
-    .chip-data-table th,.chip-data-table td { min-width:126px; padding:10px 13px; text-align:right; white-space:nowrap; border-right:1px solid #304049; border-bottom:1px solid #304049; }
+    .chip-data-table th,.chip-data-table td { min-width:126px; padding:10px 13px; text-align:right; white-space:nowrap; border-right:1px solid light-dark(var(--light-line), #304049); border-bottom:1px solid light-dark(var(--light-line), #304049); }
     .chip-data-table th:first-child,.chip-data-table td:first-child { position:sticky; left:0; min-width:160px; text-align:left; }
-    .chip-data-table th:first-child { z-index:3; background:#202e35; }
-    .chip-data-table td:first-child { z-index:1; background:#1a2227; color:var(--muted); }
-    .chip-data-table th { color:var(--muted); background:#202e35; font-weight:var(--research-table-header-weight); }
-    .chip-data-table td { background:#1a2227; }
+    .chip-data-table th:first-child { z-index:3; background:light-dark(var(--light-hover), #202e35); }
+    .chip-data-table td:first-child { z-index:1; background:light-dark(var(--light-panel), #1a2227); color:var(--muted); }
+    .chip-data-table th { color:var(--muted); background:light-dark(var(--light-hover), #202e35); font-weight:var(--research-table-header-weight); }
+    .chip-data-table td { background:light-dark(var(--light-panel), #1a2227); }
     .chip-data-table tbody tr:last-child td { border-bottom:0; }
     .chip-data-table .chip-table-label { display:block; color:var(--ink); font-weight:var(--research-emphasis-weight); }
     .chip-data-table .chip-table-empty { text-align:left; color:var(--muted); }
-    .chip-data-table .chip-positive { color:#f09a75; }
-    .chip-data-table .chip-negative { color:#72c9b3; }
+    .chip-data-table .chip-positive { color:light-dark(var(--light-up), #f09a75); }
+    .chip-data-table .chip-negative { color:light-dark(var(--light-down), #72c9b3); }
     .chip-panel .note { padding-bottom:14px; }
     @media(max-width:800px) { .chip-chart{height:340px} .chip-summary{padding:16px 15px 10px} .chip-table-wrap{margin:0 15px 14px} .chip-table-toolbar{margin-inline:15px} .chip-controls{width:100%} }
     @media(max-width:520px) { .chip-controls{grid-template-columns:1fr} }
     .error,.warning { border-radius:8px; margin-bottom:15px; padding:12px 16px; font-size:14px; }
-    .error { background:#442729; color:#ffe2df; }
-    .warning { background:#4a3c22; color:#ffe5a1; }
+    .error { background:light-dark(var(--light-up-bg), #442729); color:light-dark(var(--light-up), #ffe2df); }
+    .warning { background:light-dark(var(--light-warm-bg), #4a3c22); color:light-dark(var(--light-up), #ffe5a1); }
     .hide { display:none; }
     @media(max-width:800px) { .comparison-panel .controls{display:flex;gap:10px}.comparison-panel .comparison-range-control{width:100%}.shell{padding:18px 12px 32px} header{align-items:start;flex-direction:column} .lookup,.search{width:100%} .search input{flex:1;min-width:0} .cached-picker{width:100%} .cached-menu{left:0;right:auto;width:100%} .panel-head{padding:20px 15px} .panel-head > div:first-child{width:100%} .controls{width:100%;min-width:0} .metric-choice{flex:1 1 100%;min-width:0} .metric-choice select{min-width:0} .controls .period{width:100%;min-width:0} .controls .period button{flex:1;min-width:0;padding:10px 6px} select{flex:1} .chart-scroll-hint:not([hidden]){display:block;margin:10px 15px 0;color:var(--muted);font-size:12px} .note{padding:0 15px 18px} .below{grid-template-columns:1fr} .valuation-overview{grid-template-columns:1fr;padding:18px 15px 0;gap:13px} .valuation-current{max-width:230px} .valuation-levels{padding:14px 15px 0;gap:8px 17px} #valuation-chart{height:360px} .trend-history-heading{margin:16px 15px 9px}.trend-history-scroll{max-width:calc(100% - 30px);margin:0 15px}.trend-history-footer{margin:9px 15px 13px}.forecast-entry{margin:0 15px}.chart-explanation{margin:0 15px 15px} }
     .context-stock { display:none; }
@@ -176,6 +173,8 @@
     @media(max-width:800px) { html { scroll-padding-top:110px; } }
   </style>
   <link rel="stylesheet" href="/research-layout.css?v=20261017-shared-sidebar-v1">
+  <link rel="stylesheet" href="/research-theme.css">
+  <script src="/research-theme.js"></script>
 </head>
 <body>
 <main class="shell">
@@ -215,9 +214,9 @@
         <h2 id="chart-title">归母净利润与披露日前复权股价</h2>
         <p id="chart-subtitle">A 柱形：归母净利润（亿元） · C 折线：披露日前复权股价（元/股）</p>
         <div class="series-key" aria-label="固定颜色图例">
-          <span style="--series-color:#38c4dc"><i aria-hidden="true"></i>A · 青色</span>
-          <span style="--series-color:#b9a0f5"><i aria-hidden="true"></i>B · 紫色</span>
-          <span style="--series-color:#f4d35e"><i aria-hidden="true"></i>C · 黄色</span>
+          <span style="--series-color:var(--cyan)"><i aria-hidden="true"></i>A · 青色</span>
+          <span style="--series-color:light-dark(var(--light-purple), #b9a0f5)"><i aria-hidden="true"></i>B · 紫色</span>
+          <span style="--series-color:var(--yellow)"><i aria-hidden="true"></i>C · 黄色</span>
         </div>
       </div>
       <div id="trend-controls-mount"></div>
@@ -251,13 +250,7 @@
       <div>
         <h2>估值与分位</h2>
       </div>
-      <div class="valuation-caption-row">
-        <p>估值走势 · 与所选区间历史分布及当前同行业均值对照</p>
-        <label for="valuation-range">时间范围</label>
-        <label for="valuation-benchmark">比较基准</label>
-        <label for="valuation-frequency">展示频率</label>
-        <span aria-hidden="true"></span>
-      </div>
+      <p>估值走势 · 与所选区间历史分布及当前同行业均值对照</p>
       <div class="valuation-controls">
         <div class="period" role="group" aria-label="估值指标">
           <button type="button" data-valuation-metric="pe" class="active">市盈率 PE</button>
@@ -266,22 +259,30 @@
           <button type="button" data-valuation-metric="dividend_yield">股息率</button>
           <button type="button" id="dcf-toggle" aria-expanded="false" aria-controls="dcf-panel">DCF 估值</button>
         </div>
-        <select id="valuation-range" aria-label="估值时间范围">
-          <option value="10" selected>最近 10 年</option>
-          <option value="5">最近 5 年</option>
-          <option value="3">最近 3 年</option>
-        </select>
-        <select id="valuation-benchmark" aria-label="估值比较基准">
-          <option value="percentile" selected>历史分位</option>
-          <option value="stddev">均值 ±1 标准差</option>
-        </select>
-        <select id="valuation-frequency" aria-label="估值展示频率">
-          <option value="auto" selected>自动</option>
-          <option value="day">日</option>
-          <option value="week">周</option>
-          <option value="month">月</option>
-        </select>
-        <button id="valuation-price-overlay" class="valuation-overlay" type="button" aria-pressed="false">叠加前复权股价</button>
+        <div class="valuation-filters">
+          <label>时间范围
+            <select id="valuation-range" aria-label="估值时间范围">
+              <option value="10" selected>最近 10 年</option>
+              <option value="5">最近 5 年</option>
+              <option value="3">最近 3 年</option>
+            </select>
+          </label>
+          <label>比较基准
+            <select id="valuation-benchmark" aria-label="估值比较基准">
+              <option value="percentile" selected>历史分位</option>
+              <option value="stddev">均值 ±1 标准差</option>
+            </select>
+          </label>
+          <label>展示频率
+            <select id="valuation-frequency" aria-label="估值展示频率">
+              <option value="auto" selected>自动</option>
+              <option value="day">日</option>
+              <option value="week">周</option>
+              <option value="month">月</option>
+            </select>
+          </label>
+        </div>
+        <button id="valuation-price-overlay" class="valuation-overlay" type="button" aria-pressed="false" title="按前复权口径叠加股价">叠加股价</button>
       </div>
       <div class="valuation-navigation-row">
         <button id="valuation-industry-jump" class="industry-navigation" type="button">行业内对比</button>
@@ -301,9 +302,9 @@
       </div>
     </div>
     <div class="valuation-levels" aria-label="历史估值参考线">
-      <span><i id="valuation-high-dot" style="--level-color:#ed8180"></i><small id="valuation-high-label">高位（80% 分位）</small><b id="valuation-high">—</b></span>
-      <span><i style="--level-color:#f4b560"></i><small id="valuation-median-label">中值（50% 分位）</small><b id="valuation-median">—</b></span>
-      <span><i id="valuation-low-dot" style="--level-color:#6ac9aa"></i><small id="valuation-low-label">低位（20% 分位）</small><b id="valuation-low">—</b></span>
+      <span><i id="valuation-high-dot" style="--level-color:light-dark(var(--light-red), #ed8180)"></i><small id="valuation-high-label">高位（80% 分位）</small><b id="valuation-high">—</b></span>
+      <span><i style="--level-color:light-dark(var(--light-warm), #f4b560)"></i><small id="valuation-median-label">中值（50% 分位）</small><b id="valuation-median">—</b></span>
+      <span><i id="valuation-low-dot" style="--level-color:light-dark(var(--light-down), #6ac9aa)"></i><small id="valuation-low-label">低位（20% 分位）</small><b id="valuation-low">—</b></span>
     </div>
     <p id="valuation-status" class="note" role="status" aria-live="polite"></p>
     <p id="valuation-negative-note" class="note valuation-negative-note" role="status" aria-live="polite"></p>
@@ -678,7 +679,7 @@
       hovertemplate:'前复权股价：%{y:.2f} 元/股<extra></extra>'});
     const noteLayout=window.investmentNotes?.valuationLayoutNotes(first,last)||{annotations:[],guideShapes:[]};
     const noteAnnotations=noteLayout.annotations;
-    Plotly.react('valuation-chart', traces, {
+    (globalThis.ResearchTheme?.plot ?? Plotly.react)('valuation-chart', traces, {
       paper_bgcolor:'#1a2227',plot_bgcolor:'#1a2227',font:{color:'#edf4f4'},
       margin:{l:77,r:showPrice ? 82 : 28,t:noteAnnotations.length?60+Math.max(...noteAnnotations.map(item=>item.yshift||0)):30,b:65},hovermode:'x unified',showlegend:false,
       xaxis:{type:'date',tickformat:'%Y-%m',hoverformat:'%Y-%m-%d',dtick:years === '10' ? 'M12' : years === '5' ? 'M6' : 'M3',
@@ -884,7 +885,7 @@
        line:{color:'#f4d35e',width:2},marker:{color:'#f4d35e',size:4},
        hovertemplate:financing ? `${priceName}：%{y:.2f} 元/股<extra></extra>`
          : `%{x|%Y-%m-%d}<br>${priceName}：%{y:.2f} 元/股<br>价格日期：%{customdata}<extra></extra>`}];
-    Plotly.react(section + '-chart', traces, {
+    (globalThis.ResearchTheme?.plot ?? Plotly.react)(section + '-chart', traces, {
       paper_bgcolor:'#1a2227',plot_bgcolor:'#1a2227',font:{color:'#edf4f4'},
       margin:{l:80,r:80,t:25,b:80},hovermode:'x unified',
       legend:{orientation:'h',x:0,y:-.2},

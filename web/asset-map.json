@@ -42,6 +42,8 @@
   "maintenance.css": "features/maintenance/maintenance.css",
   "maintenance.js": "features/maintenance/maintenance.js",
   "research-layout.css": "shared/research-layout.css",
+  "research-theme.css": "shared/research-theme.css",
+  "research-theme.js": "shared/research-theme.js",
   "research-sidebar.html": "shared/research-sidebar.html",
   "samples/industry-summary.html": "samples/industry-summary.html",
   "aluminum-forecast.css": "features/research/sectors/aluminum/aluminum-forecast.css",

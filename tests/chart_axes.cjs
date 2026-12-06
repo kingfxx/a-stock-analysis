@@ -1,22 +1,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
-const path = require('node:path');
-
-const page = fs.readFileSync(path.join(__dirname, '../web/pages/index.html'), 'utf8');
-const metricCode = page.slice(page.indexOf('  const metrics = {'), page.indexOf('  let selectedPeriod ='));
-const renderCode = page.slice(page.indexOf('  function label(row)'), page.indexOf('  seriesControls.forEach(series => {'));
+const {renderEnterpriseTrend} = require('./helpers/enterprise_trend.cjs');
 
 function checkAxes(rows, keys, period = 'quarter', range = 'all', kinds = ['bar', 'bar', 'line']) {
-  const context = {
-    state:{views:{[period]:rows}}, selectedPeriod:period, comparisonRange:{value:range},
-    seriesControls:keys.map((key, index) => ({label:'ABC'[index], color:'#38c4dc',
-      kind:kinds[index], control:{value:key}})), modeOf:series => series.kind,
-    note:{}, document:{getElementById:() => ({classList:{toggle() {}}, textContent:'',replaceChildren(){}})},
-    Plotly:{react:(id, traces, layout) => { context.traces = traces; context.layout = layout; }}
-  };
-  vm.createContext(context);
-  vm.runInContext(metricCode + renderCode + '\nrender();', context);
+  const context = renderEnterpriseTrend(rows, keys, period, range, kinds);
   const ranges = Object.entries(context.layout).filter(([key]) => /^yaxis\d*$/.test(key)).map(([, axis]) => axis.range);
   assert.ok(ranges.length > 1);
   if (keys.includes('market_cap')) {

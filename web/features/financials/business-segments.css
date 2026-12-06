@@ -22,7 +22,7 @@
 .bs-projects summary,.bs-history summary,.bs-explanation summary{cursor:pointer;color:var(--ink)}
 #bs-project-options{display:flex;flex-wrap:wrap;gap:12px;margin-top:15px}
 #bs-project-options label{display:flex;gap:6px;align-items:center;cursor:pointer}
-#bs-project-options button{background:#26343c;color:var(--ink);font-size:12px;padding:5px 10px}
+#bs-project-options button{background:light-dark(var(--light-hover), #26343c);color:var(--ink);font-size:12px;padding:5px 10px}
 .bs-swatch{width:9px;height:9px;border-radius:2px}.bs-projects p{margin-bottom:0;line-height:1.8}
 .bs-mappings{margin:12px 0}.bs-alias-label{display:block;color:var(--cyan);font-size:11px;margin-top:4px}
 .bs-table .bs-mapping-description{white-space:normal;text-align:left;line-height:1.8;min-width:260px}
@@ -30,8 +30,8 @@
 .bs-table-scroll{overflow-x:auto;margin:14px 24px 20px;border:1px solid var(--line);border-radius:6px}
 .bs-table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
 .bs-table th,.bs-table td{padding:11px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-.bs-table thead th{background:#202e35;color:var(--muted);font-weight:500}
-.bs-table th:first-child{position:sticky;left:0;text-align:left;min-width:190px;max-width:300px;white-space:normal;overflow-wrap:anywhere;background:#1a2227;font-weight:500}
-.bs-table .bs-report-row th{position:static;text-align:left;background:#22343d;color:#b9dbe0;font-size:11px;white-space:normal}
+.bs-table thead th{background:light-dark(var(--light-hover), #202e35);color:var(--muted);font-weight:500}
+.bs-table th:first-child{position:sticky;left:0;text-align:left;min-width:190px;max-width:300px;white-space:normal;overflow-wrap:anywhere;background:light-dark(var(--light-panel), #1a2227);font-weight:500}
+.bs-table .bs-report-row th{position:static;text-align:left;background:light-dark(var(--light-hover), #22343d);color:light-dark(var(--light-accent), #b9dbe0);font-size:11px;white-space:normal}
 .bs-history summary{padding:0 24px 16px;font-size:13px}.bs-explanation{padding:18px 24px;font-size:13px}.bs-explanation p{color:var(--muted);line-height:1.9}
 @media(max-width:800px){#business-panel{scroll-margin-top:185px}.bs-summary{grid-template-columns:1fr}.bs-metric{padding:14px 16px}.bs-table-scroll{margin:12px 14px 16px}.bs-chart{height:440px}.bs-history summary{padding-left:14px}.bs-explanation{padding:16px}}

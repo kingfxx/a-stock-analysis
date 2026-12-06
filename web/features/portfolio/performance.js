@@ -303,10 +303,9 @@
   }
 
   function chartLayout(key, percent = false) {
-    const theme = getComputedStyle(document.documentElement);
-    const gridColor = theme.getPropertyValue('--line').trim();
+    const gridColor = '#304049';
     return {
-      uirevision: key, font: { color: theme.getPropertyValue('--muted').trim(), size: 12 },
+      uirevision: key, font: { color: '#9aadb3', size: 12 },
       paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
       showlegend: false,
       margin: { l: 70, r: 18, t: 18, b: 38 }, hovermode: 'x unified',
@@ -388,7 +387,7 @@
     }
     const chart = $('performance-chart');
     chart.setAttribute('aria-label', useRate ? '账户和基准收益率曲线' : '累计盈亏曲线');
-    await Plotly.react(chart, traces, layout, config);
+    await (globalThis.ResearchTheme?.plot ?? Plotly.react)(chart, traces, layout, config);
     if (request !== chartRequest || amountsHidden()) return;
     const assetCount = rows.filter((row) => row.total_assets != null).length;
     const assetLabel = assetCount ? '总资产估算' : '证券市值（现金待核对）';
@@ -424,7 +423,7 @@
       negativeCash ? `${negativeCash} 天现金倒推为负，待对账` : '',
       !assetCount && rows.length ? '曲线显示已知证券市值' : ''
     ].filter(Boolean).join(' · ');
-    await Plotly.react($('performance-assets'), assetsTraces, chartLayout(key), config);
+    await (globalThis.ResearchTheme?.plot ?? Plotly.react)($('performance-assets'), assetsTraces, chartLayout(key), config);
   }
 
   function showMetric(id, value, format) {

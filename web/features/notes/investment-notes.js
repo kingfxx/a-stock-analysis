@@ -157,6 +157,8 @@
         plot.querySelectorAll('.annotation[data-index]').forEach(node=>{
           const annotation=plot.layout.annotations?.[Number(node.getAttribute('data-index'))];
           if(!annotation?.name?.startsWith('investment-note:'))return;
+          const label=annotation.text?.split(' ',1)[0];
+          node.dataset.noteMarker=Object.keys(noteMarkerStyles).find(kind=>noteMarkerStyles[kind].label===label)||'note';
           const background=node.querySelector('rect.bg');
           if(background){const radius=Number(background.getAttribute('height'))/2;background.setAttribute('rx',radius);background.setAttribute('ry',radius);}
         });

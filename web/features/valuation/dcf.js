@@ -160,7 +160,7 @@
       if(typeof Plotly==='undefined') {target.textContent='预测图暂不可用，请查看逐年现金流明细。';return;}
       const colors=['rgba(56,196,220,.10)','rgba(244,211,94,.09)','rgba(105,169,237,.12)'];
       const phases=[{start:.5,end:3.5,mid:2,name:'高增长期',rate:stages[0]},{start:3.5,end:7.5,mid:5.5,name:'增速放缓期',rate:stages[1]},{start:7.5,end:10.5,mid:9,name:'成熟过渡期',rate:stages[2]}];
-      Plotly.react(target,[{type:'scatter',mode:'lines+markers',name:'简化FCF',x:result.rows.map(row=>row.year),y:result.rows.map(row=>row.fcf/1e8),line:{color:'#38c4dc',width:3},marker:{size:6},hovertemplate:'第%{x}年<br>FCF：%{y:.2f}亿元<extra></extra>'}],{
+      (globalThis.ResearchTheme?.plot ?? Plotly.react)(target,[{type:'scatter',mode:'lines+markers',name:'简化FCF',x:result.rows.map(row=>row.year),y:result.rows.map(row=>row.fcf/1e8),line:{color:'#38c4dc',width:3},marker:{size:6},hovertemplate:'第%{x}年<br>FCF：%{y:.2f}亿元<extra></extra>'}],{
         paper_bgcolor:'#19262d',plot_bgcolor:'#19262d',font:{color:'#edf4f4'},margin:{l:70,r:22,t:55,b:48},showlegend:false,
         xaxis:{title:{text:'预测年'},dtick:1,range:[.5,10.5],gridcolor:'#304049'},yaxis:{title:{text:'FCF（亿元）'},gridcolor:'#304049',zerolinecolor:'#9aadb3',automargin:true},
         shapes:phases.map((p,i)=>({type:'rect',xref:'x',yref:'paper',x0:p.start,x1:p.end,y0:0,y1:1,fillcolor:colors[i],line:{width:0},layer:'below'})),
