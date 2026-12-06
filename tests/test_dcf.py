@@ -282,20 +282,24 @@ def raw(kind, pairs, currency='CNY'):
 def facts(tmp_path):
     db=Database(tmp_path/'dcf.sqlite3');db.initialize()
     income={};cash={};balance={}
-    for year in (2021,2022,2023,2024,2025):
+    for year in (2014,2021,2022,2023,2024,2025):
         period=f'{year}-12-31'
         income[period]=raw('lrb',[('BIZINCO','营业收入',1000),('PARENETP','归属于母公司股东的净利润',100)])
-        cash[period]=raw('llb',[('MANANETR','经营活动产生的现金流量净额',200),('ACQUASSETCASH','购建固定资产、无形资产和其他长期资产支付的现金',50)])
+        cash[period]=raw('llb',[('MANANETR','经营活动产生的现金流量净额',10 if year==2014 else 200),('ACQUASSETCASH','购建固定资产、无形资产和其他长期资产支付的现金',50)])
         balance[period]=raw('fzb',[('SHARECAP','股本',100)])
     for kind,records in [('lrb',income),('llb',cash),('fzb',balance)]:save(db,kind,records)
     return db
 
 
 def test_read_only_complete_windows_and_provenance(facts,tmp_path):
+    old_period='2014-12-31'
     before=facts.path.stat().st_mtime_ns
     payload=read_dcf(facts,'600519',tmp_path)
     assert payload['bases']['3']['value']==150
     assert payload['bases']['5']['value']==150
+    assert payload['cycle_history']['last_year']==2025
+    assert payload['cycle_history']['rows'][0]=={'period':old_period,'free_cash_flow':-40}
+    assert old_period not in {row['period'] for row in payload['history']}
     assert payload['market']['total_shares'] is None  # monetary capital is not verified shares
     assert payload['professional']['available'] is False
     source=payload['history'][-1]['sources']['operating_cash_flow_ytd']
@@ -311,6 +315,7 @@ def test_missing_annual_fcf_not_skipped(facts,tmp_path):
     assert payload['bases']['1']['value']==150
     assert payload['bases']['3']['value'] is None
     assert payload['bases']['5']['value'] is None
+    assert next(row for row in payload['cycle_history']['rows'] if row['period']=='2024-12-31')['free_cash_flow'] is None
 
 
 def test_foreign_currency_not_valued(facts,tmp_path):

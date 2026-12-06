@@ -428,10 +428,15 @@ def read_dcf(db, code, legacy_root):
         normalized.append(row)
     annual = view_rows(build_period_rows(normalized, [], []), 'year')
     history = []
+    cycle_rows = []
     latest = max((r['period'] for r in reports if r['period'] <= date.today().isoformat()), default=None)
     last_year = int(latest[:4]) - (latest[5:] != '12-31') if latest else date.today().year - 1
     for row in annual:
-        if last_year - 9 <= int(row['period'][:4]) <= last_year:
+        year = int(row['period'][:4])
+        if year > last_year:
+            continue
+        cycle_rows.append(dict(period=row['period'], free_cash_flow=_finite(row.get('free_cash_flow'))))
+        if year >= last_year - 9:
             sources = evidence[row['period']]
             sources['free_cash_flow'] = dict(method='复用core经营现金流−资本开支', unit='元', inputs=[sources['operating_cash_flow_ytd'], sources['capex_ytd']])
             history.append({k: row.get(k) for k in ('period', 'revenue', 'profit', 'operating_cash_flow', 'capex', 'free_cash_flow')} | dict(sources=sources))
@@ -481,7 +486,8 @@ def read_dcf(db, code, legacy_root):
     if any(r['free_cash_flow'] is not None and r['free_cash_flow'] <= 0 for r in history):
         warnings.append('历史存在非正FCF年份，请检查投资周期和异常值；不适合直接外推永续增长。')
     return dict(code=code, name=financial.get('name'), mode='simplified', model_label='简化DCF（非FCFF/FCFE）', defaults=dict(DEFAULTS), growth_defaults=dict(GROWTH_DEFAULTS),
-                bases=bases, history=history, market=market, updated_at=financial.get('updated_at'), warnings=warnings,
+                bases=bases, history=history, cycle_history=dict(last_year=last_year, rows=cycle_rows),
+                market=market, updated_at=financial.get('updated_at'), warnings=warnings,
                 recommendations=dict(growth=_growth_recommendation(history),
                     discount=dict(value_pct=9, status='assumption', basis='9%为可配置折现率假设；本地缺少已核实的10年国债收益率、Beta、ERP和资本成本数据，非自动WACC。'),
                     terminal=dict(value_pct=2, range_pct=[0, 2], status='assumption', basis='成熟企业0%—2%初步假设区间；企业成熟度未经自动验证，允许覆盖，且必须低于折现率。')),

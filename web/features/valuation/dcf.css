@@ -16,6 +16,9 @@
 .dcf-panel button { padding:9px 12px; background:light-dark(var(--light-accent-bg), #355363); color:var(--ink); font-size:13px; }
 .dcf-panel button:disabled { opacity:.45; cursor:default; }
 .dcf-reference-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:8px; }
+#dcf-adjust-wacc-reference { background:transparent; border:1px solid light-dark(var(--light-accent), #4b616d); }
+#dcf-adjust-wacc-reference[aria-pressed="true"] { background:light-dark(var(--light-accent-bg), #355363); color:light-dark(var(--light-ink), #fff); }
+#dcf-adjust-wacc-reference:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
 .dcf-growth-method { display:flex; flex-direction:column; gap:6px; max-width:320px; margin-top:10px; color:var(--muted); font-size:12px; }
 .dcf-growth-method select { padding:7px 9px; border:1px solid light-dark(var(--light-accent), #4b616d); border-radius:6px; background:light-dark(var(--light-hover), #202a30); color:var(--ink); }
 .dcf-scroll { overflow-x:auto; max-width:100%; }
