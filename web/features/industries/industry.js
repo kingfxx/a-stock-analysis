@@ -2,7 +2,11 @@
 (() => {
   'use strict';
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const amount=v=>v===null||v===undefined?'待补':(v/1e8).toLocaleString('zh-CN',{maximumFractionDigits:2});
+  const amount=(v, whole=false)=>{
+    if(v===null||v===undefined)return '待补';
+    const billions=v/1e8;
+    return (whole?(Math.trunc(billions)||0):billions).toLocaleString('zh-CN',{maximumFractionDigits:2});
+  };
   const sourceLabel=v=>({'eastmoney:market_trade_snapshot':'东方财富原始快照','composite:historical-composite-v1':'历史多源合成','composite:historical-suspended-preclose-v1':'停牌参考价估值（已核验股本）','legacy:sw_cap_facts':'旧市值来源','bigquant:market_quarterly_prices':'BigQuant季度未复权价格'}[v]||'来源待核实');
   const pct=v=>v===null||v===undefined?'待补':`${v>=0?'+':''}${v.toFixed(2)}%`;
   const marketDisplay=series=>({mode:series.length>1?'lines+markers':'markers',
@@ -164,7 +168,7 @@
       const sameIndustry=(data.selected.code==='all'&&!!data.stock)||data.stock_path.some(r=>r.code===data.selected.code);
       const growthText=v=>v===null||v===undefined?'不可比':pct(v);
       const growthClass=v=>v===null||v===undefined?'':v>=0?'sw-up':'sw-down';
-      const summaryCard=(title,value,growth,notes,margin=false)=>`<article class="fs-metric sw-summary-card"><div class="sw-summary-heading">${esc(title)} <span>${margin?'收入加权':'亿元'}</span></div><div class="sw-summary-values"><strong>${esc(margin?(value===null||value===undefined?'待补 / 不适用':value.toFixed(2)+'%'):amount(value))}</strong><div class="sw-summary-growth"><span>${margin?'同比（百分点）':'同比'}</span><b class="${growthClass(growth)}">${esc(margin?(growth===null||growth===undefined?'不可比':`${growth>=0?'+':''}${growth.toFixed(2)}`):growthText(growth))}</b></div></div><div class="sw-summary-bottom">${notes.map(n=>`<div>${esc(n)}</div>`).join('')}</div></article>`;
+      const summaryCard=(title,value,growth,notes,margin=false)=>`<article class="fs-metric sw-summary-card"><div class="sw-summary-heading">${esc(title)} <span>${margin?'收入加权':'亿元'}</span></div><div class="sw-summary-values"><strong>${esc(margin?(value===null||value===undefined?'待补 / 不适用':value.toFixed(2)+'%'):amount(value,true))}</strong><div class="sw-summary-growth"><span>${margin?'同比（百分点）':'同比'}</span><b class="${growthClass(growth)}">${esc(margin?(growth===null||growth===undefined?'不可比':`${growth>=0?'+':''}${growth.toFixed(2)}`):growthText(growth))}</b></div></div><div class="sw-summary-bottom">${notes.map(n=>`<div>${esc(n)}</div>`).join('')}</div></article>`;
       const comparisonRow=(label,field)=>{
         const stock=sameIndustry?data.stock_metrics?.[field+'_yoy']:null,industry=metric?.[field+'_yoy'];
         const comparable=stock!==null&&stock!==undefined&&industry!==null&&industry!==undefined;

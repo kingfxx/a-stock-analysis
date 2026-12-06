@@ -136,18 +136,39 @@ def test_query_financial_classification_and_sources(preview_db, monkeypatch):
     row = data['rows'][-1]['values']
     assert row['net_assets'] == 60 and row['net_margin'] == pytest.approx(8 / 15 * 100)
     assert row['free_cash_flow'] == 0
+    assert row['debt_asset_ratio'] == 40 and row['interest_bearing_debt_ratio'] is None
     assert data['sources']['2025-06-30']['income']['source_id']
-    assert len(data['metrics']) == 18
+    assert len(data['metrics']) == 20
     assert before == db.path.read_bytes()  # No instrument, recent visit, task or cache write.
     with db.connection(write=True) as conn:
         conn.execute("UPDATE sw_industries SET name='银行' WHERE level=1")
     bank = read_company_preview(db, '300750')
-    assert bank['financial_company'] and len(bank['metrics']) == 14
+    assert bank['financial_company'] and len(bank['metrics']) == 16
     assert 'free_cash_flow' not in bank['rows'][-1]['values']
     with db.connection(write=True) as conn:
         conn.execute('UPDATE sw_memberships SET industry_code=NULL')
     unknown = read_company_preview(db, '300750', 'ytd')
     assert not unknown['classification_known'] and unknown['rows'][-1]['values']['gross_margin'] is None
+
+
+def test_preview_interest_bearing_debt_ratio_uses_same_period_saved_statements(preview_db):
+    from test_statements import raw, save
+
+    period = '2025-06-30'
+    balance = raw('fzb', {'TOTASSET': 200, 'SHORTTERMBORR': 0, 'LONGBORR': 20})
+    key_indicators = raw('fzb', {'TOTASSET': 400, 'SHORTTERMBORR': 30, 'LEASELIAB': 10})
+    save(preview_db, 'fzb', {period: balance}, code='300750')
+    save(preview_db, 'gjzb', {period: key_indicators}, code='300750')
+
+    for mode in ('quarter', 'ytd', 'ttm'):
+        data = read_company_preview(preview_db, '300750', mode)
+        rows = {row['period']: row['values'] for row in data['rows']}
+        assert rows[period]['debt_asset_ratio'] == 40
+        assert rows[period]['interest_bearing_debt_ratio'] == 15
+        assert all(row['interest_bearing_debt_ratio'] is None for p, row in rows.items() if p != period)
+        source = data['sources'][period]['interest_bearing_debt_ratio']
+        assert source['reports']['fzb']['content_hash']
+        assert source['calculation']['inputs'][0]['partial']
 
 
 def test_latest_publication_and_exchange_are_not_blended(preview_db):

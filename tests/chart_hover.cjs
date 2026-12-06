@@ -102,4 +102,18 @@ for (const period of ['quarter', 'ytd', 'year', 'ttm']) {
   assert.match(qfqHover.replace(/<[^>]*>/g, ''), /同比 20\.0%/);
   assert.match(qfqHover.replace(/<[^>]*>/g, ''), /环比 20\.0%/);
 }
+{
+  const rows = [
+    {period:'2024-12-31', debt_asset_ratio:70, interest_bearing_debt_ratio:10},
+    {period:'2025-12-31', debt_asset_ratio:73.64, interest_bearing_debt_ratio:0}
+  ];
+  const trend = renderEnterpriseTrend(rows, ['debt_asset_ratio', 'interest_bearing_debt_ratio'], 'year');
+  const [leverage, interest] = trend.traces;
+  assert.match(leverage.hovertemplate, /资产负债率：%\{y:,.2f\} %/);
+  assert.match(interest.hovertemplate, /有息负债率：%\{y:,.2f\} %/);
+  assert.equal(leverage.yaxis, interest.yaxis);
+  assert.equal(interest.y[1], 0);
+  assert.match(trend.elements.get('trend-history-body').innerHTML, /73\.64/);
+  assert.match(trend.note.textContent, /使用所选报告期末值/);
+}
 console.log('Chart hover combinations passed (including YTD financial / market comparison rules)');

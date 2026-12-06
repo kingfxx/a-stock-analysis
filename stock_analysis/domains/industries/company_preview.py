@@ -1,4 +1,4 @@
-"""Single-company, read-only projection of existing whole-market observations."""
+"""Single-company, read-only projection of saved financial and market observations."""
 import json
 import re
 from calendar import monthrange
@@ -7,6 +7,9 @@ from stock_analysis.domains.financials.company_preview_metrics import (
     METRICS, NONFINANCIAL, build_series, difference,
 )
 from stock_analysis.domains.financials.company_preview_dividends import annual_dividend_plans
+from stock_analysis.domains.financials.financial_storage import decompress_json
+from stock_analysis.domains.financials.fundamental_service import SOURCE as SINA_REPORT_SOURCE
+from stock_analysis.domains.financials.statements import ratio, statement_debt, statement_debt_ratio
 
 
 FINANCIAL_COLUMNS = {
@@ -70,6 +73,7 @@ def read_company_preview(db, code, mode='ttm'):
             fallback = income is None and nonfinancial
             fact.update(adjusted_profit=raw.get('deduct_parent_netprofit'),
                         net_assets=raw.get('total_equity') if raw.get('total_equity') is not None else difference(raw.get('total_assets'), raw.get('total_liabilities')),
+                        debt_asset_ratio=ratio(raw.get('total_liabilities'), raw.get('total_assets')),
                         operating_cash_flow=raw.get('netcash_operate'),
                         main_business_cash_flow=raw.get('sales_services'), capex=raw.get('construct_long_asset'),
                         margin_revenue=fact.get('revenue') if fallback else income,
@@ -78,6 +82,28 @@ def read_company_preview(db, code, mode='ttm'):
                 'margin_revenue': 'TOTAL_OPERATE_INCOME' if fallback else 'OPERATE_INCOME',
                 'net_assets': 'TOTAL_EQUITY' if raw.get('total_equity') is not None else 'TOTAL_ASSETS - TOTAL_LIABILITIES',
                 'net_profit': 'TOTAL_PROFIT - INCOME_TAX',
+            }
+        balance_reports, balance_sources = {}, {}
+        for row in conn.execute(
+            "SELECT r.period,r.report_type,r.raw_json,r.content_hash,r.obtained_at "
+            "FROM financial_reports r JOIN instruments i ON i.id=r.instrument_id "
+            "WHERE i.code=? AND i.exchange=? AND r.source=? AND r.report_type IN ('fzb','gjzb')",
+            (code, exchange, SINA_REPORT_SOURCE),
+        ):
+            period, kind = row['period'], row['report_type']
+            if period not in facts:
+                continue
+            balance_reports.setdefault(period, {})[kind] = json.loads(decompress_json(row['raw_json']))
+            balance_sources.setdefault(period, {})[kind] = {
+                'content_hash': row['content_hash'], 'obtained_at': row['obtained_at'],
+            }
+        for period in balance_reports:
+            debt = statement_debt(balance_reports, period)
+            value = statement_debt_ratio(balance_reports, period, debt)
+            facts[period]['interest_bearing_debt_ratio'] = value['value']
+            origins[period]['interest_bearing_debt_ratio'] = {
+                'table': 'financial_reports', 'source': SINA_REPORT_SOURCE,
+                'reports': balance_sources[period], 'calculation': value,
             }
         market = {}
         # Reuse the industry's approved version priority, separately for each metric.

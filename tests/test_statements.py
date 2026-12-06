@@ -56,6 +56,21 @@ def facts(tmp_path):
     return db
 
 
+def test_enterprise_trend_ratios_match_financial_analysis(facts, tmp_path):
+    from stock_analysis.domains.financials.fundamental_service import FundamentalService
+    from stock_analysis.domains.financials.payloads import _financial_payload
+
+    period = '2025-06-30'
+    save(facts, 'gjzb', {period: raw('ysb', {'ASSLIABRT': 40.01})})
+    payload = _financial_payload(FundamentalService(facts, tmp_path).read('600519'))
+    for mode, view in payload['views'].items():
+        target = '2024-12-31' if mode == 'year' else period
+        row = next(row for row in view if row['period'] == target)
+        values = read_statements(facts, '600519', period=target)['values']
+        assert row['debt_asset_ratio'] == values['leverage']['value'] == (40 if mode == 'year' else 40.01)
+        assert row['interest_bearing_debt_ratio'] == values['debt_ratio']['value'] == 5
+
+
 def test_cashflow_drilldown_uses_source_totals_and_quarter_values(facts):
     for mode, sale, payment in [('ytd',100,40), ('quarter',50,20)]:
         groups=read_statements(facts,'600519',period='2025-06-30',mode=mode)['sections']['llb']['cashflow_details']

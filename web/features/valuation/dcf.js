@@ -31,7 +31,7 @@
     const total=explicit+terminalPV;
     if (![explicit,terminalValue,terminalPV,total,...rows.flatMap(row=>[row.fcf,row.factor,row.pv])].every(finite)) return {error:'参数导致数值溢出，请缩小假设范围。'};
     const perShare=finite(shares)&&shares>0 ? total/shares : null;
-    const priceGap=finite(perShare)&&perShare>0&&finite(price)&&price>0 ? 1-price/perShare : null;
+    const priceGap=finite(perShare)&&perShare>0&&finite(price)&&price>0 ? (perShare-price)/price : null;
     if ((perShare!==null&&!finite(perShare))||(priceGap!==null&&!finite(priceGap))) return {error:'每股计算数值溢出，请核对股本与参数。'};
     return {rows,explicit,terminalValue,terminalPV,total,perShare,priceGap,terminalRatio:total!==0?terminalPV/total:null};
   }
@@ -58,7 +58,7 @@
   window.DCFValuation=api;
   const amount=value=>finite(value)?(value/1e8).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})+' 亿元':'—';
   const decimal=value=>finite(value)?value.toFixed(2):'—';
-  const pct=value=>finite(value)?(value*100).toFixed(1)+'%':'—';
+  const pct=(value,signed=false)=>finite(value)?(signed&&value>=0.0005?'+':'')+(value*100).toFixed(1)+'%':'—';
   const source=value=>typeof value==='object'&&value!==null?JSON.stringify(value):String(value??'未记录');
   function mount() {
     const button=document.getElementById('dcf-toggle');
@@ -180,7 +180,7 @@
       if (result.error) warnings.push(result.error);
       if (finite(base)&&base<=0) warnings.push(base<0?'基准FCF为负，结果只代表增长假设下的数学折现，不形成有效股权估值或价格比较。':'基准FCF为零，本模型结果为零，无法用于价格比较。');
       if (!finite(market.total_shares)||market.total_shares<=0) warnings.push('总股本缺失或无效，不能计算每股参考值。');
-      if (!finite(market.price)||market.price<=0) warnings.push('当前未复权价格缺失或无效，不能计算参考价格差额。');
+      if (!finite(market.price)||market.price<=0) warnings.push('当前未复权价格缺失或无效，无法计算参考涨跌幅。');
       if (finite(gt)&&(gt<0||gt>2)) warnings.push('永续增长率超出成熟企业0%—2%的初步参考区间，请核对成熟度和长期经济约束。');
       if (growth) {
         if (stages.some(value=>finite(value)&&value>30)) warnings.push('阶段增长率超过30%，请核对高增长持续性与基准异常年份。');
@@ -194,15 +194,15 @@
       const scenarios=[{name:'悲观',offset:-2,r:r+1,gt:gt-0.5},{name:'中性',offset:0,r,gt},{name:'乐观',offset:2,r:r-1,gt:gt+0.5}];
       const scenarioRows=scenarios.map(s=>{
         const v=compute(s.offset,s.r,s.gt);
-        return [esc(s.name),`${growth?stages.map(value=>decimal(value+s.offset)).join('→'):decimal(g+s.offset)} / ${decimal(s.r)} / ${decimal(s.gt)}`,v.error?`<span title="${esc(v.error)}">不可计算</span>`:amount(v.total),v.error?'—':decimal(v.perShare),v.error?'—':pct(v.priceGap)];
+        return [esc(s.name),`${growth?stages.map(value=>decimal(value+s.offset)).join('→'):decimal(g+s.offset)} / ${decimal(s.r)} / ${decimal(s.gt)}`,v.error?`<span title="${esc(v.error)}">不可计算</span>`:amount(v.total),v.error?'—':decimal(v.perShare),v.error?'—':pct(v.priceGap,true)];
       });
       const rates=[r-2,r-1,r,r+1,r+2],terminals=[gt-1,gt-0.5,gt,gt+0.5,gt+1];
       const sensitivity=rates.map(rate=>[decimal(rate)+'%',...terminals.map(t=>{
         const v=compute(0,rate,t);
         return v.error?`<span title="${esc(v.error)}">—</span>`:`<span${rate===r&&t===gt?' class="dcf-center"':''}>${decimal(v.perShare)}</span>`;
       })]);
-      el('dcf-results').innerHTML=`<h4>三种假设情景</h4><p class="dcf-note">情景差异：悲观各增长率−2个百分点、折现率＋1、永续增长率−0.5；乐观相反。此为参数对照，不代表概率预测。参考价格差额＝1−当前价格／每股参考值，仅正参考值可计算。</p>
-        ${table(['情景','增长 / 折现 / 永续（%）','总现金流折现值','每股参考值（元）','参考价格差额'],scenarioRows)}
+      el('dcf-results').innerHTML=`<h4>三种假设情景</h4><p class="dcf-note">情景差异：悲观各增长率−2个百分点、折现率＋1、永续增长率−0.5；乐观相反。此为参数对照，不代表概率预测。参考涨跌幅＝（每股参考值−当前未复权股价）÷当前未复权股价×100%。</p>
+        ${table(['情景','增长 / 折现 / 永续（%）','总现金流折现值','每股参考值（元）','参考涨跌幅'],scenarioRows)}
         <div class="dcf-summary"><p>显性10年现值<strong>${amount(result.explicit)}</strong></p><p>永续现值<strong>${amount(result.terminalPV)}</strong></p><p>终值占比<strong>${pct(result.terminalRatio)}</strong></p></div>
         <p class="dcf-note">第10年末终值＝第10年FCF×(1＋永续增长率)/(折现率−永续增长率)：${amount(result.terminalValue)}，再折现10年。未进行EV到股权的净债务／非经营资产／少数股东调整。</p>
         <details class="dcf-details" open><summary>未来10年现金流明细</summary>${table(['预测年',...(growth?['阶段','年增长率']:[]),'FCF（亿元）','折现因子','现值（亿元）'],result.rows.map(row=>[row.year,...(growth?[row.year<=3?'高增长期':row.year<=7?'增速放缓期':'成熟过渡期',decimal(stages[row.year<=3?0:row.year<=7?1:2])+'%']:[]),amount(row.fcf),row.factor.toFixed(4),amount(row.pv)]))}</details>

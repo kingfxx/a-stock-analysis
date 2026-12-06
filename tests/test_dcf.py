@@ -16,7 +16,10 @@ def test_constant_cash_flow_and_terminal_year_eleven():
     assert len(result['rows']) == 10
     assert result['total_value'] == pytest.approx(1000)
     assert result['per_share'] == pytest.approx(100)
-    assert result['reference_difference_pct'] == pytest.approx(50)
+    assert result['reference_difference_pct'] == pytest.approx(100)
+    downside = calculate_dcf(100, 0, 10, 0, shares=10, price=125)
+    assert downside['reference_difference_pct'] == pytest.approx(-20)
+    assert calculate_dcf(100, 0, 10, 0, shares=10, price=0)['reference_difference_pct'] is None
     growing = calculate_dcf(1e8, 3, 9, 2, shares=1e8)
     assert growing['terminal_value'] == pytest.approx(1e8 * 1.03**10 * 1.02 / .07)
     assert growing['terminal_present_value'] == pytest.approx(growing['terminal_value'] / 1.09**10)
@@ -52,11 +55,11 @@ def test_three_stage_compounds_at_boundaries_and_terminal_year_eleven():
     assert result['terminal_value'] == pytest.approx(flows[-1] * 1.02 / .07)
     assert result['terminal_present_value'] == pytest.approx(result['terminal_value'] / 1.09**10)
     assert result['per_share'] == result['total_value'] / 1e8
-    assert result['reference_difference_pct'] == (1 - 10 / result['per_share']) * 100
+    assert result['reference_difference_pct'] == (result['per_share'] - 10) / 10 * 100
     assert result['mode'] == 'simplified'
 
 
-def test_standard_golden_result_is_unchanged():
+def test_standard_golden_result():
     result = calculate_dcf(123456789, 3.25, 9.75, 1.85, shares=98765432, price=12.34)
     assert result['rows'][0] == dict(year=1, fcf=127469134.6425, present_value=116144997.39635536)
     assert result['rows'][-1] == dict(year=10, fcf=169986949.54722834, present_value=67045601.485568404)
@@ -65,7 +68,7 @@ def test_standard_golden_result_is_unchanged():
     assert result['terminal_present_value'] == 864379052.063942
     assert result['total_value'] == 1760449069.1201062
     assert result['per_share'] == 17.824546842665622
-    assert result['reference_difference_pct'] == 30.769628485239064
+    assert result['reference_difference_pct'] == pytest.approx(44.44527425174734)
     assert result['terminal_share_pct'] == 49.09991815304087
     assert result['warnings'] == []
 

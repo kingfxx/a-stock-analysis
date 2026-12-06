@@ -4,11 +4,8 @@ from __future__ import annotations
 import json
 from datetime import date
 
-from stock_analysis.domains.financials.fundamental_service import SOURCE
 from stock_analysis.domains.stocks.source_parsers import _number
-from stock_analysis.domains.stocks.identity import stock_identity
 from stock_analysis.domains.financials.hk_statement_parser import SOURCE as HK_SOURCE
-from stock_analysis.domains.financials.financial_storage import decompress_json
 
 
 # Exact field codes matter: gjzb.BIZTOTCOST is total operating cost, despite its title.
@@ -235,15 +232,7 @@ def roe_metric(reports, period, mode):
     return result
 
 
-def summarize(reports, period, mode, financial):
-    values = {key: metric(reports, period, key, mode) for key in FIELDS}
-    values['roe'] = roe_metric(reports, period, mode)
-    values['capex']['note'] = '使用现金流量表字段 ACQUASSETCASH：购建固定资产、无形资产和其他长期资产支付的现金。'
-    values['gross_profit'] = calculated('毛利润', [values['revenue'], values['cost']],
-                                        '营业收入 − 营业成本', lambda r,c:r-c, period)
-    values['period_expenses'] = calculated('期间费用合计', [values[key] for key in (
-        'sales_expense','management_expense','rd_expense','financial_expense')],
-        '销售费用＋管理费用＋研发费用＋财务费用（保留正负号）', lambda *v:sum(v), period)
+def statement_debt(reports, period):
     debt_inputs = []
     for code, label in zip(DEBT, ('短期借款','应付短期债券','一年内到期的非流动负债','长期借款','应付债券','租赁负债')):
         value = {**missing(label, period), 'field':code, 'item_source':'fzb'}
@@ -256,22 +245,71 @@ def summarize(reports, period, mode, financial):
                     value = {**candidate, 'label':label}
                     break
         debt_inputs.append(value)
-    values['debt'] = calculated('有息债务', debt_inputs,
+    debt = calculated('有息债务', debt_inputs,
         '短期借款＋应付短期债券＋一年内到期的非流动负债＋长期借款＋应付债券＋租赁负债',
         lambda *v: sum(v), period)
-    values['debt']['note'] = ('按同一期合并资产负债表期末余额计算，租赁负债为非流动部分；'
+    debt['note'] = ('按同一期合并资产负债表期末余额计算，租赁负债为非流动部分；'
         '一年内到期的非流动负债可能含无息项目，其他流动负债和长期应付款中的有息部分未纳入。优先资产负债表，缺值回退关键指标；仅汇总有效分项，缺项未计入合计且不代表为零。')
     absent = [x['label'] for x in debt_inputs if x['value'] is None]
     available = [x['value'] for x in debt_inputs if x['value'] is not None]
-    values['debt'].update(value=sum(available) if available else None,
+    debt.update(value=sum(available) if available else None,
                           reason=None if available else '该报告期全部有息债务分项缺失')
     if absent:
-        values['debt']['note'] += ' 未计入的缺项：' + '、'.join(absent) + '。'
-    values['debt']['missing_fields'] = [x['field'] for x in debt_inputs if x['value'] is None]
-    values['debt']['partial'] = bool(absent and available)
-    ratio = lambda a, b: a / b * 100 if b > 0 else None
+        debt['note'] += ' 未计入的缺项：' + '、'.join(absent) + '。'
+    debt['missing_fields'] = [x['field'] for x in debt_inputs if x['value'] is None]
+    debt['partial'] = bool(absent and available)
+    return debt
+
+
+def ratio(numerator, denominator):
+    return (numerator / denominator * 100
+            if numerator is not None and denominator is not None and denominator > 0 else None)
+
+
+def validated_source_ratio(reports, period, value, field):
+    raw = reports.get(period, {}).get('gjzb')
+    item = find(raw, 'ysb', field)
+    derived = value['value']
+    if item and compatible(raw, raw) and derived is not None and abs(_number(item['item_value']) - derived) < .02:
+        return {**extract(raw, item, 'gjzb', period, 'ytd', reports), 'label': value['label'], 'unit': '%'}
+    return value
+
+
+def statement_leverage(reports, period, liabilities, assets):
+    value = calculated('资产负债率', [liabilities, assets], '负债合计 ÷ 资产总计 × 100%', ratio, period, '%')
+    return validated_source_ratio(reports, period, value, 'ASSLIABRT')
+
+
+def statement_debt_ratio(reports, period, debt):
+    assets = metric(reports, period, 'assets', 'ytd', balance_first=True)
+    value = calculated('有息负债率', [debt, assets], '有息债务（有效分项合计） ÷ 资产总额 × 100%', ratio, period, '%')
+    if debt['partial']:
+        value['note'] = '有息债务存在未计入的缺项，分项及来源见下方明细。'
+    return value
+
+
+def balance_ratios(reports, period):
+    liabilities = metric(reports, period, 'liabilities', 'ytd')
+    assets = metric(reports, period, 'assets', 'ytd')
+    return {
+        'debt_asset_ratio': statement_leverage(reports, period, liabilities, assets)['value'],
+        'interest_bearing_debt_ratio': statement_debt_ratio(reports, period, statement_debt(reports, period))['value'],
+    }
+
+
+def summarize(reports, period, mode, financial):
+    values = {key: metric(reports, period, key, mode) for key in FIELDS}
+    values['roe'] = roe_metric(reports, period, mode)
+    values['capex']['note'] = '使用现金流量表字段 ACQUASSETCASH：购建固定资产、无形资产和其他长期资产支付的现金。'
+    values['gross_profit'] = calculated('毛利润', [values['revenue'], values['cost']],
+                                        '营业收入 − 营业成本', lambda r,c:r-c, period)
+    values['period_expenses'] = calculated('期间费用合计', [values[key] for key in (
+        'sales_expense','management_expense','rd_expense','financial_expense')],
+        '销售费用＋管理费用＋研发费用＋财务费用（保留正负号）', lambda *v:sum(v), period)
+    values['debt'] = statement_debt(reports, period)
+    values['leverage'] = statement_leverage(reports, period, values['liabilities'], values['assets'])
+    values['debt_ratio'] = statement_debt_ratio(reports, period, values['debt'])
     for key, label, fields, formula, operation in (
-        ('leverage', '资产负债率', ['liabilities', 'assets'], '负债合计 ÷ 资产总计 × 100%', ratio),
         ('gross_margin', '毛利率', ['revenue', 'cost'], '（营业收入 − 营业成本）÷ 营业收入 × 100%',
          lambda r, c: (r-c)/r*100 if r > 0 else None),
         ('parent_net_margin', '归母净利率', ['parent_profit', 'revenue'], '归母净利润 ÷ 营业收入 × 100%', ratio),
@@ -282,20 +320,9 @@ def summarize(reports, period, mode, financial):
         values[key] = calculated(label, [values[x] for x in fields], formula, operation, period,
                                  '元' if key == 'cash_after_capex' else '%')
     values['cash_after_capex']['note'] = '按经营现金流减资本支出口径计算；输入金额遵循所选累计／单季度期间，不等同于严格 FCFF／FCFE。'
-    values['debt_ratio'] = calculated('有息负债率',
-        [values['debt'], metric(reports, period, 'assets', 'ytd', balance_first=True)],
-        '有息债务（有效分项合计） ÷ 资产总额 × 100%', ratio, period, '%')
-    if values['debt']['partial']:
-        values['debt_ratio']['note'] = '有息债务存在未计入的缺项，分项及来源见下方明细。'
-    # Source percentages are applicable only in cumulative mode with the same definition.
-    for key, field in (('leverage','ASSLIABRT'), ('gross_margin','SGPMARGIN'), ('net_margin','SNPMARGINCONMS')):
-        if mode == 'quarter' and key != 'leverage':
-            continue
-        raw = reports.get(period, {}).get('gjzb')
-        item = find(raw, 'ysb', field)
-        derived = values[key]['value']
-        if item and compatible(raw, raw) and derived is not None and abs(_number(item['item_value']) - derived) < .02:
-            values[key] = {**extract(raw, item, 'gjzb', period, 'ytd', reports), 'label': values[key]['label'], 'unit':'%'}
+    if mode != 'quarter':
+        for key, field in (('gross_margin', 'SGPMARGIN'), ('net_margin', 'SNPMARGINCONMS')):
+            values[key] = validated_source_ratio(reports, period, values[key], field)
     if financial:
         values['gross_margin'] = missing('毛利率（金融企业不适用）', period, '%')
         values['cash_after_capex'] = missing('自由现金流（金融企业不适用）', period)
@@ -488,6 +515,10 @@ def waterfall(values, financial, period):
 
 
 def read_statements(db, code, *, period=None, mode='ytd', comparison='yoy'):
+    from stock_analysis.domains.financials.financial_storage import decompress_json
+    from stock_analysis.domains.financials.fundamental_service import SOURCE
+    from stock_analysis.domains.stocks.identity import stock_identity
+
     exchange, code = stock_identity(code)
     source = HK_SOURCE if exchange == 'hk' else SOURCE
     if mode not in {'ytd','quarter'} or comparison not in {'yoy','previous','year_end'}:

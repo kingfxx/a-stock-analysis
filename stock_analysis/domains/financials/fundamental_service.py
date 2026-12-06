@@ -15,6 +15,7 @@ from stock_analysis.domains.stocks.source_parsers import PROFIT_KEYS, normalize_
 from stock_analysis.infrastructure.storage import Database, SyncKey, SyncResult, utc_now
 from stock_analysis.domains.stocks.stock_collection import begin_stock_batch, routed_stock_requests
 from stock_analysis.domains.stocks.disclosure_dates import apply_disclosure_dates
+from stock_analysis.domains.financials.statements import balance_ratios
 from stock_analysis.domains.stocks.sync_support import audit_due, backup_before_update, data_lock, mark_failed, next_audit, recently_checked, recent_sync_failure, sync_state
 
 
@@ -142,6 +143,12 @@ class FundamentalService:
                                                    if value is not None}}
             else:
                 by_period[period] = original
+        balance_reports = {}
+        for kind in ("fzb", "gjzb"):
+            for row in rows[kind]:
+                balance_reports.setdefault(row["period"], {})[kind] = json.loads(row["raw_json"])
+        for period in by_period.keys() & balance_reports.keys():
+            by_period[period].update(balance_ratios(balance_reports, period))
         reports = normalize_report_dates([by_period[period] for period in sorted(by_period)])
         with self.db.connection() as conn:
             overrides = conn.execute("SELECT period,field_name,value_json FROM report_overrides "

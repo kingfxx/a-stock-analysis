@@ -229,6 +229,8 @@
           <option value="gross_margin">毛利率</option>
           <option value="net_margin">净利率</option>
           <option value="capex">资本开支 CapEx</option>
+          <option value="debt_asset_ratio">资产负债率</option>
+          <option value="interest_bearing_debt_ratio">有息负债率</option>
           <option value="interest_bearing_debt">有息负债（简化）</option>
           <option value="net_cash">净现金／净负债</option>
           <option value="period_end_market_cap">季末市值</option>
@@ -257,6 +259,8 @@
           <option value="gross_margin">毛利率</option>
           <option value="net_margin">净利率</option>
           <option value="capex">资本开支 CapEx</option>
+          <option value="debt_asset_ratio">资产负债率</option>
+          <option value="interest_bearing_debt_ratio">有息负债率</option>
           <option value="interest_bearing_debt">有息负债（简化）</option>
           <option value="net_cash">净现金／净负债</option>
           <option value="period_end_market_cap">季末市值</option>
@@ -285,6 +289,8 @@
           <option value="gross_margin">毛利率</option>
           <option value="net_margin">净利率</option>
           <option value="capex">资本开支 CapEx</option>
+          <option value="debt_asset_ratio">资产负债率</option>
+          <option value="interest_bearing_debt_ratio">有息负债率</option>
           <option value="interest_bearing_debt">有息负债（简化）</option>
           <option value="net_cash">净现金／净负债</option>
           <option value="period_end_market_cap">季末市值</option>

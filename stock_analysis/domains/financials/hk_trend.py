@@ -1,6 +1,7 @@
 """Project Hong Kong statement facts into the existing financial trend contract."""
 
 from stock_analysis.domains.stocks.source_parsers import _number
+from stock_analysis.domains.financials.statements import balance_ratios
 
 FIELDS = {
     'revenue_ytd': ('lrb', 'BIZINCO'), 'profit_ytd': ('lrb', 'PARENETP'),
@@ -27,5 +28,6 @@ def trend_reports(statements, disclosures):
             items = {kind: {item['item_field']: _number(item['item_value']) for item in report['data']}
                      for kind, report in eligible.items()}
             result.update({key: items.get(kind, {}).get(field) for key, (kind, field) in FIELDS.items()})
+        result.update(balance_ratios(statements, period))
         rows.append(result)
     return rows

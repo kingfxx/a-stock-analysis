@@ -93,7 +93,7 @@ HTTPS 证书验证保持启用；代理地址应按实际环境设置。
 
 | 文档 | 内容 |
 |---|---|
-| [企业经营趋势指标说明](docs/enterprise-trend-metrics.md) | 第一个 tab 的 18 项对照指标、估值及筹码：含义、公式、来源、周期、缺值与限制 |
+| [企业经营趋势指标说明](docs/enterprise-trend-metrics.md) | 第一个 tab 的对照指标、估值及筹码：含义、公式、来源、周期、缺值与限制 |
 | [财务分析说明](docs/financial-analysis.md) | 第二个 tab 的三表分析、来源展开和金融企业口径 |
 | [股息率预测计算器](docs/dividend-forecast.md) | 当前及未来两财年的利润、分红、三情景、FCF覆盖与目标股息率参考买入价 |
 | [财务四表数据字典](docs/financial-data-dictionary.md)／[CSV 清单](docs/financial-data-dictionary.csv) | 新浪原始科目、字段码、口径及覆盖统计 |

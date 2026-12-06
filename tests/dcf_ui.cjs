@@ -8,7 +8,8 @@ const {calculate,calculateGrowth,forecastStandard,forecastThreeStage,discountCas
 const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-8*Math.max(1,Math.abs(expected)),`${actual} != ${expected}`);
 // Constant cash flow with zero terminal growth is a perpetuity worth FCF/r.
 const constant=calculate(100,0,10,0,10,50);
-close(constant.total,1000);close(constant.perShare,100);close(constant.priceGap,.5);
+close(constant.total,1000);close(constant.perShare,100);close(constant.priceGap,1);
+close(calculate(100,0,10,0,10,125).priceGap,-.2);
 assert.equal(constant.rows.length,10);close(constant.terminalValue,1000);
 close(constant.rows[0].pv,100/1.1);
 const growing=calculate(1e8,3,9,2,1e8,10);
@@ -24,13 +25,14 @@ assert.equal(calculate(0,3,9,2,10,10).priceGap,null);
 assert.equal(calculate(100,3,9,2,0).perShare,null);
 assert.equal(calculate(100,3,9,2,null).perShare,null);
 assert.equal(calculate(100,3,9,2,10,null).priceGap,null);
+assert.equal(calculate(100,3,9,2,10,0).priceGap,null);
 close(wacc({rf:2,beta:1,erp:5,cost:4,tax:25,weight:20}).value,6.2);
 for(const values of [{},{rf:2,beta:1,erp:5,cost:4,tax:101,weight:20},{rf:2,beta:-1,erp:5,cost:4,tax:25,weight:20},{rf:2,beta:1,erp:5,cost:4,tax:25,weight:-1}]) assert.ok(wacc(values).error);
 
-// Golden values captured from the original fixed-growth implementation before this change.
+// Golden discount values and price changes relative to the input price.
 for(const [args,expected] of [
-  [[100,0,10,0,10,50],[614.456710570468,1000,385.5432894295314,999.9999999999993,99.99999999999993,0.49999999999999967]],
-  [[1e8,3,9,2,1e8,10],[742141089.5582396,1958278152.758578,827197854.63295,1569338944.1911895,15.693389441911895,0.36278902419299686]],
+  [[100,0,10,0,10,50],[614.456710570468,1000,385.5432894295314,999.9999999999993,99.99999999999993,0.9999999999999986]],
+  [[1e8,3,9,2,1e8,10],[742141089.5582396,1958278152.758578,827197854.63295,1569338944.1911895,15.693389441911895,0.5693389441911896]],
   [[-100,-2.5,8.5,-.2,10,10],[-582.0224664983847,-890.5482317410629,-393.8764942859693,-975.8989607843539,-97.58989607843539,null]],
   [[0,3,9,2,10,10],[0,0,0,0,0,null]],
   [[1e8,15,12,2],[1159818385.5915484,4126468890.422065,1328612544.34001,2488430929.9315586,null,null]]
@@ -46,7 +48,7 @@ const growthModel=calculateGrowth(100,15,8,4,9,2,10,10);
 close(growthModel.terminalValue,stages[9]*1.02/.07);
 close(growthModel.explicit,stages.reduce((sum,value,i)=>sum+value/1.09**(i+1),0));
 close(growthModel.terminalPV,growthModel.terminalValue/1.09**10);
-close(growthModel.perShare,growthModel.total/10);close(growthModel.priceGap,1-10/growthModel.perShare);
+close(growthModel.perShare,growthModel.total/10);close(growthModel.priceGap,(growthModel.perShare-10)/10);
 assert.deepEqual(calculate(100,3,9,2,10,10),discountCashFlows(forecastStandard(100,3),9,2,10,10));
 close(calculateGrowth(100,3,3,3,9,2).total,calculate(100,3,9,2).total);
 assert.ok(calculateGrowth(100,-2.5,0,1.25,-1,-2).total>0);

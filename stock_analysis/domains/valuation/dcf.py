@@ -93,7 +93,8 @@ def discount_cash_flows(fcfs, discount_pct, terminal_growth_pct, *, shares=None,
         raise ValueError('DCF计算溢出，请缩小参数范围')
     count, quote = _finite(shares), _finite(price)
     per_share = total / count if count is not None and count > 0 else None
-    difference = (1 - quote / per_share) * 100 if per_share is not None and per_share > 0 and quote is not None and quote > 0 else None
+    difference = ((per_share - quote) / quote * 100
+                  if per_share is not None and per_share > 0 and quote is not None and quote > 0 else None)
     if per_share is not None and not math.isfinite(per_share) or difference is not None and not math.isfinite(difference):
         raise ValueError('每股换算溢出，请核对股数与价格单位')
     return dict(rows=rows, explicit_value=explicit, terminal_value=terminal_value,

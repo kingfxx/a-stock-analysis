@@ -16,6 +16,8 @@ window.initEnterpriseTrend = function({state, savedSelections, saveSelections}) 
     gross_margin: {name:'毛利率', unit:'%', scale:1},
     net_margin: {name:'净利率', unit:'%', scale:1},
     capex: {name:'资本开支 CapEx', unit:'亿元', scale:1e8},
+    debt_asset_ratio: {name:'资产负债率', unit:'%', scale:1},
+    interest_bearing_debt_ratio: {name:'有息负债率', unit:'%', scale:1},
     interest_bearing_debt: {name:'有息负债（简化）', unit:'亿元', scale:1e8},
     net_cash: {name:'净现金／净负债', unit:'亿元', scale:1e8},
     period_end_market_cap: {name:'季末市值', unit:'亿元', scale:1e8, dateKey:'period_end_price_date'},
@@ -111,7 +113,7 @@ window.initEnterpriseTrend = function({state, savedSelections, saveSelections}) 
       hasMarketComparisons:key => ['qfq_price','market_cap','period_end_market_cap'].includes(key) || Boolean(metrics[key]?.periodPrice)
     });
     const selectedMetrics = new Set(active.map(series => series.key));
-    const hasFinancial = [...selectedMetrics].some(metric => !['market_cap','period_end_market_cap','qfq_price','interest_bearing_debt','net_cash','cash_dividend'].includes(metric));
+    const hasFinancial = [...selectedMetrics].some(metric => !['market_cap','period_end_market_cap','qfq_price','debt_asset_ratio','interest_bearing_debt_ratio','interest_bearing_debt','net_cash','cash_dividend'].includes(metric));
     const hasBalance = selectedMetrics.has('interest_bearing_debt') || selectedMetrics.has('net_cash');
     const hasMarket = selectedMetrics.has('market_cap') || selectedMetrics.has('qfq_price');
     const hasNegativeAdjusted = selectedMetrics.has('qfq_price') && rows.some(row => row.qfq_price != null && row.qfq_price < 0);
@@ -141,6 +143,9 @@ window.initEnterpriseTrend = function({state, savedSelections, saveSelections}) 
       (selectedMetrics.has('capex') ? ' CapEx 取现金流量表“购建固定资产、无形资产和其他长期资产所支付的现金”；单季由累计值差分。' : '') +
       (selectedMetrics.has('cash_dividend') ? ' 估算现金分红仅计已实施记录，按归属报告期而非实际到账日放置；金额＝税前每股派息×数据源总股本，未扣除不参与分红的回购股等，因此并非公告实付总额。0 表示截至当前缓存暂无该期已实施分红。' : '') +
       (selectedMetrics.has('cash_dividend') && selectedPeriod === 'year' ? ' 分红率＝该年度已实施的估算现金分红÷全年归母净利润；按分红归属年度匹配，后续实施分红会影响该值，净利润非正或数据缺失时无法计算。' : '') +
+      (selectedMetrics.has('debt_asset_ratio') ? ' 资产负债率＝报告期末总负债÷总资产×100%。' : '') +
+      (selectedMetrics.has('interest_bearing_debt_ratio') ? ' 有息负债率＝报告期末六项有息债务有效值合计÷总资产×100%；缺项不计入，全部分项缺失时留空。' : '') +
+      (selectedMetrics.has('debt_asset_ratio') || selectedMetrics.has('interest_bearing_debt_ratio') ? ' 两项负债率沿用财务分析口径，使用所选报告期末值；总资产非正或缺少必要数据时留空。' : '') +
       (hasBalance ? ' 有息负债（简化）＝短期借款＋应付短期债券＋一年内到期的非流动负债＋长期借款＋应付债券＋租赁负债；净现金＝报告期末货币资金－有息负债，正值为净现金，负值为净负债。均为期末时点值，不随单季／当年累计／年度／TTM 切换而加总；货币资金可能含受限资金，债务科目亦可能含非有息部分。' : '') +
       (referenceCount ? ' 空心圆点为距披露日 16–180 天的最近交易价参考点；与相邻价格点用虚线连接，正常价格点之间仍用实线。' : '') +
       missingNote;

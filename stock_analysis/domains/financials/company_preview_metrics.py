@@ -9,6 +9,8 @@ METRICS = (
     ('profit', '归母净利润', '亿元', '东方财富利润表：归属于母公司股东的净利润'),
     ('adjusted_profit', '归母扣非净利润', '亿元', '东方财富利润表：扣非归母净利润'),
     ('net_assets', '净资产（所有者权益合计）', '亿元', '所有者权益合计；缺失时同一期总资产－总负债'),
+    ('debt_asset_ratio', '资产负债率', '%', '东方财富资产负债表：同一期总负债÷总资产×100%；总资产须为正'),
+    ('interest_bearing_debt_ratio', '有息负债率', '%', '本地新浪合并期末财报：六项债务有效值之和÷总资产×100%；优先资产负债表，缺项回退关键指标，全部债务分项缺失或总资产非正时留空'),
     ('revenue_growth', '营收同比增长率', '%', '同周期营业总收入同比；基期须为正'),
     ('profit_growth', '归母净利润同比增长率', '%', '同周期归母净利润同比；基期须为正'),
     ('roe', '累计加权ROE', '%', '东方财富业绩指标：累计加权净资产收益率；不差分、不年化、不做TTM相加'),
@@ -73,6 +75,7 @@ def build_series(facts, market, mode, dividend_years=None):
         for metric in ('revenue', 'profit'):
             values[metric + '_growth'] = _growth(values[metric], flow_value(facts, _year_before(period), metric, mode))
         values.update(net_assets=fact.get('net_assets'), roe=fact.get('roe'),
+                      debt_asset_ratio=fact.get('debt_asset_ratio'), interest_bearing_debt_ratio=fact.get('interest_bearing_debt_ratio'),
                       market_cap=market.get(period, {}).get('market_cap'), price=market.get(period, {}).get('price'),
                       pe_ttm=market.get(period, {}).get('pe_ttm'), pb_mrq=market.get(period, {}).get('pb_mrq'))
         values['annual_dividend_yield'] = previous_year_yield(dividend_years or {}, period, values['price'])
