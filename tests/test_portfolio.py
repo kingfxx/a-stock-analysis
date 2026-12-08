@@ -925,15 +925,10 @@ def test_huatai_transcription_and_same_day_account_rollup(isolated, monkeypatch)
     assert combined['totals']['weight_basis'] == 'securities'
     row = next(row for row in combined['positions'] if row['code'] == '000001')
     assert (row['quantity'], row['market_value'], len(row['accounts'])) == (150, '1500', 2)
-    assert row['cost_price'] is None
+    assert (row['cost_amount'], row['cost_price'], row['holding_pnl_rate']) == ('1290', '8.600000', '16.28')
     assert store.history()['total_count'] == 0
 
     next_day = '2025-11-25'
-    preview = store.ingest(SNAPSHOT, 'positions.xls', day=next_day, session='close')
-    store.ingest(SNAPSHOT, 'positions.xls', day=next_day, session='close', confirmation=preview['preview'])
-    assert store.snapshot()['missing_accounts'] == ['华泰证券']
-    assert store.snapshot(day=DAY)['missing_accounts'] == []
-
     prices = {('sz', '000001', 'stock'): {DAY: Decimal('10'), next_day: Decimal('11')},
               ('sz', '159915', 'etf'): {DAY: Decimal('2.5'), next_day: Decimal('2.6')}}
     rows = revaluation.revalue_positions(
@@ -945,6 +940,7 @@ def test_huatai_transcription_and_same_day_account_rollup(isolated, monkeypatch)
     row = next(row for row in display['positions'] if row['code'] == '000001')
     assert display['scope'] == 'combined' and display['totals']['market_value'] == '2170.00'
     assert row['market_value'] == '1650.00'
+    assert (row['cost_price'], row['daily_pnl_rate']) == ('8.600000', '10.00')
     assert sorted(part['market_value'] for part in row['accounts']) == ['1100.00', '550.00']
     huatai = store.snapshot(saved)['snapshot']['account_id']
     assert store.current_snapshot(huatai)['revaluations'][0] == {
@@ -970,6 +966,15 @@ def test_huatai_transcription_and_same_day_account_rollup(isolated, monkeypatch)
     })
     monkeypatch.setattr(revaluation, 'read_unadjusted_closes', lambda *_: prices['sz', '159915', 'etf'])
     monkeypatch.setattr(revaluation, 'local_market_days', lambda *_: [DAY, next_day])
+    store.save_manual('history', dict(broker='招商', event_date=next_day, business='买入', code='000001',
+                                     quantity='20', price='10.5', net_cash='-210', request_id=str(uuid4())))
+    live = store.current_snapshot()
+    frozen = store.revaluation_snapshot(store.revaluation(day=DAY, save=True)['saved_id'])
+    for view in (live, frozen):
+        row = next(row for row in view['positions'] if row['code'] == '000001')
+        assert (row['quantity'], row['cost_price'], row['holding_pnl_rate']) == (170, '8.823529', '24.67')
+        assert (row['daily_pnl'], row['daily_pnl_rate']) == ('160.00', '10.67')
+
     store.save_manual('history', dict(broker='华泰', event_date=next_day, business='卖出', code='000001',
                                      quantity='50', price='12', net_cash='600', request_id=str(uuid4())))
     projected = store.revaluation(day=DAY, save=True)
@@ -977,6 +982,11 @@ def test_huatai_transcription_and_same_day_account_rollup(isolated, monkeypatch)
     assert account['positions'] == []
     assert account['totals']['market_value'] == '0'
     assert account['totals']['cash'] == '1620.00' and account['totals']['daily_pnl'] == '100.00'
+
+    preview = store.ingest(SNAPSHOT, 'positions.xls', day=next_day, session='close')
+    store.ingest(SNAPSHOT, 'positions.xls', day=next_day, session='close', confirmation=preview['preview'])
+    assert store.snapshot()['missing_accounts'] == ['华泰证券']
+    assert store.snapshot(day=DAY)['missing_accounts'] == []
 
 
 def test_bank_transfers_ignore_balance_checks_and_separate_cash_from_trade_history(isolated):

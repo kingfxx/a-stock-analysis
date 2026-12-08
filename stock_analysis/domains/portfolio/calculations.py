@@ -104,7 +104,7 @@ def fill_snapshot_daily_pnl(snapshot, positions, previous_day):
             continue
         change = close - previous
         amount = format(change * row['quantity'], '.2f')
-        estimates.append((row, amount, format(change * 100 / previous, '.2f')))
+        estimates.append((row, amount, format(change * 100 / previous, '.2f'), previous * row['quantity']))
     if not estimates:
         return
     broker_total = snapshot.get('broker_daily_pnl')
@@ -112,11 +112,12 @@ def fill_snapshot_daily_pnl(snapshot, positions, previous_day):
         existing = [row['daily_pnl'] for row in positions if row['daily_pnl'] is not None]
         if len(existing) + len(estimates) != len(positions):
             return
-        values = existing + [amount for _, amount, _ in estimates]
+        values = existing + [amount for _, amount, _, _ in estimates]
         if abs(sum(map(Decimal, values)) - Decimal(broker_total)) > Decimal('0.01'):
             return
-    for row, amount, rate in estimates:
-        row.update(daily_pnl=amount, daily_pnl_rate=rate, daily_pnl_basis='local_close_estimate')
+    for row, amount, rate, opening in estimates:
+        row.update(daily_pnl=amount, daily_pnl_rate=rate, daily_pnl_basis='local_close_estimate',
+                   daily_opening_value=str(opening))
 
 
 def snapshot_totals(snapshot, positions):
@@ -147,6 +148,33 @@ def snapshot_totals(snapshot, positions):
     }
 
 
+def combined_position_metrics(row, parts):
+    costs = [position_cost(part) for part in parts]
+    cost = sum(costs) if None not in costs else None
+    fx = row.get('exchange_rate') if row['asset_type'] == 'hong_kong' else 1
+    quantity = row['quantity']
+    pnl = row['holding_pnl']
+    daily = row['daily_pnl']
+    daily_rate = None
+    if daily is not None:
+        openings = [part.get('daily_opening_value') for part in parts]
+        if None not in openings:
+            opening = sum(map(Decimal, openings))
+            if opening > 0:
+                daily_rate = format(Decimal(daily) * 100 / opening, '.2f')
+        else:
+            # Older books and broker statements can provide a rate without its denominator.
+            rates = [part.get('daily_pnl_rate') for part in parts]
+            if None not in rates and len(set(map(Decimal, rates))) == 1:
+                daily_rate = rates[0]
+    return {
+        'cost_amount': str(cost) if cost is not None else None,
+        'cost_price': format(cost / quantity / Decimal(fx), '.6f') if cost is not None and quantity and fx else None,
+        'holding_pnl_rate': format(Decimal(pnl) * 100 / abs(cost), '.2f') if pnl is not None and cost else None,
+        'daily_pnl_rate': daily_rate,
+    }
+
+
 def combine_positions(positions, day):
     """Group same-day positions and use one price for a security held in both accounts."""
     def identity(row):
@@ -162,8 +190,6 @@ def combine_positions(positions, day):
             row['quantity'] = sum(part['quantity'] for part in parts)
             row['available_quantity'] = (sum(part['available_quantity'] for part in parts)
                                          if all(part['available_quantity'] is not None for part in parts) else None)
-            row['cost_price'] = None
-            row['cost_amount'] = None
             ref = row['reference']
             if row['asset_type'] == 'hong_kong':
                 market = sum_known(parts, 'market_value')
@@ -190,11 +216,8 @@ def combine_positions(positions, day):
             row['holding_pnl'] = str(pnl) if pnl is not None else None
             daily = sum_known(parts, 'daily_pnl')
             row['daily_pnl'] = str(daily) if daily is not None else None
-            row['holding_pnl_rate'] = row['daily_pnl_rate'] = None
+            row.update(combined_position_metrics(row, parts))
             if daily is not None and any(part.get('daily_pnl_basis') == 'local_close_estimate' for part in parts):
                 row['daily_pnl_basis'] = 'local_close_estimate'
-                previous = ref.get('previous_close') if ref else None
-                if previous and row['quantity']:
-                    row['daily_pnl_rate'] = format(daily * 100 / (Decimal(str(previous)) * row['quantity']), '.2f')
         combined.append(row)
     return combined + [row for row in positions if not position_included(row)]

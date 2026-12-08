@@ -5,7 +5,8 @@ from datetime import timedelta, time
 from decimal import Decimal
 
 from stock_analysis.domains.portfolio.calculations import (
-    combine_positions, daily_change, position_cost, position_included, snapshot_totals, sum_known,
+    combine_positions, combined_position_metrics, daily_change, position_cost, position_included,
+    snapshot_totals, sum_known,
 )
 from stock_analysis.domains.portfolio.holdings_projection import advance_account, security_key
 from stock_analysis.domains.portfolio.performance import POSITION_TYPES, _cash, position_change
@@ -94,6 +95,7 @@ def _marked(account, prices, days, quote, through):
                               'holding_pnl_rate': format(pnl * 100 / abs(cost), '.2f') if cost and pnl is not None else None,
                               'daily_pnl': format(daily, '.2f') if daily is not None else None,
                               'daily_pnl_rate': format(daily * 100 / opening, '.2f') if opening and daily is not None else None,
+                              'daily_opening_value': str(opening) if opening is not None else None,
                               'daily_pnl_basis': 'ledger_projection' if daily is not None else None})
     if quote and through == quote and account['snapshot']['snapshot_date'] < quote:
         for key in daily_by_security.keys() - account['positions'].keys():
@@ -141,6 +143,11 @@ def book_view(payload, book, quote, reference, *, estimate_id=None):
     snapshot = payload['snapshot']
     positions = [{**row, 'reference': reference(row, quote) if quote and row['included'] else None}
                  for row in book['positions']]
+    if estimate_id is not None:
+        for row in positions:
+            parts = row.get('accounts', [])
+            if len(parts) > 1 and row['cost_amount'] is None:
+                row.update(combined_position_metrics(row, parts))
     return {**payload, 'snapshot': {**snapshot, 'snapshot_date': quote or book['position_date'],
                                    'broker_assets': None, 'session': 'close'},
             'positions': positions, 'totals': book['totals'], 'estimate_id': estimate_id,
