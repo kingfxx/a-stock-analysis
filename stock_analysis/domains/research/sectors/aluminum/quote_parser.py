@@ -7,7 +7,7 @@ from math import isfinite
 PRODUCTS = ('al', 'ao')
 
 
-def settled_quotes(payload, day):
+def settled_quotes(payload, day, *, al_contract=None):
     if (not isinstance(payload, dict) or payload.get('o_code') != '0000'
             or payload.get('report_date') != day.strftime('%Y%m%d')
             or not isinstance(payload.get('o_curinstrument'), list)):
@@ -23,13 +23,14 @@ def settled_quotes(payload, day):
     quotes, errors = {}, {}
     for product in PRODUCTS:
         try:
-            quotes[product] = _product_quote(payload['o_curinstrument'], product, day)
+            quotes[product] = _product_quote(payload['o_curinstrument'], product, day,
+                                             al_contract if product == 'al' else None)
         except ValueError as exc:
             errors[product] = str(exc)
     return quotes, errors
 
 
-def _product_quote(rows, product, day):
+def _product_quote(rows, product, day, contract=None):
     contracts = {}
     for row in rows:
         if not isinstance(row, dict) or str(row.get('PRODUCTID', '')).strip() != product + '_f':
@@ -51,7 +52,12 @@ def _product_quote(rows, product, day):
         contracts[month] = (interest, volume, row.get('SETTLEMENTPRICE'))
     if not contracts:
         raise ValueError('上期所未返回该品种合约')
-    month = min(contracts, key=lambda key: (-contracts[key][0], -contracts[key][1], key))
+    if contract:
+        month = contract[2:]
+        if month not in contracts:
+            raise ValueError('上期所当日结算文件缺少上海有色指定的沪铝合约')
+    else:
+        month = min(contracts, key=lambda key: (-contracts[key][0], -contracts[key][1], key))
     interest, volume, settlement = contracts[month]
     try:
         price = float(settlement)

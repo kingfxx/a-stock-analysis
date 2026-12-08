@@ -11,7 +11,7 @@ import requests
 from stock_analysis import application as app
 from stock_analysis.domains.research.sectors.aluminum.forecast import AluminumForecast, calculate
 from stock_analysis.domains.research.sectors.aluminum.market_reference_parser import parse_monthly, parse_spot
-from stock_analysis.domains.research.sectors.aluminum.market_references import MarketReferences, MONTHLY_PARAMS
+from stock_analysis.domains.research.sectors.aluminum.market_references import MarketReferences, MONTHLY_PARAMS, SMM_PARAMS
 from stock_analysis.domains.research.sectors.aluminum.model import SCENARIOS, automatic_draft
 from stock_analysis.domains.research.sectors.aluminum.quote_parser import settled_quotes
 from stock_analysis.domains.research.sectors.aluminum.quotes import AluminumQuotes, BEIJING, candidates
@@ -249,7 +249,7 @@ def test_existing_schema_upgrades_with_pre_migration_backup(tmp_path, monkeypatc
 
 def test_company_migration_and_snapshot_isolation(tmp_path, monkeypatch):
     from stock_analysis.infrastructure import storage
-    migrations = storage.MIGRATIONS
+    migrations = tuple(migration for migration in storage.MIGRATIONS if migration[0] <= 62)
     monkeypatch.setattr(storage, 'MIGRATIONS', migrations[:-1])
     database = Database(tmp_path / 'companies.sqlite3')
     assert database.initialize()['schema_version'] == 61
@@ -336,6 +336,10 @@ def test_market_reference_source_and_window(db):
         parse_monthly(invalid, today)
 
     calls = []
+    smm = dict(code=0, data=dict(metalName='al', mainInstrumentId='al2702', instrumentInfos=[
+        dict(instrumentId='al0000', isMainInstrumentID=False),
+        dict(instrumentId='al2702', isMainInstrumentID=True),
+    ]))
 
     class FixtureCollector:
         def __init__(self, database):
@@ -344,9 +348,11 @@ def test_market_reference_source_and_window(db):
         def get(self, batch, provider, dataset, url, **kwargs):
             from stock_analysis.collection.collection import archive_source
             calls.append(provider)
-            content = html.encode() if provider == 'ccmn' else json.dumps(payload).encode()
+            content = html.encode() if provider == 'ccmn' else json.dumps(smm if provider == 'smm' else payload).encode()
             if provider == 'sina':
                 assert kwargs['params'] == MONTHLY_PARAMS
+            if provider == 'smm':
+                assert kwargs['params'] == SMM_PARAMS
             source = archive_source(self.database, batch, provider, dataset, {'url': url}, 1, raw=content)
             return type('Response', (), {'content': content})(), source
 
@@ -354,10 +360,16 @@ def test_market_reference_source_and_window(db):
     assert references.latest(today) == {'errors': {}} and not calls
     assert references.refresh(today)['spot']['price'] == 22320
     assert references.refresh(today)['monthly']['points'] == monthly
-    assert calls == ['ccmn', 'sina']
+    assert calls == ['ccmn', 'sina', 'smm']
     recovered = MarketReferences(db, FixtureCollector).latest(today)
     assert recovered['spot']['archived'] and recovered['monthly']['archived']
-    assert calls == ['ccmn', 'sina']
+    assert recovered['al_main']['archived'] and recovered['al_main']['contract'] == 'AL2702'
+    invalid = deepcopy(smm)
+    invalid['data']['mainInstrumentId'] = 'al2701'
+    from stock_analysis.domains.research.sectors.aluminum.market_reference_parser import parse_smm_main
+    with pytest.raises(ValueError, match='主力标记'):
+        parse_smm_main(invalid)
+    assert calls == ['ccmn', 'sina', 'smm']
 
 
 def test_quote_refresh_holiday_refusal_and_cache(db):
@@ -387,8 +399,21 @@ def test_quote_refresh_holiday_refusal_and_cache(db):
         assert conn.execute('SELECT coverage_status FROM collection_batches').fetchone()[0] == 'complete'
     recovered = AluminumQuotes(db, FixtureCollector).latest()
     assert recovered['quotes']['al']['archived'] and len(calls) == 2
-    generated = AluminumForecast(db, 'session', AluminumQuotes(db, FixtureCollector)).read()['defaults']
-    assert generated['scenarios']['base'][0]['al_price'] == 21560
+    forecast = AluminumForecast(db, 'session', AluminumQuotes(db, FixtureCollector))
+    without_main = forecast.read()
+    assert 'al' not in without_main['quotes']['quotes']
+    assert without_main['quotes']['al_holdings_leader']['contract'] == 'AL2701'
+    main = dict(contract='AL2702', observed_on='2026-11-25', source_id=42)
+    forecast.references.latest = lambda: {'al_main': main}
+    selected = forecast.read()
+    assert selected['defaults']['scenarios']['base'][0]['al_price'] == 20950
+    quote = selected['quotes']['quotes']['al']['value']
+    assert quote['trade_date'] == '2026-11-24' and quote['contract'] == 'AL2702'
+    assert quote['main_reference'] == main and quote['holdings_leader']['contract'] == 'AL2701'
+    assert selected['quotes']['quotes']['ao']['value']['contract'] == 'AO2701'
+    for invalid in (dict(main, observed_on='2026-11-23'), dict(main, contract='AL2712')):
+        unmatched = service.for_platform_main(recovered, invalid)
+        assert 'al' not in unmatched['quotes'] and 'al' in unmatched['errors']
 
     class BlockedCollector(FixtureCollector):
         def get(self, *args, **kwargs):

@@ -175,13 +175,18 @@
       const rollover = quote?.previous_contract
         ? `<p class="muted">上次参考合约 ${esc(quote.previous_contract)} · ${esc(quote.previous_trade_date)}</p>` : '';
       const error = quoteState.errors[key];
+      const main = quote?.main_reference;
+      const leader = quote?.holdings_leader || (!quote && key === 'al' ? quoteState.al_holdings_leader : null);
+      const mainError = key === 'al' ? quoteState.references?.errors?.al_main : null;
       const source = key === 'al'
-        ? '<a href="https://hq.smm.cn/data/futures/shfe-al0000" target="_blank" rel="noopener">上海有色行情</a> · 数据来自上期所'
+        ? (main ? `<a href="${esc(main.url)}" target="_blank" rel="noopener">上海有色标注主力</a> · <a href="${esc(quote.url)}" target="_blank" rel="noopener">上期所结算价</a>`
+          : '上期所结算价')
         : `<a href="${esc(quote?.url)}" target="_blank" rel="noopener">上期所来源</a>`;
-      return `<article class="quote-card"><h3>${label}</h3><p class="quote-price">${quote ? format(quote.price) + ' 元/吨' : '—'}</p>
+      return `<article class="quote-card"><h3>${key === 'al' && (!quote || main) ? '沪铝 · 上海有色主力' : label}</h3><p class="quote-price">${quote ? format(quote.price) + ' 元/吨' : '—'}</p>
         <p class="muted">${quote ? `结算日 ${esc(quote.trade_date)} · ${esc(quote.contract)}${age}` : '暂无报价，可刷新或手填。'}</p>
         ${quote ? `<p class="muted">${source} · 查询于 ${esc(time)}</p>` : ''}
-        ${rollover}${error ? `<p class="warning">${esc(error)}</p>` : ''}</article>`;
+        ${leader ? `<p class="muted">上期所持仓第一：${esc(leader.contract)} · ${format(leader.open_interest)} 手</p>` : ''}
+        ${rollover}${error ? `<p class="warning">${esc(error)}</p>` : ''}${mainError ? `<p class="warning">上海有色：${esc(mainError)}</p>` : ''}</article>`;
     }).join('');
     const references = quoteState.references || initial?.quotes.references || {};
     const spot = references.spot;
@@ -587,7 +592,7 @@
     const feedback = $('market-status');
     feedback.hidden = false;
     feedback.classList.remove('warning');
-    feedback.textContent = '正在查询期货结算价、现货和月线…';
+    feedback.textContent = '正在查询沪铝主力标记、期货结算价、现货和月线…';
     let state;
     try {
       state = await api('/refresh-quotes', {});

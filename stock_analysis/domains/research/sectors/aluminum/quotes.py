@@ -53,6 +53,34 @@ class AluminumQuotes:
                 quotes.setdefault(product, quote)
         return dict(quotes=quotes, errors=errors)
 
+    def for_platform_main(self, state, main):
+        quotes, errors = dict(state['quotes']), dict(state['errors'])
+        leader = quotes.pop('al', None)
+        if not leader:
+            return state
+        if not main or main['observed_on'] < leader['trade_date']:
+            errors['al'] = '暂无适用的上海有色主力标记'
+        else:
+            try:
+                if main['contract'] == leader['contract']:
+                    selected = dict(leader)
+                else:
+                    raw, _ = read_source(self.db, leader['source_id'])
+                    day = datetime.strptime(leader['trade_date'], '%Y-%m-%d').date()
+                    matches, failures = settled_quotes(json.loads(raw), day, al_contract=main['contract'])
+                    if 'al' not in matches:
+                        raise ValueError(failures['al'])
+                    selected = dict(leader, **matches['al'])
+                    selected['holdings_leader'] = {key: leader[key] for key in ('contract', 'open_interest')}
+                selected.pop('previous_contract', None)
+                selected.pop('previous_trade_date', None)
+                selected['main_reference'] = main
+                quotes['al'] = selected
+            except (OSError, TypeError, ValueError, KeyError) as exc:
+                errors['al'] = f'沪铝主力结算价未能核对：{exc}'
+        return dict(state, quotes=quotes, errors=errors, al_holdings_leader={
+            key: leader[key] for key in ('contract', 'trade_date', 'open_interest')})
+
     def _archived_quotes(self):
         with self.db.connection() as conn:
             sources = conn.execute(

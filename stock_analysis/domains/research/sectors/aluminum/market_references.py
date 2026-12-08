@@ -8,7 +8,7 @@ from time import monotonic
 from stock_analysis.collection.collection import (PacingPolicy, RequestCollector, begin_batch, finish_batch,
                                                   parsed_source, read_source)
 
-from .market_reference_parser import parse_spot, parse_monthly
+from .market_reference_parser import parse_spot, parse_monthly, parse_smm_main
 from .quotes import BEIJING, DOMAIN, EXPIRE_SECONDS, FRESH_SECONDS
 
 
@@ -18,13 +18,21 @@ SOURCES = {
     'monthly': ('sina', 'aluminum.sina_al0_monthly', '新浪财经 · 沪铝连续 AL0',
                 'https://stock2.finance.sina.com.cn/futures/api/json.php/InnerFuturesNewService.getDailyKLine',
                 'https://finance.sina.com.cn/futures/quotes/AL0.shtml'),
+    'al_main': ('smm', 'aluminum.smm_al_main', '上海有色',
+                'https://platform.smm.cn/quotecenter/exchange/metal/instrument/list',
+                'https://hq.smm.cn/data/futures/shfe-al0000'),
 }
 MONTHLY_PARAMS = dict(symbol='AL0')
+SMM_PARAMS = dict(instrument='al', tradingPlace='shfe', zhuLian=1, dangYue=1)
 PARSER_VERSION = 'aluminum-reference-v1'
 
 
 def _decode(kind, raw, today):
-    return parse_spot(raw.decode('utf-8'), today) if kind == 'spot' else parse_monthly(json.loads(raw), today)
+    if kind == 'spot':
+        return parse_spot(raw.decode('utf-8'), today)
+    if kind == 'al_main':
+        return parse_smm_main(json.loads(raw))
+    return parse_monthly(json.loads(raw), today)
 
 
 class MarketReferences:
@@ -53,7 +61,7 @@ class MarketReferences:
         for key in SOURCES:
             if key in current:
                 value, stamp = current[key]
-                if key == 'spot' or value['current_month'] == today.isoformat()[:7]:
+                if key != 'monthly' or value['current_month'] == today.isoformat()[:7]:
                     values[key] = dict(value, stale=monotonic() - stamp >= FRESH_SECONDS)
                     continue
             archived = self._archived(key, today)
@@ -75,7 +83,7 @@ class MarketReferences:
                 value, error = self._fetch(key, today)
                 with self._lock:
                     if value:
-                        if previous and value['trade_date'] < previous['trade_date']:
+                        if previous and value.get('trade_date', '') < previous.get('trade_date', ''):
                             self._errors[key] = '来源日期较旧，继续显示最近有效报价'
                         else:
                             self._values[key] = value, monotonic()
@@ -100,17 +108,19 @@ class MarketReferences:
                 values.append(self._with_evidence(key, _decode(key, raw, today), evidence))
             except (OSError, TypeError, ValueError):
                 continue
-        return max(values, key=lambda value: (value['trade_date'], value['source_id']), default=None)
+        return max(values, key=lambda value: (value.get('trade_date', ''), value['source_id']), default=None)
 
     @staticmethod
     def _with_evidence(key, value, evidence):
         _, _, source, _, url = SOURCES[key]
+        if key == 'al_main':
+            value = dict(value, observed_on=datetime.fromisoformat(evidence['obtained_at']).astimezone(BEIJING).date().isoformat())
         return dict(value, source=source, url=url, source_id=evidence['id'],
                     obtained_at=evidence['obtained_at'], raw_sha256=evidence['raw_sha256'])
 
     def _fetch(self, key, today):
         provider, dataset, _, endpoint, _ = SOURCES[key]
-        daily = key == 'spot'
+        daily = key != 'monthly'
         batch = begin_batch(self.db, None, dataset, provider, end=today.isoformat(),
                             frequency='daily' if daily else 'monthly', domain=DOMAIN,
                             parser_version=PARSER_VERSION, definition_version=PARSER_VERSION)
@@ -119,8 +129,9 @@ class MarketReferences:
             collector = self._collector_factory(self.db)
             response, source_id = collector.get(
                 batch, provider, dataset, endpoint,
-                params=None if daily else MONTHLY_PARAMS,
-                expect='html' if daily else 'json',
+                params={'monthly': MONTHLY_PARAMS, 'al_main': SMM_PARAMS}.get(key),
+                headers={'Referer': 'https://hq.smm.cn/'} if key == 'al_main' else None,
+                expect='html' if key == 'spot' else 'json',
                 healthy_response=lambda received: bool(_decode(key, received.content, today)))
             value = _decode(key, response.content, today)
             parsed_source(self.db, source_id, fields=value.keys())
@@ -129,7 +140,7 @@ class MarketReferences:
                                         (source_id,)).fetchone()
             coverage = ('complete' if daily or all(point['close'] is not None for point in value['points'])
                         else 'partial')
-            finish_batch(self.db, batch, 'complete', coverage, result=dict(trade_date=value['trade_date']))
+            finish_batch(self.db, batch, 'complete', coverage, result=value if key == 'al_main' else dict(trade_date=value['trade_date']))
             return self._with_evidence(key, value, evidence), None
         except (OSError, ValueError, RuntimeError) as exc:
             if source_id is not None:

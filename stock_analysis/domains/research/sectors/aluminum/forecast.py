@@ -121,8 +121,10 @@ class AluminumForecast:
                                    for key, quote in state['quotes'].items()})
 
     def refresh_quotes(self):
-        state = self._quote_state(self.quotes.refresh())
-        return dict(state, references=self.references.refresh())
+        state = self.quotes.refresh()
+        references = self.references.refresh()
+        state = self.quotes.for_platform_main(state, references.get('al_main'))
+        return dict(self._quote_state(state), references=references)
 
     def directory(self, before=None, *, code=CODE):
         where, params = (' AND id<?', (code, _identifier(before))) if before is not None else ('', (code,))
@@ -144,10 +146,11 @@ class AluminumForecast:
                         as_of=facts['as_of_date'], current_year=progress, annual_equity=facts['annual_equity'])
         if code == YUN_ALUMINUM:
             evidence['paid_dividends'] = _paid_dividends(facts['events'], facts['years'])
-        state = self.quotes.latest()
+        references = self.references.latest()
+        state = self.quotes.for_platform_main(self.quotes.latest(), references.get('al_main'))
         defaults = automatic_draft(annual, automatic, state['quotes'], market, year, progress)
         return dict(self.directory(code=code), code=code, evidence=evidence, proof=self._sign(f'facts:{code}', evidence),
-                    defaults=defaults, quotes=dict(self._quote_state(state), references=self.references.latest()),
+                    defaults=defaults, quotes=dict(self._quote_state(state), references=references),
                     warnings=facts['warnings'],
                     dividends=facts['history'], model_version=MODEL_VERSION, schema_version=SCHEMA_VERSION)
 
@@ -184,6 +187,8 @@ class AluminumForecast:
                     or inputs is not None and quote['price'] != inputs[product + '_price']):
                 raise ValueError('所采用行情与预测均价不一致')
             key = f"{quote['source_id']}:{quote['contract']}"
+            if 'main_reference' in quote:
+                key += f":{quote['main_reference']['source_id']}"
             registry[key] = quote
             return key
 

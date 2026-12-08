@@ -1,4 +1,4 @@
-"""Pure validation for the display-only aluminum market observations."""
+"""Pure validation for aluminum market reference sources."""
 from datetime import date, datetime
 from html.parser import HTMLParser
 from math import isfinite
@@ -59,6 +59,20 @@ def parse_spot(html, as_of):
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError('华东 A00 铝锭报价区间、单位或日期无效') from exc
     return dict(trade_date=trade_day.isoformat(), price=midpoint, low=low, high=high, unit='元/吨')
+
+
+def parse_smm_main(payload):
+    try:
+        data = payload['data']
+        contract = data['mainInstrumentId']
+        marked = [row['instrumentId'] for row in data['instrumentInfos']
+                  if row.get('isMainInstrumentID') is True]
+        if (payload['code'] != 0 or data['metalName'] != 'al' or marked != [contract]
+                or not re.fullmatch(r'al\d{2}(0[1-9]|1[0-2])', contract)):
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError('上海有色沪铝主力标记缺失或不一致') from exc
+    return dict(contract=contract.upper())
 
 
 def parse_monthly(payload, as_of):
