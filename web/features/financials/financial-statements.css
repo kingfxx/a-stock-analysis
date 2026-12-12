@@ -52,3 +52,10 @@
 .fs-source-item b{color:var(--ink);font-weight:600}
 .fs-source-values{padding-left:8px;border-left:2px solid var(--line);margin:8px 0}
 .fs-source-values li{margin:4px 0}
+
+#fs-history{width:min(1000px,94vw);max-height:90dvh;padding:clamp(14px,2vw,26px);border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink)}
+#fs-history::backdrop{background:rgb(6 16 24 / 55%)}
+#fs-history .fs-head h2{font-size:20px}
+#fs-history .fs-head button{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+#fs-history-note{font-size:13px;color:var(--muted);margin:0}
+#fs-history-chart{height:clamp(260px,46vh,460px)}

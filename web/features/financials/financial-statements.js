@@ -413,6 +413,21 @@
       <details class="panel fs-panel fs-full"><summary>展开完整原始报表</summary><p>保留来源科目名称；单季度金额按同口径累计差分，现金期初取上季末余额。空白科目显示待补，不作为零。</p><div id="fs-full-table" class="fs-table-scroll"></div></details>
       <div class="panel fs-panel"><h3>三表关联观察</h3><p>比较上年同期，展示事实和差异。应收、存货余额变化只是线索，不能替代净利润到经营现金流的精确调节。</p><div id="fs-observations" class="fs-observations"></div></div>
       <div class="panel fs-panel"><h3>分析口径</h3><p id="fs-notes"></p></div></div>`;
+    panel.insertAdjacentHTML('beforeend', `
+      <dialog id="fs-history" aria-labelledby="fs-history-title">
+        <div class="fs-head"><div><h2 id="fs-history-title"></h2><p id="fs-history-context"></p></div>
+          <form method="dialog"><button class="refresh" type="submit">关闭 ×</button></form></div>
+        <div class="fs-controls">
+          <label>时间范围<select id="fs-history-range">
+            <option value="3">最近 3 年</option><option value="5">最近 5 年</option>
+            <option value="10" selected>最近 10 年</option><option value="0">全部</option>
+          </select></label>
+          <label>频率<select id="fs-history-frequency"><option value="quarter">按季度</option><option value="year">按年</option></select></label>
+          <label>口径<select id="fs-history-mode"><option value="balance">期末余额</option>
+            <option value="ytd">本年累计变动</option><option value="quarter">单季度变动</option></select></label>
+        </div>
+        <p id="fs-history-note"></p><div id="fs-history-chart" role="img"></div>
+      </dialog>`);
     const statementFilters=el('statement-filter-details');
     statementFilters.querySelector('.statement-filter-body').append(panel.querySelector('.fs-controls'));
     let data = null, kind = 'fzb', active = false, dirty = true, sequence = 0, controller = null, loading = false;
@@ -696,17 +711,81 @@
       return [...buckets,...inferred.values()].filter(group=>group.rows.length).map(renderGroup).join('')+
         (other.rows.length?`<details class="fs-report-group" open><summary>${esc(other.label)}</summary>${header}${renderRows(other.rows)}</tbody></table></details>`:'');
     }
+    const historyDialog=el('fs-history');
+    let historyItem=null;
+    function drawHistory() {
+      if(!historyDialog.open || !historyItem)return;
+      const years=Number(el('fs-history-range').value);
+      const annual=el('fs-history-frequency').value==='year';
+      const mode=el('fs-history-mode').value;
+      const unit=el('fs-unit').value;
+      const cutoff=Number(data.period.slice(0,4))-years;
+      const start=annual ? (cutoff-(data.period.endsWith('-12-31')?0:1))+'-12-31' : cutoff+data.period.slice(4);
+      const rows=historyItem.history.filter(row=>
+        (!annual || row.period.endsWith('-12-31')) && (!years || row.period>start));
+      const notes={
+        balance:'各报告期末的余额，不跨期相加。',
+        ytd:'期末余额减上年末余额。',
+        quarter:annual?'各年第四季度变动，即年末余额减三季度末余额。':'期末余额减上一季度末余额。'
+      };
+      el('fs-history-note').textContent=notes[mode]+' 缺少同口径数据的期间留空。';
+      const id='fs-history-chart';
+      if(!rows.some(row=>row[mode]!=null)){
+        empty(id,'该范围内没有可用数据，请调整时间范围或口径。');
+        return;
+      }
+      const name=historyItem.label+' · '+el('fs-history-mode').selectedOptions[0].textContent;
+      el(id).setAttribute('aria-label',name+'（'+unit+'）');
+      if(el(id).querySelector('.fs-chart-empty'))el(id).replaceChildren();
+      plot(id,[{type:'bar',name,x:rows.map(row=>row.period),
+        y:rows.map(row=>row[mode]==null?null:row[mode]/scales[unit]),
+        marker:{color:balanceColor(historyItem)},
+        hovertemplate:esc(name)+'：%{y:,.2f} '+unit+'<extra></extra>'}],
+        {hovermode:'x unified',margin:{l:65,r:20,t:20,b:55},
+         hoverlabel:{bgcolor:'#172026',bordercolor:'#607984',font:{color:'#e9f1f5',size:13}},
+         xaxis:{type:'date',tickformat:annual?'%Y':'%Y-%m',hoverformat:'%Y-%m-%d',
+           tick0:rows[0].period,dtick:annual?'M12':undefined,automargin:true}});
+    }
+    historyDialog.querySelectorAll('select').forEach(select=>select.addEventListener('change',drawHistory));
+    function outsideHistory(event) {
+      const rect=historyDialog.getBoundingClientRect();
+      return event.target===historyDialog && (event.clientX<rect.left || event.clientX>rect.right ||
+        event.clientY<rect.top || event.clientY>rect.bottom);
+    }
+    let backdropPress=false;
+    historyDialog.addEventListener('pointerdown',event=>{backdropPress=outsideHistory(event);});
+    historyDialog.addEventListener('click',event=>{
+      if(backdropPress && outsideHistory(event))historyDialog.close();
+      backdropPress=false;
+    });
+    historyDialog.addEventListener('close',()=>{historyItem=null;backdropPress=false;});
+    function balanceColor(item) {
+      return item.balance_side==='liabilities'?'#d99183':item.balance_side==='equity'?'#64c6b0':'#48b3d1';
+    }
     function balanceChart(section) {
       const valid=section.items.filter(x=>x.value!==null);
       const share=el('fs-display').value==='share';
       if(!valid.length){empty('fs-chart','缺少适用资产负债数据，请先查看明细或刷新财务数据。');return;}
       const plotted=valid.map(x=>share?balanceShare(x,data.values).pct:x.value/scales[el('fs-unit').value]);
       plot('fs-chart',[{type:'bar',x:valid.map(x=>x.label),y:plotted,
-        marker:{color:valid.map(x=>x.balance_side==='liabilities'?'#d99183':x.balance_side==='equity'?'#64c6b0':'#48b3d1')},
+        marker:{color:valid.map(balanceColor)},
         text:plotted.map(x=>x===null?'':x.toFixed(2)+(share?'%':'')),textposition:'outside',cliponaxis:false,
         customdata:valid.map(x=>{const ratio=balanceShare(x,data.values);return esc(amount(x,el('fs-unit').value))+'<br>'+esc(shareText(x.value,ratio.total,ratio.label));}),
         hovertemplate:'%{x}<br>%{customdata}<extra></extra>'}],
         {yaxis:{title:{text:share?'占对应合计 %':el('fs-unit').value},gridcolor:'#304049',automargin:true},margin:{l:65,r:25,t:35,b:110}});
+      const chart=el('fs-chart');
+      if(chart.on){
+        chart.removeAllListeners('plotly_click');
+        chart.on('plotly_click',event=>{
+          const item=valid[event.points?.[0]?.pointNumber];
+          if(kind!=='fzb'||!item?.history)return;
+          historyItem=item;
+          el('fs-history-title').textContent=item.label+' · 历史趋势';
+          el('fs-history-context').textContent=el('fs-company').textContent+' · 截至 '+data.period+' · '+item.currency+' · '+el('fs-unit').value;
+          historyDialog.showModal();
+          drawHistory();
+        });
+      }
       const codes=['TOTCURRASSET','TOTALNONCASSETS','TOTALCURRLIAB','TOTALNONCLIAB','RIGHAGGR'];
       if(data.financial_company){
         const metrics=['assets','liabilities','equity'].map(key=>data.values[key]);
@@ -818,7 +897,7 @@
       const cashChange=kind==='llb'?cashChangeText(data.values.cash_start.value,data.values.cash_end.value,unit):'';
       el('fs-cash-change').hidden=!cashChange;
       el('fs-cash-change').textContent=cashChange;
-      el('fs-chart-note').textContent=kind==='fzb'?'蓝色为资产，橙色为负债，绿色为权益。资产占总资产，负债占总负债，权益占股东权益。分项可能含母子科目，不直接加总；待补项目不绘制为零。':kind==='lrb'?
+      el('fs-chart-note').textContent=kind==='fzb'?'点击柱形查看科目历史金额。蓝色为资产，橙色为负债，绿色为权益。资产占总资产，负债占总负债，权益占股东权益。分项可能含母子科目，不直接加总；待补项目不绘制为零。':kind==='lrb'?
         '少数股东损益取 MINYSHARRIGH，扣非归母净利润取 NPCUT；缺失值不补零。':'期初现金及等价物＋三类活动净现金流＋汇率影响＝期末现金及现金等价物。货币资金与现金及现金等价物分别展示。';
       el('fs-secondary-title').textContent=kind==='fzb'?'资产 = 负债 + 权益':kind==='lrb'?(data.financial_company?'金融业务关键收入与费用':'成本与费用占营业收入比例'):'三类活动的现金流入与流出';
       el('fs-secondary-note').textContent=kind==='fzb'?(data.financial_company?'金融企业按资产、负债与权益总额展示，不套用工业企业流动结构。':'流动与非流动结构；资产和负债＋权益使用同一金额坐标。'):kind==='lrb'?'对照同一期间窗口；财务费用保留原始正负号，不重复加入利息费用子项目。':'同时展示流入与流出小计，避免净额掩盖现金进出规模；负值保留来源符号。';

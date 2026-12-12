@@ -131,6 +131,19 @@ def test_cashflow_drilldown_uses_headers_and_excludes_child_items(facts):
     assert not groups['cfo']['warnings']
 
 
+def test_balance_bar_history(facts):
+    def history(field, period):
+        section = read_statements(facts, '600519', period=period)['sections']['fzb']
+        return next(x['history'] for x in section['items'] if x['field'] == field)
+
+    cash = history('CURFDS', '2025-06-30')
+    assert cash[-1] == dict(period='2025-06-30', balance=140, ytd=70, quarter=70)
+    assert cash[1]['quarter'] is None  # September missing
+    assert cash[2]['quarter'] == 0
+    assert history('SHORTTERMBORR', '2025-03-31')[-1] == dict(
+        period='2025-03-31', balance=0, ytd=0, quarter=0)
+
+
 def test_balance_items_use_the_correct_side_total(facts):
     section=read_statements(facts,'600519',period='2025-06-30')['sections']['fzb']
     rows={row['field']:row for row in section['full_items']}
@@ -307,6 +320,16 @@ def replace_balance(db,period,record):
     with db.connection(write=True) as conn:
         conn.execute("UPDATE financial_reports SET raw_json=? WHERE report_type='fzb' AND period=?",
                      (json.dumps(record),period))
+
+def test_balance_history_requires_matching_prior_field_and_basis(facts):
+    replace_balance(facts,'2024-12-31',raw('fzb',{'CURFDS':100}))
+    replace_balance(facts,'2025-03-31',raw('other',{'CURFDS':20}))
+    replace_balance(facts,'2024-06-30',raw('fzb',{'CURFDS':99},rType='母公司'))
+    section = read_statements(facts,'600519')['sections']['fzb']
+    cash = next(x['history'] for x in section['items'] if x['field']=='CURFDS')
+    assert [x['period'] for x in cash] == ['2024-12-31','2025-06-30']
+    assert cash[-1]['ytd'] == 40 and cash[-1]['quarter'] is None
+
 
 def test_debt_ratio_uses_six_items_and_matching_year_end(facts):
     replace_balance(facts,'2024-12-31',raw('fzb',{'TOTASSET':100,'TOTLIAB':80,

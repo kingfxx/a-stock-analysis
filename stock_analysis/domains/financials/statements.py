@@ -514,6 +514,38 @@ def waterfall(values, financial, period):
     return {'lrb': serialize(profit), 'llb': serialize(cash)}
 
 
+def add_balance_history(reports, period, selected):
+    """Keep a balance series tied to the exact bar, including split fallback items."""
+    targets = {(x['item_source'], x['field']): x for x in selected if x['value'] is not None}
+    if not targets:
+        return
+    balances = {key: {} for key in targets}
+    for end, report in reports.items():
+        if end > period or 'fzb' not in report:
+            continue
+        raw = report['fzb']
+        for item in items(raw):
+            key = (item.get('item_source'), item['item_field'])
+            if key not in targets:
+                continue
+            row = extract(raw, item, 'fzb', end, 'ytd', reports)
+            if all(row[k] == targets[key][k] for k in ('currency', 'scope', 'unit')):
+                balances[key][end] = row['value']
+    for key, target in targets.items():
+        series = balances[key]
+        target['history'] = []
+        for end, value in sorted(series.items()):
+            if value is None or end[5:] not in ('03-31', '06-30', '09-30', '12-31'):
+                continue
+            opening = series.get(f'{int(end[:4])-1}-12-31')
+            previous = series.get(previous_report_period(end))
+            target['history'].append({
+                'period': end, 'balance': value,
+                'ytd': value - opening if opening is not None else None,
+                'quarter': value - previous if previous is not None else None,
+            })
+
+
 def read_statements(db, code, *, period=None, mode='ytd', comparison='yoy'):
     from stock_analysis.domains.financials.financial_storage import decompress_json
     from stock_analysis.domains.financials.fundamental_service import SOURCE
@@ -591,6 +623,9 @@ def read_statements(db, code, *, period=None, mode='ytd', comparison='yoy'):
         # Flows always compare the same period window; year-end applies only to balances.
         compare_period = baseline if comparison != 'year_end' or kind == 'fzb' else f'{year-1}{period[4:]}'
         section = build_section(reports,period,mode,kind,financial)
+        if kind == 'fzb':
+            section['items'] = [dict(item) for item in section['items']]
+            add_balance_history(reports, period, section['items'])
         section['baseline'] = compare_period
         section['comparison_items'] = build_section(reports,compare_period,mode,kind,financial)['full_items']
         if kind == 'lrb':
