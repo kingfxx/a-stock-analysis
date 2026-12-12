@@ -174,6 +174,39 @@
   </style>
   <link rel="stylesheet" href="/research-layout.css?v=20261017-shared-sidebar-v1">
   <link rel="stylesheet" href="/research-theme.css">
+  <style>
+    /* 个股桌面布局。保留共享趋势组件的窄屏排版。 */
+    @media (min-width:1101px) {
+      .shell { padding-top:14px; }
+      header { align-items:center; padding-bottom:12px; gap:14px; flex-wrap:wrap; }
+      header h1 { font-size:25px; margin:0 0 3px; letter-spacing:0; }
+      header .eyebrow { font-size:11px; letter-spacing:.12em; }
+      header .sub { font-size:13px; }
+      .search input,.search button { padding:8px 12px; font-size:14px; }
+      .context { margin:10px 0 13px; gap:8px 14px; font-variant-numeric:tabular-nums; }
+      #trend-panel .comparison-panel .panel-head { padding:14px 18px 13px; }
+      #chart-title { font-size:18px; margin:0; }
+      #chart-subtitle,#trend-panel .comparison-panel .series-key { display:none; }
+      #trend-panel .comparison-panel .controls { margin-top:8px; }
+      #trend-panel .comparison-panel .controls select,
+      #trend-panel .comparison-panel .period button { font-size:14px; padding:8px 9px; }
+      #trend-panel .comparison-panel .controls select,
+      #trend-panel .comparison-panel .period { height:37px; border-color:var(--line); }
+      #trend-panel .comparison-panel .controls select { background:var(--bg); }
+      #trend-panel .comparison-range-control label { font-size:13px; color:var(--muted); }
+      #trend-panel :is(.metric-choice,.comparison-range-control) { gap:4px; }
+      #trend-panel .metric-choice-head { justify-content:flex-start; gap:5px; }
+      #trend-panel .metric-choice-head > :last-child { margin-left:auto; }
+      #trend-panel .metric-choice-head::before { content:""; width:4px; height:14px; background:var(--cyan); border-radius:3px; }
+      #trend-panel .metric-choice:nth-child(2) .metric-choice-head::before { background:light-dark(var(--light-purple),#b9a0f5); }
+      #trend-panel .metric-choice:nth-child(3) .metric-choice-head::before { background:light-dark(var(--light-yellow-line),#f4d35e); }
+    }
+    @media (min-width:1101px) and (max-width:1300px) {
+      #trend-panel .comparison-panel .controls { grid-template-columns:repeat(3,minmax(0,1fr)); }
+      #trend-panel .comparison-panel .period { grid-column:span 2; }
+      #trend-panel .comparison-panel .period button { flex:1; }
+    }
+  </style>
   <script src="/research-theme.js"></script>
 </head>
 <body>
