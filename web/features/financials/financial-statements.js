@@ -776,7 +776,7 @@
         data.financial_company?'金融企业不适用自由现金流':'自由现金流 = 经营净现金流 − 资本性支出',
         '总净现金流 = 期末现金及现金等价物 − 期初余额'].filter(Boolean).join(' · ');
       const series=[['cfo','经营净现金流','#48b3d1'],['cfi','投资净现金流','#f4d35e'],['cff','筹资净现金流','#b9a0f5'],
-        ['cash_after_capex','自由现金流','#58db92','line'],
+        ['cash_after_capex','自由现金流','#fffbd6','line'],
         ['total','总净现金流','#fa8797','line','legendonly'],
         ['capex','资本性支出','#ff9845','bar','legendonly']
       ].filter(([key])=>key!=='cash_after_capex'||!data.financial_company);
@@ -794,7 +794,7 @@
         hovertemplate:name+'：%{y:,.2f} '+unit+'<extra></extra>'
       })),{...historyLayout(rows,annual),barmode:'group',showlegend:true,
         legend:{orientation:'h',x:0.5,xanchor:'center',y:1.02,yanchor:'bottom'}},
-        new Map([['#ff9845','#c4500b'],['#58db92','#12753e']]));
+        new Map([['#ff9845','#c4500b'],['#fffbd6','#e02948']]));
     }
     function drawHistory() {
       if(!historyDialog.open || !historyItem)return;

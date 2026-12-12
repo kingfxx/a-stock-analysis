@@ -108,7 +108,7 @@ window.initEnterpriseTrend = function({state, savedSelections, saveSelections}) 
       values:rows.map(row => row[series.control.value] == null ? null : row[series.control.value] / metrics[series.control.value].scale)
     }));
     const {referenceCount, showQoq, comparisonText, periodOffsets} = TrendView.draw({
-      elements:trendElements, rows, allRows, active, selectedPeriod, metrics, label, positions,
+      elements:trendElements, rows, allRows, active, selectedPeriod, metrics, label, positions, compact:true,
       isPriceOrCap:key => ['qfq_price','market_cap'].includes(key) || Boolean(metrics[key]?.periodPrice),
       hasMarketComparisons:key => ['qfq_price','market_cap','period_end_market_cap'].includes(key) || Boolean(metrics[key]?.periodPrice)
     });

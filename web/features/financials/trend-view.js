@@ -1,7 +1,36 @@
 /* Shared display primitives for enterprise and industry company trends. */
 (() => {
   'use strict';
-  function draw({elements, rows, allRows, active, selectedPeriod, metrics, label, positions, isPriceOrCap, hasMarketComparisons, includeDisclosureDates = true, emptyDataMessage = ''}) {
+  function compactLayout(layout, rows, xs, width, annual) {
+    const {margin, xaxis, yaxis} = layout;
+    const available = Math.max(180, (width || 1000) - margin.l - margin.r);
+    margin.b = 46;
+    margin.t = 52;
+    layout.font.color = '#d8e6e9';
+    layout.hoverlabel = {bgcolor:'#172026',bordercolor:'#607984',font:{color:'#e9f1f5',size:13}};
+    Object.assign(layout.legend, {y:1.02,yanchor:'bottom'});
+    Object.assign(xaxis, {showgrid:false,tickangle:0,tickfont:{color:'#d8e6e9',size:12}});
+    if (yaxis.visible === false) return;
+    Object.assign(yaxis.tickfont, {color:'#d8e6e9',size:12});
+    Object.assign(yaxis, {zeroline:true,zerolinecolor:'#607984'});
+    // Keep every original tick for unified hover, even between displayed years.
+    if (xs.length * (annual ? 52 : 72) <= available) return;
+    xaxis.showticklabels = false;
+    const spacing = (xs.at(-1) - xs[0] + 1.4) * 42 / available;
+    let last = -Infinity;
+    layout.annotations = [];
+    for (let i = 0; i < rows.length; i++) {
+      const year = rows[i].period.slice(0,4);
+      const first = xs[i];
+      while (rows[i+1]?.period.startsWith(year)) i++;
+      const x = (first + xs[i]) / 2;
+      if (x - last < spacing) continue;
+      last = x;
+      layout.annotations.push({x,xref:'x',y:0,yref:'paper',yanchor:'top',yshift:-6,
+        text:year,showarrow:false,font:xaxis.tickfont});
+    }
+  }
+  function draw({elements, rows, allRows, active, selectedPeriod, metrics, label, positions, isPriceOrCap, hasMarketComparisons, includeDisclosureDates = true, emptyDataMessage = '', compact = false}) {
     const labels = rows.map(label);
     const xs = positions(rows);
     const axisGroups = [];
@@ -97,7 +126,7 @@
       } else {
         traces.push({type:'scatter', mode:'lines+markers', name:series.label + ' 折线 · ' + metric.name,
           x:xs, y:series.values, yaxis:series.axis, customdata:seriesCustom, connectgaps:false,
-          line:{color:series.color,width:3}, marker:{size:5,color:series.color},
+          line:{color:series.color,width:compact ? 2.5 : 3}, marker:{size:compact ? 6 : 5,color:series.color},
           hovertemplate:hover(metric, series.key, showFinanceDates, showMarketDate)});
       }
       if (!metric.referenceKey) continue;
@@ -175,6 +204,7 @@
         axis.autorange = false;
       });
     }
+    if (compact) compactLayout(layout, rows, xs, elements.chart.clientWidth, selectedPeriod === 'year');
     if (emptyDataMessage && active.length && active.every(series => series.values.every(value => value == null)))
       layout.annotations = [{text:emptyDataMessage,xref:'paper',yref:'paper',x:.5,y:.5,showarrow:false,font:{color:'#9aadb3',size:17}}];
     (globalThis.ResearchTheme?.plot ?? Plotly.react)(elements.chart, traces, layout, {responsive:true,displaylogo:false,locale:'zh-CN'});
