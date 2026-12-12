@@ -34,10 +34,10 @@
 .fs-report-subgroup{margin:0 10px 10px 18px;border-left:2px solid light-dark(var(--light-border), #38535c);background:light-dark(var(--light-subtle), #1a252b)}.fs-report-subgroup>summary{cursor:pointer;padding:8px 12px;color:light-dark(var(--light-accent), #a9d5dc);font-size:12px;font-weight:600;list-style:disclosure-closed}.fs-report-subgroup[open]>summary{list-style:disclosure-open}.fs-report-subgroup .fs-table{margin:0}
 .fs-source-item+.fs-source-item{border-top:1px solid var(--line)}
 .fs-cash-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.fs-cash-buttons button,#fs-cash-close{background:light-dark(var(--light-panel), #172026);color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}
+.fs-cash-buttons button,.fs-cash-actions button{background:light-dark(var(--light-panel), #172026);color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}
 .fs-cash-buttons button[aria-expanded="true"]{background:light-dark(var(--light-accent-bg), #304149);color:var(--ink);border-color:light-dark(var(--light-accent), #8ca9b5)}
-.fs-cash-buttons button:hover,#fs-cash-close:hover{background:light-dark(var(--light-accent-bg), #304149);color:var(--ink)}
-.fs-cash-buttons button:focus-visible,#fs-cash-close:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.fs-cash-buttons button:hover,.fs-cash-actions button:hover{background:light-dark(var(--light-accent-bg), #304149);color:var(--ink)}
+.fs-cash-buttons button:focus-visible,.fs-cash-actions button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 #fs-cash-buttons[hidden],#fs-cash-detail[hidden]{display:none!important}
 #fs-cash-detail{scroll-margin-top:20px}
 @media(max-width:800px){#fs-cash-detail{scroll-margin-top:160px}}
@@ -59,3 +59,7 @@
 #fs-history .fs-head button{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
 #fs-history-note{font-size:13px;color:var(--muted);margin:0}
 #fs-history-chart{height:clamp(260px,46vh,460px)}
+
+.fs-cash-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.fs-cash-actions button{white-space:nowrap}
+#fs-cash-trend{height:clamp(320px,48vh,500px)}

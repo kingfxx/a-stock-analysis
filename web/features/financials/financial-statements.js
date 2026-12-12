@@ -397,6 +397,13 @@
   window.initFinancialStatements = state => {
     const el = id => document.getElementById(id);
     const panel = el('statements-panel');
+    const historyFilters=prefix=>`
+          <label>时间范围<select id="${prefix}-range">
+            <option value="3">最近 3 年</option><option value="5">最近 5 年</option>
+            <option value="10" selected>最近 10 年</option><option value="0">全部</option>
+          </select></label>
+          <label>频率<select id="${prefix}-frequency"><option value="quarter">按季度</option><option value="year">按年</option></select></label>
+    `;
     panel.innerHTML = `<div class="fs-head"><div><h2>财务分析</h2><p>资产结构、利润来源与现金去向 · <span id="fs-company"></span></p></div><button id="fs-reload" class="refresh" type="button">重新读取本地数据</button></div>
       <div class="fs-controls"><div class="fs-period-control"><label>报告期<select id="fs-period" aria-label="财务分析报告期"></select></label><div class="fs-period-nav" role="group" aria-label="报告期快速切换"><button type="button" id="fs-prev" disabled>上一期</button><button type="button" id="fs-period-step" aria-pressed="false" title="点击切换季度或年度步长">季度</button><button type="button" id="fs-next" disabled>下一期</button></div></div>
       <label id="fs-mode-label">利润与现金流口径<select id="fs-mode"><option value="ytd">本年累计</option><option value="quarter">单季度</option></select></label>
@@ -406,7 +413,16 @@
       <div class="fs-subtabs" role="tablist" aria-label="财务报表">${Object.entries(names).map(([k,n])=>`<button type="button" role="tab" id="fs-tab-${k}" data-statement="${k}" aria-controls="fs-content" aria-selected="${k==='fzb'}" tabindex="${k==='fzb'?0:-1}">${n}</button>`).join('')}</div>
       <p id="fs-status" class="fs-status" role="status" aria-live="polite"></p><div id="fs-content" role="tabpanel" aria-labelledby="fs-tab-fzb">
       <div id="fs-metrics" class="fs-metrics"></div><div class="panel fs-panel"><h3 id="fs-chart-title"></h3><p id="fs-cash-change" hidden></p><p id="fs-chart-note"></p><div class="fs-chart-scroll"><div id="fs-chart" class="fs-chart" role="img"></div></div><div id="fs-cash-buttons" class="fs-cash-buttons" hidden aria-label="现金流明细">${[['cfo','经营活动'],['cfi','投资活动'],['cff','筹资活动']].map(([key,label])=>`<button type="button" data-cash-activity="${key}" aria-controls="fs-cash-detail" aria-expanded="false">${label} · 查看明细</button>`).join('')}</div></div>
-      <section id="fs-cash-detail" class="panel fs-panel" hidden aria-labelledby="fs-cash-detail-title"><div class="fs-cash-heading"><div><h3 id="fs-cash-detail-title"></h3><p id="fs-cash-detail-context"></p></div><button type="button" id="fs-cash-close">收起</button></div><div id="fs-cash-summary" class="fs-cash-summary" aria-live="polite"></div><p id="fs-cash-detail-note"></p><div id="fs-cash-detail-chart" class="fs-chart" role="img"></div><div id="fs-cash-missing"></div><div id="fs-cash-children"></div><p id="fs-cash-warning" class="fs-missing"></p></section>
+      <section id="fs-cash-detail" class="panel fs-panel" hidden aria-labelledby="fs-cash-detail-title"><div class="fs-cash-heading"><div><h3 id="fs-cash-detail-title"></h3><p id="fs-cash-detail-context"></p></div><div class="fs-cash-actions">
+        <button type="button" id="fs-cash-toggle" aria-controls="fs-cash-history fs-cash-items">历史趋势</button>
+        <button type="button" id="fs-cash-close">收起</button></div></div>
+        <div id="fs-cash-history" hidden>
+          <div class="fs-controls">${historyFilters('fs-cash')}
+            <label>口径<select id="fs-cash-mode"><option value="ytd">本年累计</option><option value="quarter">单季度</option></select></label>
+          </div>
+          <div id="fs-cash-trend" role="img" aria-label="现金流历史趋势"></div>
+        </div>
+        <div id="fs-cash-items"><div id="fs-cash-summary" class="fs-cash-summary" aria-live="polite"></div><p id="fs-cash-detail-note"></p><div id="fs-cash-detail-chart" class="fs-chart" role="img"></div><div id="fs-cash-missing"></div><div id="fs-cash-children"></div><p id="fs-cash-warning" class="fs-missing"></p></div></section>
       <div id="fs-expense-panel" class="panel fs-panel" hidden><h3 id="fs-expense-title">期间费用占毛利润</h3><p id="fs-expense-note"></p><div id="fs-expense" class="fs-chart fs-secondary" role="img" aria-label="本期与比较期期间费用占毛利润柱形图"></div></div>
       <div class="panel fs-panel"><h3 id="fs-secondary-title"></h3><p id="fs-secondary-note"></p><div id="fs-secondary" class="fs-chart fs-secondary" role="img"></div></div>
       <div class="panel fs-panel"><h3>关键明细与比较</h3><p id="fs-table-note"></p><div id="fs-table" class="fs-table-scroll"></div></div>
@@ -418,11 +434,7 @@
         <div class="fs-head"><div><h2 id="fs-history-title"></h2><p id="fs-history-context"></p></div>
           <form method="dialog"><button class="refresh" type="submit">关闭 ×</button></form></div>
         <div class="fs-controls">
-          <label>时间范围<select id="fs-history-range">
-            <option value="3">最近 3 年</option><option value="5">最近 5 年</option>
-            <option value="10" selected>最近 10 年</option><option value="0">全部</option>
-          </select></label>
-          <label>频率<select id="fs-history-frequency"><option value="quarter">按季度</option><option value="year">按年</option></select></label>
+          ${historyFilters('fs-history')}
           <label>口径<select id="fs-history-mode"><option value="balance">期末余额</option>
             <option value="ytd">本年累计变动</option><option value="quarter">单季度变动</option></select></label>
         </div>
@@ -431,9 +443,15 @@
     const statementFilters=el('statement-filter-details');
     statementFilters.querySelector('.statement-filter-body').append(panel.querySelector('.fs-controls'));
     let data = null, kind = 'fzb', active = false, dirty = true, sequence = 0, controller = null, loading = false;
-    let cashActivity = null;
+    let cashActivity = null, cashHistory=false;
+    el('fs-cash-toggle').addEventListener('click',()=>{
+      cashHistory=!cashHistory;
+      if(cashHistory)el('fs-cash-mode').value=data.mode;
+      drawCashDetail();
+    });
+    el('fs-cash-history').querySelectorAll('select').forEach(select=>select.addEventListener('change',drawCashDetail));
     function openCashActivity(key) {
-      cashActivity=key;drawCashDetail();
+      cashHistory=false;cashActivity=key;drawCashDetail();
       requestAnimationFrame(()=>{
         if(!el('fs-cash-detail').hidden)el('fs-cash-detail').scrollIntoView({block:'start',
           behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
@@ -550,13 +568,13 @@
     el('fs-period-step').addEventListener('click',()=>{periodStep=periodStep==='quarter'?'year':'quarter';updatePeriodNav();});
     window.addEventListener('financial-facts-updated',event=>{if(event.detail.code===state.code){dirty=true;if(active)load();}});
     window.addEventListener('dashboard-data-state',event=>{if(event.detail.code===state.code&&!event.detail.updating){dirty=true;if(active)load();}});
-    function plot(id,traces,extra={}) {
+    function plot(id,traces,extra={},lightColors) {
       if(!el(id)._fullLayout)el(id).replaceChildren();
       if(typeof Plotly==='undefined'){el(id).textContent='图表组件未加载，明细表仍可查看。';return;}
       return (globalThis.ResearchTheme?.plot ?? Plotly.react)(id,traces,{paper_bgcolor:'transparent',plot_bgcolor:'transparent',font:{color:'#d8e6e9',family:'Microsoft YaHei UI, Arial'},
         margin:{l:65,r:25,t:30,b:95},showlegend:false,hovermode:'closest',
         xaxis:{tickangle:-25,automargin:true},yaxis:{gridcolor:'#304049',zerolinecolor:'#56717e',title:{text:el('fs-unit').value},automargin:true},...extra},
-        {responsive:true,displaylogo:false,locale:'zh-CN'});
+        {responsive:true,displaylogo:false,locale:'zh-CN'},lightColors);
     }
     function empty(id,message) {if(typeof Plotly!=='undefined')Plotly.purge(id);el(id).innerHTML=`<div class="fs-chart-empty">${esc(message)}</div>`;}
     function drawWaterfall(rows,title) {
@@ -586,11 +604,12 @@
         yaxis:{title:{text:el('fs-unit').value},gridcolor:'#304049',zerolinecolor:'#56717e',zerolinewidth:1.5,
           rangemode:'tozero',tickformat:waterfallTickFormat(rows,divisor),exponentformat:'none',automargin:true},margin:{l:75,r:25,t:35,b:75}});
       el('fs-chart').setAttribute('aria-label',title);
-      if(kind==='llb'&&el('fs-chart').on){
+      if(el('fs-chart').on){
         el('fs-chart').removeAllListeners('plotly_click');
         el('fs-chart').on('plotly_click',event=>{
-          if(kind!=='llb')return;
           const row=rows[event.points?.[0]?.pointNumber];
+          if(kind==='lrb')return openHistory(row);
+          if(kind!=='llb')return;
           const key={'经营净现金流':'cfo','投资净现金流':'cfi','筹资净现金流':'cff'}[row?.label];
           if(key)openCashActivity(key);
         });
@@ -601,6 +620,10 @@
       el('fs-cash-detail').hidden=!visible;
       panel.querySelectorAll('[data-cash-activity]').forEach(button=>button.setAttribute('aria-expanded',String(Boolean(visible&&button.dataset.cashActivity===cashActivity))));
       if(!visible)return;
+      el('fs-cash-items').hidden=cashHistory;
+      el('fs-cash-history').hidden=!cashHistory;
+      el('fs-cash-toggle').textContent=cashHistory?'返回明细':'历史趋势';
+      if(cashHistory)return drawCashHistory();
       const group=data.sections.llb.cashflow_details?.[cashActivity];
       const labels={cfo:'经营活动',cfi:'投资活动',cff:'筹资活动'},unit=el('fs-unit').value;
       el('fs-cash-detail-title').textContent=labels[cashActivity]+'现金流明细';
@@ -713,17 +736,74 @@
     }
     const historyDialog=el('fs-history');
     let historyItem=null;
-    function drawHistory() {
-      if(!historyDialog.open || !historyItem)return;
-      const years=Number(el('fs-history-range').value);
-      const annual=el('fs-history-frequency').value==='year';
-      const mode=el('fs-history-mode').value;
-      const unit=el('fs-unit').value;
+    const historyMode=el('fs-history-mode');
+    const balanceOptions=[...historyMode.options];
+    let lastBalanceMode=historyMode.value;
+    const profitOptions=[new Option('本年累计','ytd'),new Option('单季度','quarter')];
+    function openHistory(item) {
+      if(!item?.history)return;
+      const profit=kind==='lrb';
+      historyItem=item;
+      historyMode.replaceChildren(...(profit?profitOptions:balanceOptions));
+      historyMode.value=profit?data.mode:lastBalanceMode;
+      el('fs-history-title').textContent=item.label+' · 历史趋势';
+      el('fs-history-context').textContent=[el('fs-company').textContent,'截至 '+data.period,
+        data.sections[kind].currency,el('fs-unit').value].filter(Boolean).join(' · ');
+      historyDialog.showModal();
+      drawHistory();
+    }
+    function historyWindow(prefix,history) {
+      const years=Number(el(prefix+'-range').value);
+      const annual=el(prefix+'-frequency').value==='year';
       const cutoff=Number(data.period.slice(0,4))-years;
       const start=annual ? (cutoff-(data.period.endsWith('-12-31')?0:1))+'-12-31' : cutoff+data.period.slice(4);
-      const rows=historyItem.history.filter(row=>
+      const rows=history.filter(row=>
         (!annual || row.period.endsWith('-12-31')) && (!years || row.period>start));
-      const notes={
+      return {rows,annual,mode:el(prefix+'-mode').value,unit:el('fs-unit').value};
+    }
+    function historyLayout(rows,annual) {
+      return {hovermode:'x unified',margin:{l:65,r:20,t:20,b:55},
+         hoverlabel:{bgcolor:'#172026',bordercolor:'#607984',font:{color:'#e9f1f5',size:13}},
+         xaxis:{type:'date',tickformat:annual?'%Y':'%Y-%m',hoverformat:'%Y-%m-%d',
+           tick0:rows[0].period,dtick:annual?'M12':undefined,automargin:true}};
+    }
+    function drawCashHistory() {
+      const {rows,annual,mode,unit}=historyWindow('fs-cash',data.sections.llb.net_history);
+      const id='fs-cash-trend';
+      el('fs-cash-detail-title').textContent='现金流 · 历史趋势';
+      el('fs-cash-detail-context').textContent=['截至 '+data.period,mode==='ytd'?'本年累计':annual?'各年第四季度':'单季度',
+        data.sections.llb.currency,unit,
+        data.financial_company?'金融企业不适用自由现金流':'自由现金流 = 经营净现金流 − 资本性支出',
+        '总净现金流 = 期末现金及现金等价物 − 期初余额'].filter(Boolean).join(' · ');
+      const series=[['cfo','经营净现金流','#48b3d1'],['cfi','投资净现金流','#f4d35e'],['cff','筹资净现金流','#b9a0f5'],
+        ['cash_after_capex','自由现金流','#58db92','line'],
+        ['total','总净现金流','#fa8797','line','legendonly'],
+        ['capex','资本性支出','#ff9845','bar','legendonly']
+      ].filter(([key])=>key!=='cash_after_capex'||!data.financial_company);
+      if(!rows.some(row=>series.some(([key])=>row[mode][key]!=null))){
+        empty(id,'该范围内没有可用数据，请调整时间范围或口径。');
+        return;
+      }
+      if(el(id).querySelector('.fs-chart-empty'))el(id).replaceChildren();
+      const visibility=new Map((el(id).data||[]).map(trace=>[trace.uid,trace.visible]));
+      plot(id,series.map(([key,name,color,type,initial=true])=>({
+        uid:key,visible:visibility.get(key)??initial,
+        ...(type==='line'?{type:'scatter',mode:'lines+markers',line:{color,width:2.5},connectgaps:false}:{type:'bar'}),
+        name,marker:{color},x:rows.map(row=>row.period),
+        y:rows.map(row=>row[mode][key]==null?null:row[mode][key]/scales[unit]),
+        hovertemplate:name+'：%{y:,.2f} '+unit+'<extra></extra>'
+      })),{...historyLayout(rows,annual),barmode:'group',showlegend:true,
+        legend:{orientation:'h',x:0.5,xanchor:'center',y:1.02,yanchor:'bottom'}},
+        new Map([['#ff9845','#c4500b'],['#58db92','#12753e']]));
+    }
+    function drawHistory() {
+      if(!historyDialog.open || !historyItem)return;
+      const {rows,annual,mode,unit}=historyWindow('fs-history',historyItem.history);
+      if(kind==='fzb')lastBalanceMode=mode;
+      const notes=kind==='lrb'?{
+        ytd:'年初至报告期末累计，正负号沿用利润瀑布图。',
+        quarter:annual?'各年第四季度金额，正负号沿用利润瀑布图。':'当季金额，正负号沿用利润瀑布图。'
+      }:{
         balance:'各报告期末的余额，不跨期相加。',
         ytd:'期末余额减上年末余额。',
         quarter:annual?'各年第四季度变动，即年末余额减三季度末余额。':'期末余额减上一季度末余额。'
@@ -741,10 +821,7 @@
         y:rows.map(row=>row[mode]==null?null:row[mode]/scales[unit]),
         marker:{color:balanceColor(historyItem)},
         hovertemplate:esc(name)+'：%{y:,.2f} '+unit+'<extra></extra>'}],
-        {hovermode:'x unified',margin:{l:65,r:20,t:20,b:55},
-         hoverlabel:{bgcolor:'#172026',bordercolor:'#607984',font:{color:'#e9f1f5',size:13}},
-         xaxis:{type:'date',tickformat:annual?'%Y':'%Y-%m',hoverformat:'%Y-%m-%d',
-           tick0:rows[0].period,dtick:annual?'M12':undefined,automargin:true}});
+        historyLayout(rows,annual));
     }
     historyDialog.querySelectorAll('select').forEach(select=>select.addEventListener('change',drawHistory));
     function outsideHistory(event) {
@@ -779,11 +856,7 @@
         chart.on('plotly_click',event=>{
           const item=valid[event.points?.[0]?.pointNumber];
           if(kind!=='fzb'||!item?.history)return;
-          historyItem=item;
-          el('fs-history-title').textContent=item.label+' · 历史趋势';
-          el('fs-history-context').textContent=el('fs-company').textContent+' · 截至 '+data.period+' · '+item.currency+' · '+el('fs-unit').value;
-          historyDialog.showModal();
-          drawHistory();
+          openHistory(item);
         });
       }
       const codes=['TOTCURRASSET','TOTALNONCASSETS','TOTALCURRLIAB','TOTALNONCLIAB','RIGHAGGR'];
@@ -898,7 +971,7 @@
       el('fs-cash-change').hidden=!cashChange;
       el('fs-cash-change').textContent=cashChange;
       el('fs-chart-note').textContent=kind==='fzb'?'点击柱形查看科目历史金额。蓝色为资产，橙色为负债，绿色为权益。资产占总资产，负债占总负债，权益占股东权益。分项可能含母子科目，不直接加总；待补项目不绘制为零。':kind==='lrb'?
-        '少数股东损益取 MINYSHARRIGH，扣非归母净利润取 NPCUT；缺失值不补零。':'期初现金及等价物＋三类活动净现金流＋汇率影响＝期末现金及现金等价物。货币资金与现金及现金等价物分别展示。';
+        '点击柱形查看科目历史金额。少数股东损益取 MINYSHARRIGH，扣非归母净利润取 NPCUT；缺失值不补零。':'期初现金及等价物＋三类活动净现金流＋汇率影响＝期末现金及现金等价物。货币资金与现金及现金等价物分别展示。';
       el('fs-secondary-title').textContent=kind==='fzb'?'资产 = 负债 + 权益':kind==='lrb'?(data.financial_company?'金融业务关键收入与费用':'成本与费用占营业收入比例'):'三类活动的现金流入与流出';
       el('fs-secondary-note').textContent=kind==='fzb'?(data.financial_company?'金融企业按资产、负债与权益总额展示，不套用工业企业流动结构。':'流动与非流动结构；资产和负债＋权益使用同一金额坐标。'):kind==='lrb'?'对照同一期间窗口；财务费用保留原始正负号，不重复加入利息费用子项目。':'同时展示流入与流出小计，避免净额掩盖现金进出规模；负值保留来源符号。';
       if(active){if(kind==='fzb')balanceChart(section);else{drawWaterfall(data.charts[kind],titles[kind]);secondaryFlows(section);if(kind==='lrb'&&!data.financial_company)expenseChart(section);}}

@@ -131,6 +131,28 @@ def test_cashflow_drilldown_uses_headers_and_excludes_child_items(facts):
     assert not groups['cfo']['warnings']
 
 
+def test_net_cash_history(facts):
+    section = read_statements(facts,'600519')['sections']['llb']
+    rows = section['net_history']
+    assert rows[-1]['ytd'] == {'cfo':60,'cfi':-20,'cff':0,'total':40,'capex':15,'cash_after_capex':45}
+    assert rows[-1]['quarter'] == {'cfo':30,'cfi':-10,'cff':0,'total':20,'capex':7.5,'cash_after_capex':22.5}
+    assert rows[1]['quarter'] == dict.fromkeys(('cfo','cfi','cff','total','capex','cash_after_capex'))
+
+
+def test_profit_history_matches_waterfall_and_skips_missing_quarters(facts):
+    rows = read_statements(facts, '600519')['charts']['lrb']
+    history = {row['label']: row['history'] for row in rows}
+    for row in rows:
+        assert row['history'][-1]['ytd'] == row['value']
+    assert history['营业总成本'][-1] == dict(period='2025-06-30', ytd=-150, quarter=-75)
+    assert history['其他营业损益（净额）'][-1]['quarter'] == 2.5
+    assert history['营业总收入'][1]['quarter'] is None
+    assert history['营业总收入'][2]['quarter'] == 105
+    for row in read_statements(facts, '600519', period='2025-03-31', mode='quarter')['charts']['lrb']:
+        assert row['history'][-1]['period'] == '2025-03-31'
+        assert row['history'][-1]['quarter'] == row['value']
+
+
 def test_balance_bar_history(facts):
     def history(field, period):
         section = read_statements(facts, '600519', period=period)['sections']['fzb']
@@ -235,6 +257,7 @@ def test_financial_template_and_bank_aliases(facts):
     assert d['financial_company']
     assert d['values']['gross_margin']['value'] is None
     assert d['values']['cash_after_capex']['value'] is None
+    assert all(row['ytd']['cash_after_capex'] is None for row in d['sections']['llb']['net_history'])
     assert all(x['value'] is not None for x in d['charts']['lrb'])
     assert d['values']['cash_start']['value']==100
 

@@ -297,6 +297,16 @@ def balance_ratios(reports, period):
     }
 
 
+def free_cash_flow(cfo, capex, period, financial):
+    if financial:
+        return missing('自由现金流（金融企业不适用）', period)
+    result = calculated('自由现金流', [cfo, capex],
+                        '经营活动产生的现金流量净额（MANANETR） − 购建固定资产、无形资产和其他长期资产支付的现金（ACQUASSETCASH）',
+                        lambda a, b: a - b, period)
+    result['note'] = '按经营现金流减资本支出口径计算；输入金额遵循所选累计／单季度期间，不等同于严格 FCFF／FCFE。'
+    return result
+
+
 def summarize(reports, period, mode, financial):
     values = {key: metric(reports, period, key, mode) for key in FIELDS}
     values['roe'] = roe_metric(reports, period, mode)
@@ -315,17 +325,14 @@ def summarize(reports, period, mode, financial):
         ('parent_net_margin', '归母净利率', ['parent_profit', 'revenue'], '归母净利润 ÷ 营业收入 × 100%', ratio),
         ('net_margin', '合并净利率', ['net_profit', 'revenue'], '合并净利润 ÷ 营业收入 × 100%', ratio),
         ('cash_profit', '经营净现金／合并净利润', ['cfo', 'net_profit'], '经营净现金流 ÷ 合并净利润 × 100%', ratio),
-        ('cash_after_capex', '自由现金流', ['cfo', 'capex'], '经营活动产生的现金流量净额（MANANETR） − 购建固定资产、无形资产和其他长期资产支付的现金（ACQUASSETCASH）', lambda a,b:a-b),
     ):
-        values[key] = calculated(label, [values[x] for x in fields], formula, operation, period,
-                                 '元' if key == 'cash_after_capex' else '%')
-    values['cash_after_capex']['note'] = '按经营现金流减资本支出口径计算；输入金额遵循所选累计／单季度期间，不等同于严格 FCFF／FCFE。'
+        values[key] = calculated(label, [values[x] for x in fields], formula, operation, period, '%')
+    values['cash_after_capex'] = free_cash_flow(values['cfo'], values['capex'], period, financial)
     if mode != 'quarter':
         for key, field in (('gross_margin', 'SGPMARGIN'), ('net_margin', 'SNPMARGINCONMS')):
             values[key] = validated_source_ratio(reports, period, values[key], field)
     if financial:
         values['gross_margin'] = missing('毛利率（金融企业不适用）', period, '%')
-        values['cash_after_capex'] = missing('自由现金流（金融企业不适用）', period)
     return values
 
 
@@ -457,7 +464,7 @@ def build_section(reports, period, mode, kind, financial):
             'available': bool(raw), 'warnings': [] if raw else ['该报告期尚未保存此表，请刷新财务数据。']}
 
 
-def waterfall(values, financial, period):
+def profit_rows(values, financial, period):
     def delta(label, keys, operation, formula):
         return calculated(label, [values[k] for k in keys], formula, operation, period)
     if financial:
@@ -504,6 +511,48 @@ def waterfall(values, financial, period):
                 profit.append((adjustment_label, adjustment, 'relative'))
             profit.append((total_label, end, 'absolute'))
         previous_key = key
+    return profit
+
+
+def flow_metric(reports, end, key, mode, currency):
+    item = metric(reports, end, key, mode)
+    if currency and any(x.get('currency') != currency for x in item.get('inputs') or [item]):
+        return missing(LABELS[key], end)
+    return item
+
+
+def add_flow_history(reports, periods, period, financial, rows, cash_section):
+    currency = reports[period].get('lrb', {}).get('rCurrency')
+    cash_section['net_history'] = []
+    series = {row['label']: [] for row in rows}
+    keys = ('revenue', 'total_revenue', 'total_cost', 'operating_profit', 'pretax',
+            'tax', 'net_profit', 'minority_profit', 'parent_profit', 'deducted_profit')
+    for end in reversed(periods):
+        if end > period or end[5:] not in ('03-31', '06-30', '09-30', '12-31'):
+            continue
+        points = {label: {'period': end, 'ytd': None, 'quarter': None} for label in series}
+        cash = {'period': end}
+        for mode in ('ytd', 'quarter'):
+            flows = {key: flow_metric(reports, end, key, mode, cash_section['currency'])
+                     for key in ('cfo', 'cfi', 'cff', 'capex')}
+            flows['cash_after_capex'] = free_cash_flow(flows['cfo'], flows['capex'], end, financial)
+            cash[mode] = {key: item['value'] for key, item in flows.items()}
+            opening = flow_metric(reports, end, 'cash_start', mode, cash_section['currency'])['value']
+            closing = flow_metric(reports, end, 'cash_end', mode, cash_section['currency'])['value']
+            cash[mode]['total'] = closing - opening if opening is not None and closing is not None else None
+            values = {key: flow_metric(reports, end, key, mode, currency) for key in keys}
+            for label, item, _ in profit_rows(values, financial, end):
+                if label in points:
+                    points[label][mode] = item['value']
+        cash_section['net_history'].append(cash)
+        for label, point in points.items():
+            series[label].append(point)
+    for row in rows:
+        row['history'] = series[row['label']]
+
+
+def waterfall(values, financial, period):
+    profit = profit_rows(values, financial, period)
     cash = [(label,values[key],measure) for label,key,measure in (
         ('期初现金及等价物','cash_start','absolute'),('经营净现金流','cfo','relative'),
         ('投资净现金流','cfi','relative'),('筹资净现金流','cff','relative'),
@@ -637,6 +686,7 @@ def read_statements(db, code, *, period=None, mode='ytd', comparison='yoy'):
         if kind != 'fzb' and mode == 'ytd' and comparison == 'previous':
             section['warnings'].append('累计期间长度不同，变动额不代表单季环比；可切换单季度比较。')
         result['sections'][kind] = section
+    add_flow_history(reports, periods, period, financial, charts['lrb'], result['sections']['llb'])
     for kind, keys, operation, label in (
         ('fzb', ['assets','liabilities','equity'], lambda a,l,e:a-l-e, '资产与负债＋权益'),
         ('llb', ['cash_start','cfo','cfi','cff','fx','cash_end'], lambda s,o,i,f,x,e:s+o+i+f+x-e,
