@@ -16,6 +16,7 @@
   "portfolio.html": "pages/portfolio.html",
   "portfolio.js": "features/portfolio/portfolio.js",
   "portfolio-performance.js": "features/portfolio/performance.js",
+  "portfolio-company.js": "features/portfolio/company-analysis.js",
   "portfolio-returns.js": "features/portfolio/returns.js",
   "portfolio-manual.js": "features/portfolio/manual.js",
   "portfolio.css": "features/portfolio/portfolio.css",

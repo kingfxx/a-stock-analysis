@@ -1165,6 +1165,17 @@ def test_portfolio_http_gate_and_import(isolated, monkeypatch):
             manual_result = session.post(manual_url, json=manual, headers=headers, timeout=5)
             assert manual_result.ok and manual_result.json()['id']
             selection = {'snapshot': str(snapshot_id)}
+            companies = base + '/api/portfolio/company-analysis'
+            analysis = session.get(companies, params=selection, timeout=5)
+            assert analysis.ok and analysis.headers['Cache-Control'] == 'no-store'
+            assert [row['code'] for row in analysis.json()['companies']] == ['000001']
+            assert analysis.json()['companies'][0]['cost'] == 800
+            for period in ('year', 'quarter', 'ytd', 'ttm'):
+                assert session.get(companies, params={**selection, 'period':period}, timeout=5).ok
+            assert session.get(companies, params={'period':'monthly'}, timeout=5).status_code == 400
+            assert session.get(companies, params={'mode': 'invalid'}, timeout=5).status_code == 400
+            assert session.get(companies, params={'codes': '1,1'}, timeout=5).status_code == 400
+            assert session.get(base + '/portfolio-company.js', timeout=5).ok
             assert session.post(revalue, json=selection, timeout=5).status_code == 403
             preview_only = session.post(revalue, json=selection, headers=headers, timeout=5)
             assert preview_only.ok and 'saved_id' not in preview_only.json()

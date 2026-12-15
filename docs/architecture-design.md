@@ -1,5 +1,7 @@
 # A 股分析工具设计文档
 
+持仓公司分析复用持仓页和 Portfolio 服务。GET /api/portfolio/company-analysis 由 http/routes/portfolio.py 校验查询，company_analysis_read.py 读取持仓基准、账户流水及本地财务事实，company_history.py 与 company_metrics.py 纯计算。页面筛选和图表状态归 web/features/portfolio/company-analysis.js，沿用盈亏页的 Plotly 延迟加载和主题切换。无新增常驻状态、采集或表。详见[持仓公司分析](portfolio-company-analysis.md)。
+
 顶部名称／代码查询由 `domains/stocks/stock_lookup.py` 只读匹配本地名称，`web/features/stocks/stock-lookup.js` 负责表单、候选与跳转，首页模板提供输入和候选容器。
 
 更新日期：2026-09-30。本文说明当前实现的数据源、代码职责、数据存储，以及加载、更新与备份流程。功能概览、页面截图、启动方式和指标口径见 [README](../README.md)。

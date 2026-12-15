@@ -52,6 +52,9 @@
 | `domains/market/` | 全市场财务、交易快照、拥挤度、国债及市场数据工具；market_financial_missing.py负责按公司／接口缺行的手动补缺，不修改既有行 |
 | `domains/notes/` | 投资笔记与数据快照 |
 | `domains/portfolio/` | 券商快照与流水、来源留存、快照对账、重估及盈亏复算 |
+| `domains/portfolio/company_analysis_read.py` | 只读组装所选持仓、交易账本及公司经营序列 |
+| `domains/portfolio/company_history.py`、`company_metrics.py` | 按自然日加权股数和成本、折算财务指标与同比贡献 |
+| `domains/financials/portfolio_facts.py` | 持仓公司本地财报、股本及分红事实读取 |
 | `domains/portfolio/reference.py` | 本地证券行情与估值引用，指定宽基 ETF 引用跟踪指数估值。按证券和截止日缓存，引用数据变更后失效，闲置一小时由既有调度器回收 |
 | `domains/portfolio/performance_read.py` | 从本地快照、账本和行情复算盈亏，按当前账户和证券组合组装收益率输入，通过指数域读取基准日收盘点位 |
 | `domains/portfolio/revaluation.py` | 按实际行情日计算、保存和删除本地持仓版本 |

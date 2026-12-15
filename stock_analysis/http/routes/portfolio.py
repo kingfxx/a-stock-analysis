@@ -18,17 +18,19 @@ from stock_analysis.infrastructure.storage import StorageError
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_REQUEST_BYTES = ((MAX_FILE_BYTES + 2) // 3) * 4 + 4096
 ASSETS = {'/portfolio.css': 'text/css', '/portfolio.js': 'text/javascript',
+          '/portfolio-company.js': 'text/javascript',
           '/portfolio-performance.js': 'text/javascript', '/portfolio-returns.js': 'text/javascript',
           '/portfolio-manual.js': 'text/javascript'}
 SNAPSHOT_READS = {'/api/portfolio/snapshots', '/api/portfolio/revaluation'}
 MANUAL_OPTIONS = '/api/portfolio/manual-options'
+COMPANY = '/api/portfolio/company-analysis'
 MANUAL_WRITES = {'/api/portfolio/manual/trade': 'history', '/api/portfolio/manual/transfer': 'transfers'}
 
 
 class PortfolioRoutes:
     def _get_portfolio(self, parsed):
         path = parsed.path
-        if path not in {'/portfolio', *SNAPSHOT_READS, '/api/portfolio/history',
+        if path not in {'/portfolio', COMPANY, *SNAPSHOT_READS, '/api/portfolio/history',
                         '/api/portfolio/transfers', '/api/portfolio/performance', MANUAL_OPTIONS, *ASSETS}:
             return False
         try:
@@ -42,6 +44,8 @@ class PortfolioRoutes:
             query = parse_qs(parsed.query, keep_blank_values=True)
             allowed = {'snapshot', 'account', 'day', 'estimate'} if path in SNAPSHOT_READS else (
                 {'account', 'scope', 'known'} if path.endswith('/performance') else {'start', 'end', 'offset', *ACTIVITY_FIELDS})
+            if path == COMPANY:
+                allowed = {'account', 'snapshot', 'estimate', 'day', 'mode', 'codes', 'period', 'ttm'}
             if path == MANUAL_OPTIONS:
                 allowed = {'q', 'account'}
             if path.endswith('/snapshots'):
@@ -50,7 +54,21 @@ class PortfolioRoutes:
                 raise ValueError('持仓查询参数无效')
             args = {key: values[0] for key, values in query.items()}
             service = app.portfolio_service()
-            if path == MANUAL_OPTIONS:
+            if path == COMPANY:
+                mode = args.pop('mode', 'current')
+                codes = args.pop('codes').split(',') if 'codes' in args else []
+                period = args.pop('period', 'year')
+                ttm = args.pop('ttm', '0')
+                if (mode not in ('current', 'fixed', 'history') or period not in ('year', 'quarter', 'ytd', 'ttm')
+                        or ttm not in ('0', '1') or len(set(codes)) != len(codes)
+                        or any(len(c) != 6 or not c.isdecimal() for c in codes)
+                        or len(args.keys() & {'snapshot', 'estimate', 'day'}) > 1
+                        or ('account' in args and ('snapshot' in args or 'day' in args))):
+                    raise ValueError('持仓公司分析参数无效')
+                basis = {key + '_id' if key in ('account','snapshot') else key:
+                         value if key == 'day' else int(value) for key, value in args.items()}
+                result = service.company_analysis(mode, codes, period, ttm == '1', **basis)
+            elif path == MANUAL_OPTIONS:
                 result = service.manual_options(args.get('q', ''), int(args['account']) if 'account' in args else None)
             elif 'current' in args:
                 if args['current'] != '1' or args.keys() - {'current', 'account'}:

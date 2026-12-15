@@ -302,6 +302,8 @@
     return plotlyPromise;
   }
 
+  window.loadPortfolioPlotly = loadPlotly;
+
   function chartLayout(key, percent = false) {
     const gridColor = '#304049';
     return {

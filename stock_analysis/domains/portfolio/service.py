@@ -296,6 +296,19 @@ class Portfolio:
     def expire_idle(self):
         return self._performance_cache.expire_idle()
 
+    def company_analysis(self, mode, codes, frequency, trailing, **basis):
+        from .company_analysis_read import read_analysis
+
+        account = basis.get('account_id')
+        if 'estimate' in basis:
+            view = self.revaluation_snapshot(basis['estimate'], account_id=account)
+        elif 'snapshot_id' in basis or 'day' in basis:
+            view = self.snapshot(**basis)
+        else:
+            view = self.current_snapshot(account)
+        with self.db.shared_reader() as reader:
+            return read_analysis(reader.conn, view, mode, codes, frequency, trailing)
+
     def current_snapshot(self, account_id=None):
         now = datetime.now(ZoneInfo('Asia/Shanghai'))
         today = now.date().isoformat()

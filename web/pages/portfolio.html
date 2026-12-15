@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/portfolio.css">
   <script src="/portfolio-returns.js" defer></script>
   <script src="/portfolio-performance.js" defer></script>
+  <script src="/portfolio-company.js" defer></script>
   <script src="/portfolio-manual.js" defer></script>
   <script src="/portfolio.js" defer></script>
   <link rel="stylesheet" href="/research-theme.css">
@@ -27,10 +28,56 @@
     <div class="portfolio-nav" role="tablist" aria-label="持仓页面">
       <button id="holdings-tab" type="button" role="tab" aria-selected="true" aria-controls="holdings">持仓快照</button>
       <button id="performance-tab" type="button" role="tab" aria-selected="false" aria-controls="performance" tabindex="-1">盈亏分析</button>
+      <button id="companies-tab" type="button" role="tab" aria-selected="false" aria-controls="companies" tabindex="-1">持仓公司分析</button>
       <button id="history-tab" type="button" role="tab" aria-selected="false" aria-controls="history" tabindex="-1">历史成交</button>
       <button id="transfers-tab" type="button" role="tab" aria-selected="false" aria-controls="transfers" tabindex="-1">银证转账</button>
     </div>
     <p id="notice" role="status" aria-live="polite" hidden></p>
+    <section id="companies" class="panel" role="tabpanel" aria-labelledby="companies-tab" hidden>
+      <div class="panel-head">
+        <div><h2>持仓公司分析</h2><p class="muted" id="ca-basis"></p></div>
+        <div class="fields">
+          <select id="ca-account" aria-label="分析账户"><option value="">全部账户</option></select>
+          <select id="ca-mode" aria-label="分析视角">
+            <option value="current">当前公司 · 实际股数</option>
+            <option value="fixed">当前公司 · 固定比例回溯</option>
+            <option value="history">历史持仓 · 含已清仓</option>
+          </select>
+          <button id="ca-refresh">重新读取</button>
+        </div>
+      </div>
+      <div id="ca-scope" class="fields"></div>
+      <div id="ca-status" class="muted" role="status"></div>
+      <div id="ca-content" hidden>
+        <div id="ca-current"></div>
+        <div class="fields ca-tools">
+          <div id="ca-period" role="group" aria-label="报告周期">
+            <button type="button" value="quarter" aria-pressed="false">单季度</button>
+            <button type="button" value="ytd" aria-pressed="false">当年累计</button>
+            <button type="button" value="year" aria-pressed="true">年度</button>
+            <button type="button" value="ttm" aria-pressed="false">TTM</button>
+          </div>
+          <div id="ca-range" role="group" aria-label="时间范围">
+            <button type="button" value="3" aria-pressed="false">3年</button>
+            <button type="button" value="5" aria-pressed="true">5年</button>
+            <button type="button" value="10" aria-pressed="false">10年</button>
+            <button type="button" value="0" aria-pressed="false">全部</button>
+          </div>
+          <label><span id="ca-date-label">查看年度</span><select id="ca-date"></select></label>
+        </div>
+        <div class="fields">
+          <label><input id="ca-compare" type="checkbox"> 对照固定比例</label>
+          <label><input id="ca-stack" type="checkbox"> 分公司堆叠</label>
+          <label><input id="ca-more" type="checkbox"> 更多指标</label>
+        </div>
+        <div id="ca-summary"></div>
+        <div id="ca-charts" class="ca-grid"></div>
+        <div id="ca-contributions"></div>
+        <div id="ca-investment"></div>
+        <div id="ca-capital" class="ca-grid"></div>
+        <div id="ca-ledger"></div>
+      </div>
+    </section>
     <section id="holdings" class="panel" role="tabpanel" aria-labelledby="holdings-tab">
       <div class="panel-head">
         <div><h2 id="holdings-title">持仓快照</h2><p id="snapshot-context" class="muted"></p></div>

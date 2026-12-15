@@ -221,6 +221,9 @@
       if (!estimate.positions.some((row) => row.asset_type === 'hong_kong' && row.exclusion_reason)) data = estimate;
     }
     snapshotData = data;
+    document.dispatchEvent(new CustomEvent('portfolio:company-basis', { detail: {
+      ...options, ...(data.estimate_id ? { estimate: data.estimate_id } : {})
+    }}));
     token = data.session_token;
     snapshotScope = data.scope;
     const snapshot = data.snapshot;
@@ -515,11 +518,12 @@
       loadActivity(id).catch((error) => notice(error.message));
     }
     if (id === 'performance') document.dispatchEvent(new Event('portfolio:performance'));
+    document.dispatchEvent(new CustomEvent('portfolio:company-tab', { detail: id === 'companies' }));
   }
 
   function selectTabFromLocation() {
     const id = location.hash.slice(1);
-    selectTab(id === 'performance' || Object.hasOwn(activity, id) ? id : 'holdings');
+    selectTab(['companies', 'performance'].includes(id) || Object.hasOwn(activity, id) ? id : 'holdings');
   }
 
   for (const [index, tab] of tabs.entries()) {

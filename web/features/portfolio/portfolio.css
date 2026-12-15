@@ -27,6 +27,48 @@ a { color: var(--cyan); text-underline-offset: 3px; }
 .portfolio-nav button:hover { color: var(--cyan); }
 .panel { background: var(--panel); padding: 24px 27px; margin-top: 1.25rem; border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 1rem; }
 .panel-head { margin-bottom: .65rem; }
+#companies { min-width: 0; }
+#companies .panel-head { flex-wrap: wrap; }
+#companies h3 { font-size: 17px; margin: 1.35rem 0 .65rem; }
+#companies summary { cursor: pointer; color: var(--cyan); padding: .4rem 0; }
+#companies .muted { margin: .35rem 0; }
+#companies label { display: inline-flex; gap: .38rem; align-items: center; cursor: pointer; }
+#companies input { accent-color: var(--cyan); }
+#companies td:last-child, #companies th:last-child { text-align: right; }
+#companies .fields { align-items: center; }
+.ca-tools { border-top: 1px solid var(--line); padding-top: 1rem; margin-top: .7rem; }
+.ca-tools [role=group] { display: flex; border: 1px solid light-dark(var(--light-line), #4b616d); border-radius: 8px; overflow: hidden; }
+.ca-tools button { border: 0; border-radius: 0; padding: 10px 12px; color: var(--muted); background: transparent; font-weight: 500; }
+.ca-tools button:hover { background: light-dark(var(--light-hover), #26343c); }
+.ca-tools button[aria-pressed=true] { background: light-dark(var(--light-accent-bg), #355363); color: var(--ink); }
+.ca-tools button:focus-visible { outline: 2px solid var(--cyan); outline-offset: -3px; }
+.ca-tools + .fields { margin-top: .8rem; }
+@media (max-width: 560px) {
+  .ca-tools [role=group] { width: 100%; }
+  .ca-tools button { flex: 1 0 auto; padding: 9px 5px; }
+}
+.ca-scroll { overflow: auto; max-height: 32rem; }
+.ca-options { display: flex; gap: .6rem 1.1rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.ca-grid { display: grid; gap: 12px; margin: .8rem 0; }
+.ca-grid article { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.ca-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.ca-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; flex-wrap: wrap; }
+#companies .ca-heading h3 { margin: 0; }
+.ca-heading b { color: var(--series); font-size: 19px; }
+.ca-plot .xtick .ca-selected { fill: var(--series) !important; font-weight: 700; }
+.ca-plot .bartext { fill: var(--ink) !important; font-weight: 600; }
+.ca-extras { display: flex; flex-wrap: wrap; gap: 0 1.4rem; }
+.ca-extras details[open] { width: 100%; min-width: 0; }
+.ca-plot { min-width: 0; height: 230px; overflow: hidden; }
+.ca-with-partial .barlayer .point:last-child path {
+  stroke-dasharray: 5 4;
+  fill-opacity: .22 !important;
+}
+.ca-plot > p { padding: 2rem; text-align: center; }
+[data-hide-amounts] #ca-content { display: none !important; }
+@media (max-width: 1100px) {
+  .ca-grid { grid-template-columns: minmax(0,1fr); }
+}
 .muted, .empty { color: var(--muted); font-size: var(--research-detail-size); line-height: 1.55; }
 .empty { padding: .9rem 0; }
 .fields { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; }
@@ -66,9 +108,17 @@ button { cursor: pointer; background: var(--button-secondary-bg); color: var(--b
 button.primary { padding: 11px 17px; font-weight: 700; }
 button:disabled { opacity: .48; cursor: default; }
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
-.balance-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-block: .7rem; border-block: 1px solid var(--line); background: var(--bg); }
+.balance-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-block: .7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .balance-strip div { padding: .7rem .8rem; min-width: 0; }
 .balance-strip div + div { border-left: 1px solid var(--line); }
+.ca-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ca-strip div:nth-child(4n+1) { border-left: 0; }
+.ca-strip div:nth-child(n+5) { border-top: 1px solid var(--line); }
+@media (max-width: 1100px) {
+  .ca-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ca-strip div:nth-child(odd) { border-left: 0; }
+  .ca-strip div:nth-child(n+3) { border-top: 1px solid var(--line); }
+}
 dt { color: var(--muted); font-size: var(--research-detail-size); }
 dd { margin: .3rem 0 0; }
 .balance-strip dd {
