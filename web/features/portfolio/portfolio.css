@@ -256,6 +256,9 @@ meter::-webkit-meter-optimum-value { background: var(--cyan); }
 .pnl-calendar small { font-size: clamp(.6rem, 1.3vw, .82rem); overflow-wrap: anywhere; }
 .calendar-no-result { color: var(--muted); }
 .calendar-detail { min-height: 1.6em; margin-top: .7rem; }
+.security-period-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .8rem; margin-top: .5rem; }
+.security-period-controls button { padding: .35rem .7rem; }
+.security-period-controls button[aria-pressed="true"] { color: var(--cyan); border-color: var(--cyan); }
 .calendar-security-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; margin-top: .65rem; }
 .calendar-security-columns section { min-width: 0; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 7px; }
 .calendar-security-columns h3 { font-size: 1rem; }

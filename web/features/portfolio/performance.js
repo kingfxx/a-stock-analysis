@@ -230,18 +230,21 @@
 
   function renderSecurityBreakdown() {
     if (!$('calendar-securities').open || !data) return;
+    const all = $('calendar-security-all').getAttribute('aria-pressed') === 'true';
     const yearly = $('calendar-view').querySelector('[aria-pressed="true"]').value === 'year';
     const period = yearly ? $('calendar-year').value : selectedMonth;
     const totals = new Map();
     for (const [month, amounts] of Object.entries(data.monthly_security_pnl || {})) {
-      if (yearly ? !month.startsWith(`${period}-`) : month !== period) continue;
+      if (!all && (yearly ? !month.startsWith(`${period}-`) : month !== period)) continue;
       for (const [security, cents] of Object.entries(amounts)) {
         totals.set(security, (totals.get(security) || 0) + cents);
       }
     }
-    const records = data.records.filter(({date}) => date.startsWith(period));
+    const records = all ? data.records : data.records.filter(({date}) => date.startsWith(period));
     const covered = records.filter(({pnl}) => pnl != null).length;
-    $('calendar-security-period').textContent = `${period}${yearly ? ' 年' : ''} · ${covered}/${records.length} 个交易日`;
+    const range = all ? (records.length ? `开户至今 · ${records[0].date} 至 ${records.at(-1).date}` : '开户至今')
+      : `${period}${yearly ? ' 年' : ''}`;
+    $('calendar-security-period').textContent = `${range} · ${covered}/${records.length} 个交易日`;
     for (const [id, sign, cssClass] of [['calendar-gainers', 1, 'gain'], ['calendar-losers', -1, 'loss']]) {
       const securities = [...totals].filter(([, cents]) => cents * sign > 0)
         .sort((left, right) => sign * (right[1] - left[1]) || left[0].localeCompare(right[0]));
@@ -748,6 +751,12 @@
   $('performance-account').addEventListener('change', () => requestSelection());
   $('calendar-year').addEventListener('change', renderCalendar);
   $('calendar-securities').addEventListener('toggle', renderSecurityBreakdown);
+  $('calendar-security-all').addEventListener('click', ({currentTarget: button}) => {
+    const all = button.getAttribute('aria-pressed') !== 'true';
+    button.setAttribute('aria-pressed', String(all));
+    button.textContent = all ? '返回所选时段' : '开户至今';
+    renderSecurityBreakdown();
+  });
   for (const id of ['calendar-view', 'calendar-metric']) {
     for (const button of $(id).querySelectorAll('button')) {
       button.addEventListener('click', () => {

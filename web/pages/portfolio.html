@@ -296,7 +296,11 @@
         <p id="calendar-day-detail" class="calendar-detail muted" aria-live="polite"></p>
         <details id="calendar-securities" class="reconciliation performance-explanation">
           <summary>按证券查看盈亏</summary>
-          <p id="calendar-security-period"></p>
+          <div class="security-period-controls">
+            <p id="calendar-security-period" aria-live="polite"></p>
+            <button id="calendar-security-all" type="button" aria-pressed="false"
+                    aria-controls="calendar-security-period calendar-gainers calendar-losers">开户至今</button>
+          </div>
           <div class="calendar-security-columns">
             <section aria-labelledby="calendar-gainers-title">
               <h3 id="calendar-gainers-title" class="gain">盈利证券</h3>

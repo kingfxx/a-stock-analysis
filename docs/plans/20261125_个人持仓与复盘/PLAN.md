@@ -1,5 +1,9 @@
 # 个人持仓与复盘
 
+## 2026-12-16 证券盈亏时间切换
+
+在 portfolio.html 覆盖信息旁加按钮，performance.js 按当前账户和证券范围汇总 monthly_security_pnl，局部刷新列表，核对年、月、开户至今切换及金额隐藏。沿用已有只读数据。
+
 ## 宽基 ETF 持仓估值（2026-11-28）
 
 - 快照、当前持仓及回看重估版沿用 `Portfolio._reference_snapshot` 读取同一 SQLite 快照。持仓域按交易所和代码匹配已核对的三只宽基 ETF。行业和策略产品继续沿用现有显示。
