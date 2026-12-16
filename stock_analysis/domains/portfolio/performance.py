@@ -115,6 +115,7 @@ def reconstruct(days, closing, events, prices, dividends=(), *, round_marks=Fals
         cash = Decimal(0)
         income = Decimal(0)
         buys = Decimal(0)
+        flows = []
         issues = set()
         components = defaultdict(Decimal)
         for event in trades:
@@ -129,6 +130,11 @@ def reconstruct(days, closing, events, prices, dividends=(), *, round_marks=Fals
                     return {'records': [], 'blocked_dates': [day]}
                 before[key] = before.get(key, 0) - position_change(event)
             value = _cash(event)
+            change = position_change(event) if kind in POSITION_TYPES else 0
+            cash_flow = None if kind in ACQUISITIONS and value is not None and value >= 0 else value
+            # IPO payments predate listing, even when their original clock time is after market close.
+            flow_kind = 'ipo' if event.get('ipo_payment_date') else kind
+            flows.append((event.get('event_time') or '', event.get('id') or 0, key, cash_flow, change, flow_kind))
             if value is None:
                 issues.add(f'{key[1]} 缺少资金金额')
             elif kind in POSITION_TYPES:
@@ -151,16 +157,20 @@ def reconstruct(days, closing, events, prices, dividends=(), *, round_marks=Fals
                                  for event in trades),
             'estimated_closes': estimates,
             'security_pnl': components,
+            'security_flows': flows,
         })
         held = before
     registered[days[0]] = held
+    if results:
+        # Opening positions have no known purchase basis.
+        results[-1]['security_flows'].extend(('', -1, key, None, qty, 'opening') for key, qty in held.items() if qty)
     by_day = {row['date']: row for row in results}
     for event in dividends:
         row = by_day[event['ex_date']]
         key = event['security']
+        amount = None
         if event['booked'] is not None:
-            row['income'] += event['booked']
-            row['security_pnl'][key] += event['booked']
+            amount = event['booked']
         elif event.get('unmatched'):
             row['issues'].add(f'{key[1]} ETF 分红到账匹配待核对')
         elif event['registration_date'] not in registered:
@@ -168,10 +178,12 @@ def reconstruct(days, closing, events, prices, dividends=(), *, round_marks=Fals
         else:
             amount = (event['cash_per_unit'] *
                       registered[event['registration_date']].get(key, 0)).quantize(Decimal('0.01'))
-            row['income'] += amount
-            row['security_pnl'][key] += amount
             if amount:
                 row['estimated_dividend'] = row.get('estimated_dividend', Decimal(0)) + amount
+        row['security_flows'].append(('24:00', 0, key, amount, 0, 'dividend'))
+        if amount is not None:
+            row['income'] += amount
+            row['security_pnl'][key] += amount
     results.reverse()
     cumulative = Decimal(0)
     for row in results:
@@ -207,6 +219,64 @@ def reconstruct(days, closing, events, prices, dividends=(), *, round_marks=Fals
     return {'records': results, 'blocked_dates': []}
 
 
+def _merged_flows(rows):
+    return [flow for row in rows if row for flow in row.get('security_flows', ())]
+
+
+def _attach_security_costs(scope):
+    # Keep proceeds across exits and re-entries. Daily totals can hide intraday peaks.
+    net = defaultdict(Decimal)
+    peak = defaultdict(Decimal)
+    shares = defaultdict(int)
+    purchases = defaultdict(Decimal)
+    ipo = defaultdict(Decimal)
+    sales = defaultdict(Decimal)
+    dividends = defaultdict(Decimal)
+    unknown = set()
+    active_by_month = {}
+    records = scope['records']
+    for index, row in enumerate(records):
+        flows = row.pop('security_flows', ())
+        for _, _, key, cash, change, kind in sorted(flows, key=lambda flow: (flow[-1] != 'ipo', *flow[:2])):
+            shares[key] += change
+            if cash is None:
+                unknown.add(key)
+                continue
+            if kind == 'ipo':
+                ipo[key] -= cash
+                purchases[key] -= cash
+            elif kind in ACQUISITIONS:
+                purchases[key] -= cash
+            elif kind == 'sell':
+                sales[key] += cash
+            elif kind in ('dividend', 'dividend_tax'):
+                dividends[key] += cash
+            net[key] -= cash
+            # Deduct all dividends once, after finding the peak trading outlay.
+            peak[key] = max(peak[key], purchases[key] - sales[key])
+
+        month = row['date'][:7]
+        if index + 1 == len(records) or records[index + 1]['date'][:7] != month:
+            active_by_month[month] = [':'.join(key) for key, qty in shares.items() if qty > 0]
+    scope['monthly_active_securities'] = active_by_month
+
+    def cents(key, amount):
+        return None if key in unknown else int(amount.quantize(CENT) * 100)
+
+    scope['security_cash_cents'] = {
+        ':'.join(key): {
+            'purchases': cents(key, purchases[key]), 'sales': cents(key, sales[key]),
+            **({'ipo': cents(key, ipo[key])} if key in ipo else {}),
+            'dividends': cents(key, dividends[key]), 'net': cents(key, net[key]),
+        } for key in shares}
+    scope['security_net_cost_cents'] = {
+        ':'.join(key): cents(key, net[key]) for key, qty in shares.items() if qty > 0}
+    scope['security_adjusted_cost_cents'] = {
+        ':'.join(key): cents(key, peak[key] - dividends[key]) if peak[key] > 0 else None for key in shares}
+    scope['security_peak_cost_cents'] = {
+        ':'.join(key): cents(key, peak[key]) if peak[key] > 0 else None for key in shares}
+
+
 def merge_performance(reports):
     """Include accounts from their individual start dates, preserving later gaps."""
     base = {'broker': '合并盈亏', 'records': []}
@@ -230,7 +300,7 @@ def merge_performance(reports):
             for broker, row in active:
                 reasons = row['issues'] if row else ['缺少当日复算结果']
                 issues.extend(f'{broker}：{reason}' for reason in reasons)
-            row = {'date': day, 'issues': issues}
+            row = {'date': day, 'issues': issues, 'security_flows': _merged_flows(daily)}
             for column in ('pnl', 'return_base', 'market_value', 'dividend_net', 'estimated_dividend',
                            'cash_balance', 'total_assets'):
                 values = [entry.get(column) if entry else None for entry in daily]
@@ -286,6 +356,7 @@ def _sum_amounts(values):
 
 def _sum_security_rows(day, rows, cumulative):
     combined = {
+        'security_flows': _merged_flows(rows),
         'date': day, 'issues': [issue for row in rows for issue in row['issues']],
         'estimated_closes': [stamp for row in rows for stamp in row['estimated_closes']],
         'trades': sum(row['trades'] for row in rows),
@@ -376,6 +447,7 @@ def combine_market_performance(domestic, hong_kong, *, domestic_label='A 股及 
 def attach_monthly_security_pnl(scope):
     """Summarize covered trading days in integer cents and discard the daily breakdown."""
     monthly = defaultdict(lambda: defaultdict(int))
+    _attach_security_costs(scope)
     for row in scope['records']:
         components = row.pop('security_pnl', {})
         if components:

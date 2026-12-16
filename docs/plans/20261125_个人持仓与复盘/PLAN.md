@@ -1,5 +1,7 @@
 # 个人持仓与复盘
 
+开户至今由 performance.py 合并账户及市场逐笔计算历史最高投入本金，再扣累计税后分红。performance.js 按调整后成本展示净投入、计算盈亏率并排序。悬浮展示累计买卖、分红、当前净投入、历史最高投入本金和调整后成本。performance.py 汇总所选账户月末持仓，performance.js 在月、年及开户至今按时段最后交易日显示清仓状态。performance_events.py 标识上市前已缴款的新股，performance.py 在上市日成交前计入本金并单列新股缴款，performance.js 在累计买入下展示。验证加减仓、清仓、分红回本、隐私和排序。
+
 ## 2026-12-16 证券盈亏时间切换
 
 在 portfolio.html 覆盖信息旁加按钮，performance.js 按当前账户和证券范围汇总 monthly_security_pnl，局部刷新列表，核对年、月、开户至今切换及金额隐藏。沿用已有只读数据。

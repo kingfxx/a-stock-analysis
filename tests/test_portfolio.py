@@ -25,7 +25,7 @@ from stock_analysis.domains.portfolio.performance import (
     attach_monthly_security_pnl, combine_market_performance, merge_performance, reconstruct,
     sum_domestic_performance,
 )
-from stock_analysis.domains.portfolio.performance_events import reconcile_etf_dividends
+from stock_analysis.domains.portfolio.performance_events import normalize_events, reconcile_etf_dividends
 from stock_analysis.domains.portfolio.performance_revision import PerformanceRevision
 from stock_analysis.domains.valuation.local_reference import LocalReferenceCache
 from stock_analysis.domains.portfolio.service import ImportConflict, Portfolio
@@ -306,6 +306,32 @@ def test_combined_markets_align_local_dates_and_keep_valuation_gaps():
     assert mixed['monthly_security_pnl'] == {'2025-11': {'sh:601919': 9000, 'hk:01919': 5000}}
 
 
+def test_performance_ipo_payment_precedes_listing_day_sales_and_repurchase():
+    key = ('sh', '603391')
+    days = ['2024-07-30', '2024-07-31', '2024-08-01']
+    prices = {key: {days[1]: Decimal('60'), days[2]: Decimal('56')}}
+    rows = [
+        ('2024-07-25', '18:51', '732391', '新股申购确认缴款', 500, '20000'),
+        ('2024-07-25', '18:51', '732391', '托管转出', -500, '0'),
+        (days[0], '18:38', '603391', '新股入账', 500, '0'),
+        (days[1], '09:50', '603391', 'sell', -200, '12390'),
+        (days[1], '09:55', '603391', 'buy', 200, '12276'),
+        (days[1], '09:56', '603391', 'sell', -300, '18425'),
+        (days[2], '09:39', '603391', 'sell', -200, '11200'),
+    ]
+    events = [dict(id=i, event_date=day, event_time=time, security=('sh', code), source_label=kind,
+                   event_type=kind, quantity=qty, gross_amount=gross, fees=None, net_cash=None)
+              for i, (day, time, code, kind, qty, gross) in enumerate(rows)]
+    report = reconstruct(days, {}, normalize_events(events, prices), prices)
+    attach_monthly_security_pnl(report)
+    details = report['security_cash_cents']['sh:603391']
+    assert report['monthly_active_securities'] == {'2024-07': ['sh:603391'], '2024-08': []}
+    assert details['ipo'] == 2000000
+    assert details['purchases'] == 3227600
+    assert report['security_adjusted_cost_cents'] == {'sh:603391': 2000000}
+    assert sum(month['sh:603391'] for month in report['monthly_security_pnl'].values()) == 973900
+
+
 def test_performance_reconstructs_trades_dividends_and_gaps():
     key = ('sh', '600000')
     days = ['2025-12-31', '2026-01-05', '2026-01-06', '2026-01-07']
@@ -328,7 +354,49 @@ def test_performance_reconstructs_trades_dividends_and_gaps():
     assert Decimal(result['records'][2]['return_rate']) == 0
     attach_monthly_security_pnl(result)
     assert result['monthly_security_pnl'] == {'2026-01': {'sh:600000': 21500}}
+    assert result['security_peak_cost_cents'] == {'sh:600000': None}
+    closed = reconstruct(days, {key: 0}, events + [event(days[3], 'sell', '60', quantity=-5)], prices)
+    attach_monthly_security_pnl(closed)
+    assert closed['security_peak_cost_cents'] == {'sh:600000': 10600}
+    assert closed['security_adjusted_cost_cents'] == {'sh:600000': 10300}
+    assert result['security_adjusted_cost_cents'] == {'sh:600000': None}
+    assert all('security_flows' not in row for row in closed['records'])
+    # First exit earns 20. Re-entry costs 150 and is sold the same day.
+    rounds = [event(days[1], 'buy', '100', 10), event(days[2], 'sell', '120', -10),
+              event(days[3], 'buy', '150', 10), event(days[3], 'sell', '90', -10)]
+    reopened = reconstruct(days, {}, rounds, prices)
+    attach_monthly_security_pnl(reopened)
+    assert reopened['security_peak_cost_cents'] == {'sh:600000': 13000}
+    assert reopened['monthly_security_pnl']['2026-01']['sh:600000'] == -4000
     assert all('security_pnl' not in row for row in result['records'])
+    assert closed['security_net_cost_cents'] == {}
+    assert closed['security_cash_cents']['sh:600000'] == {
+        'purchases': 10600, 'sales': 11800, 'dividends': 300, 'net': -1500}
+    assert result['security_cash_cents']['sh:600000']['net'] is None
+    partial = reconstruct(days, {key: 5}, events, prices)
+    attach_monthly_security_pnl(partial)
+    assert partial['security_net_cost_cents'] == {'sh:600000': 4500}
+    assert partial['security_cash_cents']['sh:600000'] == {
+        'purchases': 10600, 'sales': 5800, 'dividends': 300, 'net': 4500}
+
+    purchases = [event(days[1], 'buy', '100000', quantity=10000), event(days[2], 'dividend', '20000')]
+    for sold in (False, True):
+        trades = purchases + ([event(days[3], 'sell', '120000', quantity=-10000)] if sold else [])
+        report = reconstruct(days, {key: 0 if sold else 10000}, trades, prices)
+        attach_monthly_security_pnl(report)
+        assert report['monthly_security_pnl']['2026-01']['sh:600000'] == 4000000
+        assert report['security_peak_cost_cents']['sh:600000'] == 10000000
+        assert report['security_adjusted_cost_cents']['sh:600000'] == 8000000
+    for dividend, adjusted in [('5000', 9950000), ('104500', 0), ('105000', -50000)]:
+        trades = purchases + [event(days[3], 'buy', '24500', quantity=2000), event(days[3], 'dividend', dividend)]
+        added = reconstruct(days, {key: 12000}, trades, prices)
+        attach_monthly_security_pnl(added)
+        assert added['security_peak_cost_cents']['sh:600000'] == 12450000
+        assert added['security_adjusted_cost_cents']['sh:600000'] == adjusted
+        assert report['security_net_cost_cents'] == ({} if sold else {'sh:600000': 8000000})
+    recovered = reconstruct(days, {key: 1000}, purchases + [event(days[3], 'sell', '108000', quantity=-9000)], prices)
+    attach_monthly_security_pnl(recovered)
+    assert recovered['security_net_cost_cents'] == {'sh:600000': -2800000}
     del prices[key][days[1]]
     estimated = reconstruct(days, {key: 105}, events, prices)['records']
     assert [row['pnl'] for row in estimated] == ['-6.00', '221.00', '0.00']

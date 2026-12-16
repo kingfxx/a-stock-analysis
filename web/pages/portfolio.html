@@ -301,13 +301,30 @@
             <button id="calendar-security-all" type="button" aria-pressed="false"
                     aria-controls="calendar-security-period calendar-gainers calendar-losers">开户至今</button>
           </div>
+          <p id="calendar-security-cost-note" class="muted" hidden>累计盈亏率 = 含分红的累计盈亏 ÷ 净投入。净投入 = 历史最高投入本金 − 累计税后分红。本金按累计买入（含申购和已知费用）减卖出净回款逐笔计算，清仓不重置。悬停净投入可查看明细。</p>
           <div class="calendar-security-columns">
             <section aria-labelledby="calendar-gainers-title">
-              <h3 id="calendar-gainers-title" class="gain">盈利证券</h3>
+              <div class="calendar-security-head">
+                <div class="calendar-security-identity">
+                  <h3 id="calendar-gainers-title" class="gain">盈利证券</h3>
+                  <span class="calendar-position-title">状态</span>
+                </div>
+                <button type="button" data-security-sort="cost" hidden>净投入</button>
+                <button type="button" data-security-sort="ratio" hidden>盈亏率</button>
+                <button type="button" data-security-sort="amount">盈亏金额</button>
+              </div>
               <ul id="calendar-gainers" class="calendar-security-list"></ul>
             </section>
             <section aria-labelledby="calendar-losers-title">
-              <h3 id="calendar-losers-title" class="loss">亏损证券</h3>
+              <div class="calendar-security-head">
+                <div class="calendar-security-identity">
+                  <h3 id="calendar-losers-title" class="loss">亏损证券</h3>
+                  <span class="calendar-position-title">状态</span>
+                </div>
+                <button type="button" data-security-sort="cost" hidden>净投入</button>
+                <button type="button" data-security-sort="ratio" hidden>盈亏率</button>
+                <button type="button" data-security-sort="amount">盈亏金额</button>
+              </div>
               <ul id="calendar-losers" class="calendar-security-list"></ul>
             </section>
           </div>

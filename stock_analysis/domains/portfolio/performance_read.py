@@ -147,7 +147,7 @@ def _read_performance(reader, broker, security_names, cash_inputs, *, live_close
         if row['asset_type'] == 'etf':
             etfs.add(security)
     ledger = [dict(row) for row in conn.execute("""
-        SELECT id,event_date,event_type,source_label,exchange,code,name,asset_type,quantity,gross_amount,fees,net_cash
+        SELECT id,event_date,event_time,event_type,source_label,exchange,code,name,asset_type,quantity,gross_amount,fees,net_cash
         FROM portfolio_ledger_entries WHERE account_id=? AND duplicate_of_id IS NULL
         AND event_date>? AND event_date<=? ORDER BY event_date,event_time,id
     """, (account, opening, end))]

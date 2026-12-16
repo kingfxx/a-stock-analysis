@@ -33,7 +33,7 @@ def normalize_events(events, prices, start=None):
             if not listing or payment['event_date'] >= listing or len(transfers) != 1 or len(credits) > 1:
                 continue
             replacements[payment['id']] = dict(payment, event_type='subscription', event_date=listing,
-                                               security=security)
+                                               security=security, ipo_payment_date=payment['event_date'])
             consumed.update(row['id'] for row in transfers + credits)
     for credit in (row for row in by_code['601015'] if row['source_label'] == '配股入账'):
         payments = [row for row in by_code['760015'] if row['source_label'] == '配股/配债'

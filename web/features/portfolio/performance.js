@@ -228,6 +228,22 @@
     showMetric('calendar-total-rate', calendarPeriodRate(records), rate);
   }
 
+  const securitySort = new Map();
+  const securityHeaders = {cost: '净投入', ratio: '盈亏率', amount: '盈亏金额'};
+
+  function securityCostTitle(security, cost) {
+    if (amountsHidden()) return '';
+    const flows = data.security_cash_cents?.[security];
+    if (flows?.net == null) return '缺少完整成本记录';
+    return [
+      ['累计买入', flows.purchases],
+      ...(flows.ipo != null ? [['其中新股申购缴款', flows.ipo]] : []),
+      ['累计卖出', flows.sales], ['累计分红（税后）', flows.dividends],
+      ['当前净投入', flows.net], ['历史最高投入本金', data.security_peak_cost_cents?.[security]],
+      ['扣除分红后成本（盈亏率分母）', cost]
+    ].map(([label, cents]) => label + '：' + (cents == null ? '—' : balance(cents / 100))).join('\n');
+  }
+
   function renderSecurityBreakdown() {
     if (!$('calendar-securities').open || !data) return;
     const all = $('calendar-security-all').getAttribute('aria-pressed') === 'true';
@@ -245,10 +261,32 @@
     const range = all ? (records.length ? `开户至今 · ${records[0].date} 至 ${records.at(-1).date}` : '开户至今')
       : `${period}${yearly ? ' 年' : ''}`;
     $('calendar-security-period').textContent = `${range} · ${covered}/${records.length} 个交易日`;
+    $('calendar-security-cost-note').hidden = !all;
+    const asOf = records.at(-1)?.date;
+    const active = data.monthly_active_securities?.[asOf?.slice(0, 7)];
     for (const [id, sign, cssClass] of [['calendar-gainers', 1, 'gain'], ['calendar-losers', -1, 'loss']]) {
-      const securities = [...totals].filter(([, cents]) => cents * sign > 0)
-        .sort((left, right) => sign * (right[1] - left[1]) || left[0].localeCompare(right[0]));
-      const items = securities.map(([security, cents]) => {
+      const key = id + (all ? '-all' : '-period');
+      const {field, direction} = securitySort.get(key) || {field: 'amount', direction: -sign};
+      const header = $(id).previousElementSibling;
+      for (const button of header.querySelectorAll('button')) {
+        const column = button.dataset.securitySort;
+        const selected = field === column;
+        button.hidden = column !== 'amount' && !all;
+        button.textContent = securityHeaders[column]
+          + (selected ? (direction > 0 ? ' ↑' : ' ↓') : ' ↕');
+        button.setAttribute('aria-pressed', String(selected));
+        button.onclick = () => {
+          securitySort.set(key, {field: column, direction: selected ? -direction : (column === 'cost' ? -1 : -sign)});
+          renderSecurityBreakdown();
+        };
+      }
+      const securities = [...totals].filter(([, cents]) => cents * sign > 0).map(([security, cents]) => {
+        const cost = data.security_adjusted_cost_cents?.[security];
+        return {security, amount: cents, cost, ratio: cost > 0 ? cents / cost : null};
+      });
+      securities.sort((a, b) => Number(a[field] == null) - Number(b[field] == null)
+        || direction * (a[field] - b[field]) || a.security.localeCompare(b.security));
+      const items = securities.map(({security, amount: cents, cost, ratio}) => {
         const code = security.split(':')[1];
         const name = payload.security_names?.[security];
         const label = element('span', name ? `${code} ${name}` : code);
@@ -256,7 +294,26 @@
         const amount = element('strong', money(cents / 100));
         amount.className = `calendar-security-amount ${cssClass}`;
         const item = element('li');
-        item.append(label, amount);
+        const identity = element('div', '');
+        identity.className = 'calendar-security-identity';
+        const closed = active && data.security_cash_cents?.[security] && !active.includes(security);
+        const status = element('span', closed ? '清仓' : '');
+        status.className = 'calendar-position-status';
+        if (closed) status.title = '截至 ' + asOf + ' 已清仓';
+        identity.append(label, status);
+        item.append(identity);
+        if (all) {
+          const peak = element('span', cost == null ? '—' : balance(cost / 100));
+          peak.className = 'calendar-security-cost';
+          peak.title = securityCostTitle(security, cost);
+          const recovered = cost != null && cost <= 0;
+          const percent = element('span', recovered ? '已回本' : ratio != null ? rate(ratio) : '—');
+          percent.className = 'calendar-security-rate ' + cssClass;
+          percent.title = cost == null ? '缺少完整成本记录'
+            : recovered ? '累计税后分红已覆盖历史最高投入本金' : '扣除分红后成本 ' + peak.textContent;
+          item.append(peak, percent);
+        }
+        item.append(amount);
         return item;
       });
       $(id).replaceChildren(...(items.length ? items : [element('li', covered ? '暂无记录' : '暂无可复算数据')]));

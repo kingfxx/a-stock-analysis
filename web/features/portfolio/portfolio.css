@@ -260,13 +260,49 @@ meter::-webkit-meter-optimum-value { background: var(--cyan); }
 .security-period-controls button { padding: .35rem .7rem; }
 .security-period-controls button[aria-pressed="true"] { color: var(--cyan); border-color: var(--cyan); }
 .calendar-security-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; margin-top: .65rem; }
-.calendar-security-columns section { min-width: 0; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 7px; }
-.calendar-security-columns h3 { font-size: 1rem; }
+@media (max-width: 1340px) {
+  .calendar-security-columns:has([data-security-sort="cost"]:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+}
+.calendar-security-columns section { container-type: inline-size; min-width: 0; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 7px; }
+.calendar-security-head, .calendar-security-list li {
+  display: grid; align-items: center; gap: .25rem .65rem;
+}
+.calendar-security-columns section:has([data-security-sort="cost"]:not([hidden])) {
+  --security-grid: minmax(0, 1fr) 9em 5.6em 8.5em;
+}
+.calendar-security-head, .calendar-security-list li { grid-template-columns: var(--security-grid, minmax(0, 1fr) 8.5em); }
+.calendar-security-head button, .calendar-security-list li > :not(.calendar-security-identity) { text-align: right; }
+@container (max-width: 40rem) {
+  .calendar-security-head, .calendar-security-list li { font-size: .85rem; column-gap: .35rem; }
+  .calendar-security-head:has([data-security-sort="cost"]:not([hidden])),
+  .calendar-security-list li:has(.calendar-security-cost) { --security-grid: minmax(0, 1fr) 8.2em 5em 7.6em; }
+}
+@container (max-width: 29rem) {
+  .calendar-security-head:has([data-security-sort="cost"]:not([hidden])),
+  .calendar-security-list li:has(.calendar-security-cost) {
+    grid-template-columns: 1.25fr .8fr 1.2fr;
+  }
+  .calendar-security-head:has([data-security-sort="cost"]:not([hidden])) .calendar-security-identity,
+  .calendar-security-list li:has(.calendar-security-cost) .calendar-security-identity { grid-column: 1 / -1; }
+}
+.calendar-security-head h3 { font-size: 1rem; margin: .5rem auto .5rem 0; }
+.calendar-security-head button { padding: .3rem 0; font: inherit; color: var(--muted); background: transparent; border: 0; white-space: nowrap; }
+.calendar-security-head button:hover, .calendar-security-head button[aria-pressed="true"] { color: var(--cyan); }
+@media (max-width: 540px) {
+  .calendar-security-head, .calendar-security-list li { font-size: .83rem; }
+  .calendar-security-head h3 { font-size: inherit; }
+}
 .calendar-security-list { margin: .3rem 0 0; padding: 0; list-style: none; }
-.calendar-security-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .7rem; padding-block: .45rem; }
+.calendar-security-list li { padding-block: .45rem; }
 .calendar-security-list li + li { border-top: 1px solid var(--line); }
+.calendar-security-identity { display: flex; align-items: center; justify-content: space-between; gap: .3em; min-width: 0; }
+.calendar-position-title, .calendar-position-status { flex: 0 0 2.9em; text-align: center; color: var(--muted); }
+.calendar-position-status { font-size: .86em; flex-basis: 3.37em; white-space: nowrap; }
+.calendar-position-status:not(:empty) { background: var(--bg); border: 1px solid var(--line); border-radius: .35em; line-height: 1.55; }
 .calendar-security-name { color: var(--ink); overflow-wrap: anywhere; }
-.calendar-security-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.calendar-security-rate { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.calendar-security-cost[title]:not([title=""]) { cursor: help; }
+.calendar-security-cost, .calendar-security-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .calendar-year-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .calendar-year-grid button { min-height: 72px; display: grid; place-content: center; gap: .3rem; min-width: 0; }
 .calendar-year-grid .calendar-gain { background: light-dark(var(--light-hover), #3d2a32); color: var(--up); }
