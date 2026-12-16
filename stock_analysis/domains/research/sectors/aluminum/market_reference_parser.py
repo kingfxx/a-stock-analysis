@@ -83,6 +83,7 @@ def parse_monthly(payload, as_of):
               (divmod(index, 12) for index in range(month_number - 11, month_number + 1))]
     earliest = date.fromisoformat(months[0] + '-01')
     points = {}
+    daily_match = {}
     seen = set()
     for row in payload:
         try:
@@ -97,10 +98,20 @@ def parse_monthly(payload, as_of):
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise ValueError('沪铝连续交易日或价格无效') from exc
         seen.add(trade_day)
+        try:
+            settlement = _price(row['s'])
+            volume, interest = (float(row[key]) for key in ('v', 'p'))
+            if volume.is_integer() and volume > 0 and interest.is_integer() and interest > 0:
+                daily_match[trade_day.isoformat()] = dict(
+                    open=open_price, high=maximum, low=minimum, close=close_price,
+                    settlement=settlement, volume=int(volume), open_interest=int(interest))
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            pass
         if period not in points or points[period]['trade_date'] < trade_day.isoformat():
             points[period] = dict(month=period, trade_date=trade_day.isoformat(), close=close_price)
     if not points:
         raise ValueError('最近 12 个月暂无有效沪铝主连月线')
     return dict(points=[points.get(month, dict(month=month, trade_date=None, close=None)) for month in months],
                 trade_date=max(point['trade_date'] for point in points.values()), unit='元/吨',
-                current_month=months[-1])
+                current_month=months[-1],
+                daily_match={day: daily_match[day] for day in sorted(daily_match)[-5:]})

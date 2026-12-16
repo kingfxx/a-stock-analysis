@@ -805,8 +805,14 @@ class RequestCollector:
                 # Some upstreams label a JSON API response as text/html. Treat it as
                 # an HTML block page only when the body is HTML or is not valid JSON.
                 html=html_body or (html_content_type and not json_valid)
-                if response.status_code in (401,403,429) or anti_bot or (expect=='json' and response.status_code==200 and html):
-                    reason=f'HTTP {response.status_code}' if response.status_code in (401,403,429) else '验证码／反爬响应'
+                unexpected_html = expect == 'json' and response.status_code in (200, 203) and html
+                if response.status_code in (401,403,429) or anti_bot or unexpected_html:
+                    if response.status_code in (401, 403, 429):
+                        reason = f'HTTP {response.status_code}'
+                    elif unexpected_html and response.status_code == 203:
+                        reason = 'HTTP 203 网页验证'
+                    else:
+                        reason = '验证码／反爬响应'
                     parsed_source(self.db,source_id,error=reason)
                     release(refusal=reason,response=response)
                 if response.status_code in (500,502,503,504):

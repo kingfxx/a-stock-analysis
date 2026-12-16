@@ -123,7 +123,7 @@ class AluminumForecast:
     def refresh_quotes(self):
         state = self.quotes.refresh()
         references = self.references.refresh()
-        state = self.quotes.for_platform_main(state, references.get('al_main'))
+        state = self.quotes.for_platform_main(state, references.get('al_main'), references.get('monthly'))
         return dict(self._quote_state(state), references=references)
 
     def directory(self, before=None, *, code=CODE):
@@ -147,7 +147,7 @@ class AluminumForecast:
         if code == YUN_ALUMINUM:
             evidence['paid_dividends'] = _paid_dividends(facts['events'], facts['years'])
         references = self.references.latest()
-        state = self.quotes.for_platform_main(self.quotes.latest(), references.get('al_main'))
+        state = self.quotes.for_platform_main(self.quotes.latest(), references.get('al_main'), references.get('monthly'))
         defaults = automatic_draft(annual, automatic, state['quotes'], market, year, progress)
         return dict(self.directory(code=code), code=code, evidence=evidence, proof=self._sign(f'facts:{code}', evidence),
                     defaults=defaults, quotes=dict(self._quote_state(state), references=references),

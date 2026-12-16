@@ -6,7 +6,7 @@ from time import monotonic
 
 from stock_analysis.collection.collection import RequestCollector, begin_batch, finish_batch, parsed_source, read_source
 
-from .quote_parser import PRODUCTS, settled_quotes
+from .quote_parser import PRODUCTS, match_continuous_al, settled_quotes
 
 
 DOMAIN = 'research_aluminum'
@@ -53,31 +53,48 @@ class AluminumQuotes:
                 quotes.setdefault(product, quote)
         return dict(quotes=quotes, errors=errors)
 
-    def for_platform_main(self, state, main):
+    def for_platform_main(self, state, main, monthly=None):
         quotes, errors = dict(state['quotes']), dict(state['errors'])
         leader = quotes.pop('al', None)
         if not leader:
             return state
-        if not main or main['observed_on'] < leader['trade_date']:
-            errors['al'] = '暂无适用的上海有色主力标记'
+        selected, reference = None, None
+        trade_date = leader['trade_date']
+        preferred = main if main and main['observed_on'] >= trade_date else None
+        observation = (monthly or {}).get('daily_match', {}).get(trade_date)
+        reason = '暂无适用的上海有色主力标记'
+        try:
+            if preferred and preferred['contract'] == leader['contract']:
+                selected, reference = leader, preferred
+            elif preferred or observation:
+                raw, _ = read_source(self.db, leader['source_id'])
+                payload, day = json.loads(raw), datetime.fromisoformat(trade_date).date()
+                if preferred:
+                    matches, failures = settled_quotes(payload, day, al_contract=preferred['contract'])
+                    selected, reference = matches.get('al'), preferred
+                    reason = failures.get('al', reason)
+                if not selected and observation:
+                    contract = match_continuous_al(payload, day, observation)
+                    if contract:
+                        matches, failures = settled_quotes(payload, day, al_contract=contract)
+                        selected = matches.get('al')
+                        reference = {key: monthly[key] for key in ('source', 'url', 'source_id', 'raw_sha256', 'obtained_at')}
+                        reference.update(contract=contract, trade_date=trade_date, observation=observation, method='sina_al0_match')
+                        reason = failures.get('al', reason)
+                    else:
+                        reason += '，新浪主连同日行情未唯一匹配上期所合约'
+        except (OSError, TypeError, ValueError, KeyError) as exc:
+            reason = f'沪铝主力结算价未能核对：{exc}'
+        if selected and reference:
+            quote = dict(leader, **selected)
+            if quote['contract'] != leader['contract']:
+                quote['holdings_leader'] = {key: leader[key] for key in ('contract', 'open_interest')}
+            quote.pop('previous_contract', None)
+            quote.pop('previous_trade_date', None)
+            quote['main_reference'] = reference
+            quotes['al'] = quote
         else:
-            try:
-                if main['contract'] == leader['contract']:
-                    selected = dict(leader)
-                else:
-                    raw, _ = read_source(self.db, leader['source_id'])
-                    day = datetime.strptime(leader['trade_date'], '%Y-%m-%d').date()
-                    matches, failures = settled_quotes(json.loads(raw), day, al_contract=main['contract'])
-                    if 'al' not in matches:
-                        raise ValueError(failures['al'])
-                    selected = dict(leader, **matches['al'])
-                    selected['holdings_leader'] = {key: leader[key] for key in ('contract', 'open_interest')}
-                selected.pop('previous_contract', None)
-                selected.pop('previous_trade_date', None)
-                selected['main_reference'] = main
-                quotes['al'] = selected
-            except (OSError, TypeError, ValueError, KeyError) as exc:
-                errors['al'] = f'沪铝主力结算价未能核对：{exc}'
+            errors['al'] = reason
         return dict(state, quotes=quotes, errors=errors, al_holdings_leader={
             key: leader[key] for key in ('contract', 'trade_date', 'open_interest')})
 

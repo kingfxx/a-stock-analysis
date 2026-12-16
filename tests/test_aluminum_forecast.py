@@ -13,10 +13,10 @@ from stock_analysis.domains.research.sectors.aluminum.forecast import AluminumFo
 from stock_analysis.domains.research.sectors.aluminum.market_reference_parser import parse_monthly, parse_spot
 from stock_analysis.domains.research.sectors.aluminum.market_references import MarketReferences, MONTHLY_PARAMS, SMM_PARAMS
 from stock_analysis.domains.research.sectors.aluminum.model import SCENARIOS, automatic_draft
-from stock_analysis.domains.research.sectors.aluminum.quote_parser import settled_quotes
+from stock_analysis.domains.research.sectors.aluminum.quote_parser import match_continuous_al, settled_quotes
 from stock_analysis.domains.research.sectors.aluminum.quotes import AluminumQuotes, BEIJING, candidates
 from stock_analysis.domains.research.sectors.aluminum.sensitivity import actual_price, validate_transmission
-from stock_analysis.collection.collection import ProviderBlocked
+from stock_analysis.collection.collection import ProviderBlocked, RequestCollector
 from stock_analysis.http.server import Handler, ThreadingHTTPServer
 from stock_analysis.infrastructure.storage import Database
 from stock_analysis.maintenance.maintenance import MaintenanceService
@@ -290,7 +290,8 @@ def test_company_migration_and_snapshot_isolation(tmp_path, monkeypatch):
 def example_payload():
     def contract(product, delivery, price, interest, volume):
         return dict(PRODUCTID=product + '_f', DELIVERYMONTH=delivery, SETTLEMENTPRICE=price,
-                    OPENINTEREST=interest, VOLUME=volume)
+                    OPENINTEREST=interest, VOLUME=volume, OPENPRICE=price - 10,
+                    HIGHESTPRICE=price + 50, LOWESTPRICE=price - 55, CLOSEPRICE=price + 15)
     return dict(report_date='20261124', update_date='20261124 15:55:49', o_code='0000', o_year_num='215',
                 o_curinstrument=[contract('al', '2702', 20950, 100, 80),
                                  contract('al', '2701', 21560, 100, 80),
@@ -319,7 +320,7 @@ def test_market_reference_source_and_window(db):
     payload = [
         dict(d='2025-12-31', o='21615', c='22925', h='23030', l='21575'),
         dict(d='2026-11-25', o='21200', c='20600', h='21445', l='20580'),
-        dict(d='2026-11-24', o='21400', c='21390', h='21990', l='21200'),
+        dict(d='2026-11-24', o='20940', c='20965', h='21000', l='20895', s='20950', v='80', p='100'),
     ]
     today = date(2026, 11, 25)
     assert parse_spot(html, today)['price'] == 22320
@@ -364,11 +365,25 @@ def test_market_reference_source_and_window(db):
     recovered = MarketReferences(db, FixtureCollector).latest(today)
     assert recovered['spot']['archived'] and recovered['monthly']['archived']
     assert recovered['al_main']['archived'] and recovered['al_main']['contract'] == 'AL2702'
+    observation = recovered['monthly']['daily_match']['2026-11-24']
+    exchange = example_payload()
+    day = date(2026, 11, 24)
+    assert match_continuous_al(exchange, day, observation) == 'AL2702'
+    assert match_continuous_al(exchange, day, dict(observation, volume=81)) is None
+    assert match_continuous_al(exchange, date(2026, 11, 25), observation) is None
+    exchange['o_curinstrument'].append(dict(exchange['o_curinstrument'][0], DELIVERYMONTH='2703'))
+    assert match_continuous_al(exchange, day, observation) is None
     invalid = deepcopy(smm)
     invalid['data']['mainInstrumentId'] = 'al2701'
     from stock_analysis.domains.research.sectors.aluminum.market_reference_parser import parse_smm_main
     with pytest.raises(ValueError, match='主力标记'):
         parse_smm_main(invalid)
+    assert calls == ['ccmn', 'sina', 'smm']
+    cooldown = RequestCollector(db).state('smm')
+    cooldown.update(cooldown_until='2099-01-01T12:00:00+00:00', reason='HTTP 203 网页验证')
+    RequestCollector(db).save_state(cooldown)
+    restarted = MarketReferences(db, FixtureCollector).latest(today)
+    assert restarted['errors']['al_main'] == 'HTTP 203 网页验证，冷却至北京时间 2099-01-01 20:00:00'
     assert calls == ['ccmn', 'sina', 'smm']
 
 
@@ -411,6 +426,17 @@ def test_quote_refresh_holiday_refusal_and_cache(db):
     assert quote['trade_date'] == '2026-11-24' and quote['contract'] == 'AL2702'
     assert quote['main_reference'] == main and quote['holdings_leader']['contract'] == 'AL2701'
     assert selected['quotes']['quotes']['ao']['value']['contract'] == 'AO2701'
+    observation = dict(open=20940, close=20965, high=21000, low=20895, settlement=20950, volume=80, open_interest=100)
+    monthly = dict(source='新浪财经', url='https://finance.sina.com.cn/futures/quotes/AL0.shtml',
+                   source_id=43, raw_sha256='sample', obtained_at='2026-11-24T09:00:00+00:00',
+                   daily_match={'2026-11-24': observation})
+    forecast.references.latest = lambda: {'monthly': monthly}
+    fallback = forecast.read()['quotes']['quotes']['al']['value']
+    assert fallback['contract'] == 'AL2702' and fallback['price'] == 20950
+    assert fallback['main_reference']['method'] == 'sina_al0_match'
+    assert fallback['main_reference']['source_id'] == 43 and fallback['main_reference']['observation'] == observation
+    preferred = service.for_platform_main(recovered, dict(main, contract='AL2701'), monthly)
+    assert preferred['quotes']['al']['contract'] == 'AL2701'
     for invalid in (dict(main, observed_on='2026-11-23'), dict(main, contract='AL2712')):
         unmatched = service.for_platform_main(recovered, invalid)
         assert 'al' not in unmatched['quotes'] and 'al' in unmatched['errors']

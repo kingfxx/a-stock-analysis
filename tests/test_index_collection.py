@@ -112,7 +112,9 @@ def test_pacing_shared_across_endpoints_instances_and_rest(db):
 
 
 @pytest.mark.parametrize('reply',[response(status=401),response(status=403),response(status=429,headers={'Retry-After':'7200'}),
-    response(body='验证码'.encode(),headers={'Content-Type':'text/html'}),response(body=b'<html>blocked</html>')])
+    response(body='验证码'.encode(),headers={'Content-Type':'text/html'}),response(body=b'<html>blocked</html>'),
+    response(status=203,body=b'    <!DOCTYPE html><html><script>verification</script></html>',
+             headers={'Content-Type':'text/html'})])
 def test_block_stops_source_persists_cooldown_and_one_probe(db,reply):
     clock=Clock()
     batch=begin_batch(db,'o','index.test','csindex')

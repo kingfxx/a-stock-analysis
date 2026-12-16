@@ -5,6 +5,27 @@ from math import isfinite
 
 
 PRODUCTS = ('al', 'ao')
+MATCH_FIELDS = {'open': 'OPENPRICE', 'high': 'HIGHESTPRICE', 'low': 'LOWESTPRICE',
+                'close': 'CLOSEPRICE', 'settlement': 'SETTLEMENTPRICE',
+                'volume': 'VOLUME', 'open_interest': 'OPENINTEREST'}
+
+
+def match_continuous_al(payload, day, observation):
+    if not observation or payload.get('report_date') != day.strftime('%Y%m%d'):
+        return None
+    matches = []
+    for row in payload['o_curinstrument']:
+        if not isinstance(row, dict) or str(row.get('PRODUCTID', '')).strip() != 'al_f':
+            continue
+        month = str(row.get('DELIVERYMONTH', '')).strip()
+        if not re.fullmatch(r'\d{2}(0[1-9]|1[0-2])', month):
+            continue
+        try:
+            if all(float(row[field]) == observation[key] for key, field in MATCH_FIELDS.items()):
+                matches.append('AL' + month)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return matches[0] if len(matches) == 1 else None
 
 
 def settled_quotes(payload, day, *, al_contract=None):

@@ -31,7 +31,11 @@ def _decode(kind, raw, today):
     if kind == 'spot':
         return parse_spot(raw.decode('utf-8'), today)
     if kind == 'al_main':
-        return parse_smm_main(json.loads(raw))
+        try:
+            payload = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError('上海有色未返回可解析的主力行情') from exc
+        return parse_smm_main(payload)
     return parse_monthly(json.loads(raw), today)
 
 
@@ -67,6 +71,14 @@ class MarketReferences:
             archived = self._archived(key, today)
             if archived:
                 values[key] = dict(archived, archived=True)
+        with self.db.connection() as conn:
+            state = conn.execute(
+                "SELECT cooldown_until,reason FROM collection_provider_state WHERE source_system='smm'"
+            ).fetchone()
+        if state and state['cooldown_until']:
+            deadline = datetime.fromisoformat(state['cooldown_until']).astimezone(BEIJING)
+            if deadline > datetime.now(BEIJING):
+                errors['al_main'] = f"{state['reason']}，冷却至北京时间 {deadline:%Y-%m-%d %H:%M:%S}"
         return dict(**values, errors=errors)
 
     def refresh(self, today=None):
