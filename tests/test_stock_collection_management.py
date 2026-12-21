@@ -257,3 +257,15 @@ def test_financial_season_group_rule_preserves_incremental_work(service,monkeypa
         'rule':dict(frequency='financial_season',days_before=10,days_after=0)})
     with service.db.connection() as conn:
         assert collection_schedules.read_rules(conn)[0]['rule']==dict(frequency='financial_season',days_before=10,days_after=0)
+
+def test_manual_stock_schedule_progress(service,monkeypatch):
+    manager=CollectionManagement(service.db,None,service)
+    identity=group(service,'持仓',['601919'])
+    saved=manager.configure('stocks',dict(enabled=False,local_time='18:00',rule=dict(frequency='daily'),
+        params=dict(group_id=identity,datasets=['dividends'])))
+    monkeypatch.setattr(service,'dispatch',lambda ref:ref)
+    ref=manager.run_schedule_once('stocks',saved['schedule_key'])
+    stocks=next(t for t in manager.read()['tasks'] if t['task_key']=='stocks')
+    run=stocks['rules'][0]['history'][0]
+    assert run['operation_ref']==ref and run['trigger_type']=='manual'
+    assert run['result']['work_progress']['total']==1

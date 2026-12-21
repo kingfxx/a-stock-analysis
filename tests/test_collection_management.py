@@ -555,3 +555,18 @@ def test_financial_season_shared_save_and_unchanged_execution(management,monkeyp
     assert calls==[(key,params)]*3  # One final missed May 7 slot, no daily slots outside windows.
     with management.db.connection() as conn:
         assert [r[0] for r in conn.execute('SELECT slot_key FROM collection_schedule_slots ORDER BY slot_key')]==['2026-04-01','2026-04-02','2026-05-07']
+
+def test_run_once_preserves_next_slot(management, monkeypatch):
+    enable(management, params=dict(mode='incremental', providers=['csindex']))
+    management.execute=lambda *args:complete(management,*args)
+    monkeypatch.setattr(management, '_dispatch', management.execute)
+    with management.db.connection() as conn:
+        before=dict(conn.execute('SELECT * FROM collection_schedules').fetchone())
+    management.run_schedule_once('indices',before['schedule_id'])
+    with management.db.connection() as conn:
+        assert dict(conn.execute('SELECT * FROM collection_schedules').fetchone())==before
+        assert not conn.execute('SELECT 1 FROM collection_schedule_slots').fetchone()
+    management.tick(now=now())
+    with management.db.connection() as conn:
+        assert sorted(r[0] for r in conn.execute('SELECT trigger_type FROM collection_operations'))==['manual','scheduled']
+        assert conn.execute('SELECT status FROM collection_schedule_slots').fetchone()[0]=='complete'

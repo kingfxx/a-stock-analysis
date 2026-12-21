@@ -170,7 +170,7 @@ def windows(start, end):
         start = shift_day(boundary,1)
 
 
-def reserve(conn, params, *, scheduled=False, now=None):
+def reserve(conn, params, *, scheduled=False, now=None, plan_only=False):
     if conn.execute("SELECT 1 FROM collection_operations WHERE action IS NULL AND task_key<>'stocks' AND status='running'").fetchone():
         raise ValueError('已有采集任务正在运行，请先等待或停止')
     ref, stamp = uuid4().hex, utc_now()
@@ -199,7 +199,7 @@ def reserve(conn, params, *, scheduled=False, now=None):
     else:
         scope = dict(codes=params['codes'],datasets=params['datasets'],end=target,scope_count=len(params['codes']))
         days = market_days(conn) if 'prices' in params['datasets'] else set()
-        batches = [batch for code in params['codes'] for batch in add_plan(conn,code,params,target,days,scheduled)]
+        batches = [batch for code in params['codes'] for batch in add_plan(conn,code,params,target,days,scheduled or plan_only)]
     trigger = 'scheduled' if scheduled else 'manual'
     conn.execute("""
         INSERT INTO collection_operations(operation_id,task_key,mode,trigger_type,scope_json,status,started_at)

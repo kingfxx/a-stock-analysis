@@ -296,12 +296,34 @@ class CollectionManagement:
                              (utc_now(), str(exc), ref))
             raise
 
+    def run_schedule_once(self, key, identity):
+        task(key)
+        with self.db.connection(write=True) as conn:
+            rule = next((r for r in schedule_store.read(conn, key) if r['schedule_id'] == identity), None)
+            if not rule:
+                raise ValueError('计划不存在或已删除，请刷新计划概览')
+            params = validate_params(key, rule['params'], scheduled=True)
+            if key == 'stocks':
+                params.setdefault('include_hk', False)
+            if key == etf_collection.TASK_KEY:
+                ref = etf_collection.reserve(conn, params, plan_only=True)
+            else:
+                ref = self.reserve(conn, key, params)
+            conn.execute("UPDATE collection_operations SET scope_json=json_set(scope_json,'$.schedule_task',?) "
+                         "WHERE operation_id=?", (identity, ref))
+        if key == 'stocks':
+            return self.stocks.dispatch(ref)
+        return self._dispatch(key, params, ref)
+
     def start(self, key, params):
         params = validate_params(key, params)
         if key == 'stocks':
             return self.stocks.start(params)
         with self.db.connection(write=True) as conn:
             ref = self.reserve(conn, key, params)
+        return self._dispatch(key, params, ref)
+
+    def _dispatch(self, key, params, ref):
         Thread(target=self.execute, args=(key, params, ref), daemon=True, name='collection-' + key).start()
         return dict(operation_ref=ref, status='running')
 

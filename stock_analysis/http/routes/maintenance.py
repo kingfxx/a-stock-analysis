@@ -205,9 +205,12 @@ class MaintenanceRoutes:
         management = app.collection_management()
         key = command.get('task_key')
         if path.endswith('/run'):
-            if set(command) - {'task_key', 'params'}:
+            if set(command) == {'task_key', 'schedule'}:
+                data = management.run_schedule_once(key, command['schedule'])
+            elif set(command) - {'task_key', 'params'}:
                 raise ValueError('运行参数无效')
-            data = management.start(key, command.get('params', {}))
+            else:
+                data = management.start(key, command.get('params', {}))
         elif path.endswith('/rate-limit'):
             if set(command) != {'task_key', 'provider', 'settings'}:
                 raise ValueError('限速配置参数无效')

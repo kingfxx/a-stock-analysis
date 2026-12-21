@@ -73,6 +73,7 @@ def test_browser_overview_history_progress_edit_pause_and_tabs(live):
             expect(row).to_be_visible()
             row.locator('[data-schedule-history]>summary').click()
             expect(row.locator('[data-schedule-run]')).to_have_count(5)
+            expect(row.locator('[data-schedule-run="0"]')).to_contain_text('定时运行')
             row.locator('[data-schedule-run="0"]').click()
             expect(row.locator('[data-progress-summary]')).to_contain_text('1/2')
             row.locator('[data-schedule-run="1"]').click()
@@ -181,3 +182,39 @@ def test_browser_weekdays_and_daily_modes_in_both_editors(live):
             assert not errors and state['storage']==0
         finally:
             browser.close()
+
+def test_paused_schedule_runs_once(live):
+    from playwright.sync_api import sync_playwright, expect
+    base,db,state,web=live
+    seed(db)
+    with db.connection(write=True) as conn:
+        conn.execute("UPDATE collection_operations SET status='complete'")
+        conn.execute("UPDATE collection_schedules SET enabled=0 WHERE schedule_id='indices:b'")
+    with sync_playwright() as p:
+        browser=p.chromium.launch(channel='msedge',headless=True)
+        page=browser.new_page()
+        page.goto(base+'/harness')
+        page.locator('#collection-overview-tab').click()
+        row=page.locator('[data-schedule-id="indices:b"]')
+        with page.expect_response('**/api/maintenance/collections/run') as response:
+            row.get_by_role('button',name='运行',exact=True).click()
+        assert response.value.ok
+        assert response.value.request.post_data_json==dict(task_key='indices',schedule='indices:b')
+        expect(row).to_contain_text('已手动启动')
+        run=row.locator('[data-schedule-run]')
+        expect(run).to_contain_text('手动运行')
+        run.click()
+        expect(row.locator('[data-schedule-progress]')).to_be_visible()
+        expect(row).to_contain_text('已暂停')
+        browser.close()
+
+def test_plan_history_combines_only_linked_runs(management):
+    seed(management.db)
+    with management.db.connection(write=True) as conn:
+        conn.execute("INSERT INTO collection_operations(operation_id,task_key,status,scope_json,started_at) VALUES('once','indices','running',?,'2026-10-06T15:00:00+00:00')",
+                     (json.dumps(dict(schedule_task='indices:a')),))
+    task=next(t for t in management.read()['tasks'] if t['task_key']=='indices')
+    histories={r['schedule_id']:r['history'] for r in task['rules']}
+    assert histories['indices:b']==[]
+    assert [r['operation_ref'] for r in histories['indices:a']]==['scheduled:6','once','scheduled:5','scheduled:4','scheduled:3']
+    assert histories['indices:a'][1]['trigger_type']=='manual'

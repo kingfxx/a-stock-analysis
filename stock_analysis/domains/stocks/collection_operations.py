@@ -162,6 +162,9 @@ class StockCollections:
                     return dict(operation_ref=None, status='existing')
                 params = dict(codes=[code], mode='full', datasets=list(DATASETS))
             ref = self.reserve(conn, params, trigger='initial' if initial else 'manual', initial_code=code if initial else None)
+        return self.dispatch(ref)
+
+    def dispatch(self, ref):
         try:
             Thread(target=self.run, args=(ref,), daemon=True, name='stock-collection').start()
         except RuntimeError as exc:

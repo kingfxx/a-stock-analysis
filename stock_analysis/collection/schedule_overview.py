@@ -10,11 +10,14 @@ def attach_history(conn, tasks, result_projection):
         for rule in task.get('rules', []):
             rows = [dict(row) for row in conn.execute(
                 'SELECT s.slot_key,s.status AS slot_status,s.attempts,s.error AS slot_error,'
-                'o.operation_id AS operation_ref,o.status,o.started_at,o.finished_at,o.error,'
+                'o.operation_id AS operation_ref,o.trigger_type,o.status,o.started_at,o.finished_at,o.error,'
                 'o.scope_json,' + result_projection.replace('result_json', 'o.result_json') + ' AS result_json '
-                'FROM collection_schedule_slots s JOIN collection_operations o ON o.operation_id=s.operation_ref '
-                "WHERE s.schedule_id=? AND o.task_key=? AND o.trigger_type='scheduled' "
-                'ORDER BY s.slot_key DESC LIMIT 5', (rule['schedule_id'], task['task_key']))]
+                'FROM collection_operations o LEFT JOIN collection_schedule_slots s '
+                "ON o.trigger_type='scheduled' AND s.schedule_id=? AND s.operation_ref=o.operation_id "
+                "WHERE o.task_key=? AND (s.operation_ref IS NOT NULL OR "
+                "(o.trigger_type='manual' AND json_extract(o.scope_json,'$.schedule_task')=?)) "
+                'ORDER BY o.started_at DESC,o.id DESC LIMIT 5',
+                (rule['schedule_id'], task['task_key'], rule['schedule_id']))]
             for row in rows:
                 row['result'] = json.loads(row.pop('result_json') or '{}')
                 row['scope'] = json.loads(row.pop('scope_json'))

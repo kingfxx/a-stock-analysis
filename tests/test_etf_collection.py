@@ -128,7 +128,7 @@ def test_dividend_empty_conflict_and_official_evidence(db):
             ('2026-01-16/2026-01-19','sse_fund',1,'0.125')]
 
 
-def test_schedules_store_explicit_codes_without_initializing(db):
+def test_schedules_store_explicit_codes_without_initializing(db, monkeypatch):
     management = CollectionManagement(db,None)
     params = dict(mode='incremental',codes=['sz159938','510300'],datasets=['prices'])
     management.configure('etfs',dict(enabled=True,local_time='18:30',rule=dict(frequency='weekly',weekdays=[0]),params=params))
@@ -136,6 +136,11 @@ def test_schedules_store_explicit_codes_without_initializing(db):
     assert task['rules'][0]['params']['codes']==['sh510300','sz159938']
     with db.connection() as conn:
         assert conn.execute('SELECT count(*) FROM collection_operations').fetchone()[0]==0
+    monkeypatch.setattr(management, '_dispatch', lambda key, params, ref: ref)
+    manual = management.run_schedule_once('etfs',task['rules'][0]['schedule_id'])
+    with db.connection() as conn:
+        assert conn.execute('SELECT trigger_type FROM collection_operations WHERE operation_id=?',(manual,)).fetchone()[0]=='manual'
+    etfs.run(db,manual,get_data=lambda *_: pytest.fail('manual plan must not initialize ETFs'))
     ref = reserve(db,params['codes'],['prices','dividends'],scheduled=True)
     etfs.run(db,ref,get_data=lambda *_: pytest.fail('scheduled missing ETF must not contact sources'))
     detail = management.detail('etfs',ref)

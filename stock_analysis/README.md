@@ -34,7 +34,7 @@
 | `collection/schedules.py` | 各模块多日程身份、合并配置及软删除；执行槽位仍由唯一Scheduler管理 |
 | `collection/source_archive.py` / `source_archive_read.py` | 公共响应按月分卷、校验、清理与单文件恢复；透明读取和旧快照清单回退 |
 | `collection/source_archive_service.py` | 本地归档手动操作及月度计划，复用后台生命周期、计划槽位和维护门禁 |
-| `collection/schedule_overview.py` | 按独立规则只读关联最近5次计划运行，复用公共计数；日程启停校验及开关更新，不执行采集 |
+| `collection/schedule_overview.py` | 按独立规则只读关联最近5次手动与定时运行，复用公共计数；日程启停校验及开关更新，不执行采集 |
 | `collection/schema_upgrade.py` | v44控制元数据事务迁移、历史诊断归属及旧表退役，不联网 |
 | `domains/stocks/collection_plan.py` | 个股真实来源分段规划与失败恢复选择，不创建独立item层 |
 | `collection/execution_context.py` | 组合采集执行中的父任务元数据与取消回调，作用域退出自动恢复 |
