@@ -26,7 +26,7 @@
 #etf-modes {display:flex;flex-wrap:wrap;gap:2px}
 #etf-modes button {padding:7px 12px;font-size:14px;border-radius:6px}
 #etf-modes button[aria-pressed=true],#etf-modes button:hover {background:var(--etf-tint);color:var(--etf-accent);font-weight:bold}
-#etf-search,#etf-date,.etf-pager :is(button,select) {color:inherit;background:transparent;border:1px solid var(--etf-line);border-radius:6px;padding:8px;font-size:14px}
+#etf-search,#etf-date,#etf-pricing,.etf-pager :is(button,select) {color:inherit;background:transparent;border:1px solid var(--etf-line);border-radius:6px;padding:8px;font-size:14px}
 #etf-search {width:240px;max-width:100%}
 .etf-scroll {overflow:auto}
 #etf-table {border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}

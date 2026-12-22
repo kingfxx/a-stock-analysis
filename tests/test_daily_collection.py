@@ -142,3 +142,37 @@ def test_exchange_calendar_only(db,monkeypatch):
     manager.tick(now=local(31,'09:00'))
     manager.tick(now=datetime(2027,1,4,10,tzinfo=ZONE))
     assert calls==['etf_pcf']
+
+
+def test_run_day_weekly_slot_and_holiday_skip(db, monkeypatch):
+    from stock_analysis.collection.collection_management import ZONE
+    manager = CollectionManagement(db, None)
+    params = dict(mode='run_day')
+    for key in ('daily_snapshot', 'etf_shares', 'etf_pcf'):
+        assert validate_params(key, params, scheduled=True) == params
+        with pytest.raises(ValueError):
+            validate_params(key, dict(params, start='2026-12-21'))
+    with pytest.raises(ValueError):
+        validate_params('trading_calendar', params)
+    manager.configure('daily_snapshot', dict(enabled=True, local_time='18:00',
+                      rule=dict(frequency='weekly', weekdays=[4]), params=params))
+    with db.connection(write=True) as c:
+        c.execute("UPDATE collection_schedules SET updated_at='2026-12-01T00:00:00+00:00'")
+        c.executemany('INSERT INTO market_trading_calendar VALUES(?)',
+                      [('2026-12-24',), ('2026-12-28',)])
+        assert daily_worker.work(c,'daily_snapshot',params,datetime(2026,12,28,18))[1]==[('2026-12-28','market')]
+        assert daily_worker.work(c,'daily_snapshot',params,datetime(2026,12,28,12))[1]==[('2026-12-24','market')]
+    now = datetime(2026,12,28,19,tzinfo=ZONE)
+    refs = []
+    monkeypatch.setattr(manager,'execute',lambda key, params, ref: refs.append(ref))
+    manager.tick(now=now)
+    with db.connection() as c:
+        scope=json.loads(c.execute('SELECT scope_json FROM collection_operations WHERE operation_id=?',refs).fetchone()[0])
+        assert scope['schedule_slot']=='2026-12-25'
+        assert daily_worker.work(c,'daily_snapshot',scope,now)==('2026-12-24',[('2026-12-24','market')])
+    batch=begin_batch(db,'quarter',market.DATASET,'eastmoney','2026-12-24','2026-12-24',
+        scope=dict(sampling='quarter_end',market_scope='source_returned_SH_SZ_BJ_securities',columns='ALL'),
+        parser_version=market.PARSER,definition_version=market.DEFINITION)
+    finish_batch(db,batch,'complete',result=dict(rows=10,count=10))
+    with db.connection() as c:
+        assert daily_worker.work(c,'daily_snapshot',scope,now)==('2026-12-24',[])

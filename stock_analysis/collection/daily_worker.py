@@ -17,9 +17,13 @@ def work(conn,key,scope,now):
     today = now.date().isoformat()
     if key=='trading_calendar':
         return today,[(today,'calendar')]
-    boundary = today
-    if key=='etf_shares' or (key=='daily_snapshot' and now.hour<16):
-        boundary = (now.date()-timedelta(days=1)).isoformat()
+    def cutoff(at):
+        lag = key=='etf_shares' or (key=='daily_snapshot' and at.hour<16)
+        return (at.date()-timedelta(days=int(lag))).isoformat()
+
+    single = scope['mode']=='run_day'
+    anchor = datetime.fromisoformat(scope['scheduled_at']) if single and scope.get('scheduled_at') else now
+    boundary = cutoff(anchor)
     first,last = conn.execute('SELECT min(trade_date),max(trade_date) FROM market_trading_calendar').fetchone()
     required = scope.get('end',boundary)
     if not last or (required>last and required[:4]!=last[:4]):
@@ -28,6 +32,13 @@ def work(conn,key,scope,now):
     end = scope.get('end',latest)
     if not latest or end>latest or scope.get('start',end)<first or scope.get('start',end)>end:
         raise ValueError(f'范围须在交易日历内，最晚 {latest}')
+    # Keep the real latest day for exchange feeds that cannot serve old lists.
+    if single and key in ('etf_pcf','etf_shares') and cutoff(now)>boundary:
+        latest = conn.execute('SELECT max(trade_date) FROM market_trading_calendar WHERE trade_date<=?',
+                              (cutoff(now),)).fetchone()[0]
+    if single and key=='daily_snapshot':
+        from stock_analysis.domains.market.market_trade_snapshot import has_snapshot
+        return end, [] if has_snapshot(conn,end) else [(end,'market')]
     review = scope['mode']=='review'
     items = {'etf_pcf':scope.get('codes'), 'etf_shares':scope.get('sz_codes') or ['sh','sz'],
              'daily_snapshot':['market']}[key]
@@ -51,7 +62,7 @@ def work(conn,key,scope,now):
         # Default incremental requests advance only the tail. An explicit historic
         # sample must not trigger years of unsolicited gap filling on the next run.
         start = scope.get('start',end)
-        if not review and not {'start','end'}.intersection(scope) and item!='sz' and not item.startswith('5'):
+        if not single and not review and not {'start','end'}.intersection(scope) and item!='sz' and not item.startswith('5'):
             prior = conn.execute("""SELECT max(b.scope_end) FROM collection_batches b
                 JOIN collection_operations o ON o.operation_id=b.operation_id
                 WHERE o.task_key=? AND o.mode='incremental' AND b.status='complete'
@@ -126,6 +137,8 @@ def execute(db,ref,now=None,collector=RequestCollector):
         if errors:
             status = 'failed'
         summary['message'] = f"共 {len(tasks)} 段，失败 {len(errors)}，核验 {summary['returned_count']} 行" if tasks else '所选范围无待更新交易日'
+        if scope['mode']=='run_day' and key=='daily_snapshot':
+            summary['message'] = f'{latest} · ' + (summary['message'] if tasks else '已有完整快照，已跳过')
         if calendar_message:
             summary.update(message=calendar_message,skipped=not count)
     except Cancelled:

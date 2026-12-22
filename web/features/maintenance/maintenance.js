@@ -230,7 +230,7 @@
     const collectionVisible=()=>!panel.hidden&&!el('maintenance-collection-panel').hidden&&!document.hidden;
     const providerNames={sina:'新浪财经',tencent:'腾讯行情',baidu:'百度股市通',cninfo:'巨潮资讯',hkexnews:'港交所披露易',stockanalysis:'Stock Analysis',csindex:'中证指数',legu:'乐咕乐股',sws:'申万宏源',eastmoney:'东方财富',sse:'上海航运交易所 / 航运研究所',sse_fund:'上海证券交易所',szse_fund:'深圳证券交易所',mot:'交通运输部'};
     const progressMarkup='<div class="index-progress-details" role="status" aria-live="polite"><p data-progress-summary></p><ul data-progress-sources></ul></div>';
-    const modeNames={missing:'补缺（仅缺失公司）',resume:'继续失败部分',incremental:'增量更新／原范围续跑',review:'修订核对',full:'历史初始化／恢复全量',audit:'覆盖核查',backfill:'指定范围回填'};
+    const modeNames={run_day:'仅运行日（不补历史）',missing:'补缺（仅缺失公司）',resume:'继续失败部分',incremental:'增量更新／原范围续跑',review:'修订核对',full:'历史初始化／恢复全量',audit:'覆盖核查',backfill:'指定范围回填'};
     function providerMenu(task,selected,title){
       return `<details class="collection-provider-menu" data-provider-menu><summary><span>${title}</span><strong data-provider-selection>已选 ${selected.length} / ${task.providers.length} 项</strong></summary><div class="collection-provider-options">${task.providers.map(provider=>`<label><input type="checkbox" name="provider" value="${provider}" ${selected.includes(provider)?'checked':''}>${esc(providerNames[provider]||provider)} <small>${esc(provider)}</small></label>`).join('')}</div></details>`;
     }
@@ -359,13 +359,14 @@
         ${key==='stocks'?'<div class="stock-run-actions">':''}<button type="submit">运行所选范围…</button>${task.supports_cancel?'<button type="button" data-task-cancel>请求停止</button>':'<span>暂不提供用户停止；失败后可按原范围续跑。</span>'}${key==='stocks'?'</div>':''}</div></form>
         ${key==='stocks'?stockScheduleForm(task):task.manual_only?'<p>仅手动运行。</p>':`<details><summary>${key==='stocks'?'分组自动检查（选择分组编辑）':`自动检查：${schedule.enabled?'已开启':'已关闭'} · 北京时间 ${esc(schedule.local_time)}`}</summary><form data-task-schedule>
         <label>日程规则<select name="schedule_key" data-public-rule-select><option value="">新增规则</option>${(task.rules||[]).map(saved=>`<option value="${esc(saved.schedule_id)}" ${saved.schedule_id===schedule.schedule_id?'selected':''}>${esc(publicRuleLabel(task,saved))}</option>`).join('')}</select></label><button type="button" data-public-rule-delete>删除所选规则</button>
-        <p>检查频率不等于数据频率。后台服务运行时自动检查，关闭网页不影响。服务晚启动时补做最近一次到期检查，多次漏跑合并为一次；例如18:00到期，次日09:00启动会补查前一次。首次保存启用从下一个计划时间开始，不立即采集。关闭仅阻止新调度，已运行任务继续。自动检查仅增量，财务／快照只检查所填目标。</p><div class="collection-fields">
+        <p>检查频率不等于数据频率。后台服务运行时自动检查，关闭网页不影响。服务晚启动时补做最近一次到期检查，多次漏跑合并为一次；例如18:00到期，次日09:00启动会补查前一次。首次保存启用从下一个计划时间开始，不立即采集。关闭仅阻止新调度，已运行任务继续。仅运行日按计划时点选择目标交易日，休市向前取，已有数据跳过。财务目标按所填范围检查。</p><div class="collection-fields">
         <label><input name="enabled" type="checkbox" ${key!=='stocks'&&schedule.enabled?'checked':''}>启用自动检查</label><label>北京时间<input name="local_time" type="time" value="${esc(schedule.local_time)}" required></label>
         <label>频率<select name="frequency" data-schedule-frequency>${Object.entries(frequencyNames).filter(([value])=>key==='trading_calendar'?value==='daily':!['etfs','etf_pcf','etf_shares','daily_snapshot'].includes(key)||value!=='financial_season').map(([value,label])=>`<option value="${value}" ${rule.frequency===value?'selected':''}>${label}</option>`).join('')}</select></label>
         ${scheduleChoices(rule,key)}
         <label>月检查日（短月按月末）<input name="day" type="number" min="1" max="31" value="${rule.day||1}"></label>
         <label>月发布窗口起日（可选）<input name="window_start" type="number" min="1" max="31" value="${rule.window?.[0]||''}"></label><label>止日<input name="window_end" type="number" min="1" max="31" value="${rule.window?.[1]||''}"></label>
         ${seasonFields(rule)}
+        ${task.modes.includes('run_day')?`<label>采集模式<select name="mode"><option value="incremental">增量更新</option><option value="run_day" ${schedule.params.mode==='run_day'?'selected':''}>仅运行日（不补历史）</option></select></label>`:''}
         ${task.action?targetPicker(task,schedule.params.target||target,'schedule'):''}
         ${key==='indices'?`${providerMenu(task,schedule.params.providers||task.providers,'自动检查来源')}`:''}
         ${key==='etfs'?etfFields(task,schedule.params):''}
@@ -382,12 +383,13 @@
       const frequency=rule.rule.frequency,when=frequency==='monthly'?`每月${rule.rule.day}日`:frequencyLabel(rule.rule);
       const topic=task.task_key==='etfs'?`${(rule.params.codes||[]).join('、')} · ${(rule.params.datasets||[]).map(name=>task.datasets[name]).join('、')}`:
         rule.params.target||(rule.params.providers||[]).map(provider=>providerNames[provider]||provider).join('、')||task.name;
-      return `${topic} · ${when} ${rule.local_time} · ${rule.enabled?'已启用':'已关闭'}`;
+      return `${topic} · ${when} ${rule.local_time}${task.modes.includes('run_day')?' · '+(rule.params.mode==='run_day'?'仅运行日':'增量更新'):''} · ${rule.enabled?'已启用':'已关闭'}`;
     }
     function editPublicRule(card,identity){
       const task=collectionTasks.find(task=>task.task_key===card.dataset.task),form=card.querySelector('[data-task-schedule]');
       const saved=(task.rules||[]).find(rule=>rule.schedule_id===identity),rule=saved?.rule||{frequency:'daily'};
       form.elements.schedule_key.value=saved?.schedule_id||'';
+      if(form.elements.mode) form.elements.mode.value=saved?.params.mode||'incremental';
       form.querySelector('[data-public-rule-delete]').disabled=!saved;
       form.elements.enabled.checked=Boolean(saved?.enabled);form.elements.local_time.value=saved?.local_time||'18:00';
       form.elements.frequency.value=rule.frequency;fillScheduleChoices(form,rule);form.elements.day.value=rule.day||1;
@@ -469,6 +471,12 @@
       if(!response.ok)throw Error(data.error||'操作失败');return data;
     }
     el('maintenance-collection-panel').addEventListener('change',event=>{
+      if(event.target.name==='mode' && event.target.closest('[data-task-run]') && event.target.querySelector('[value="run_day"]')){
+        for(const input of event.target.form.querySelectorAll('[name=start],[name=end],[name=sz_codes]')){
+          input.disabled=event.target.value==='run_day';
+          input.closest('label').hidden=input.disabled;
+        }
+      }
       if(event.target.name==='mode'&&event.target.closest('[data-task="etfs"]')){
         const resume=event.target.value==='resume';
         event.target.form.querySelector('[data-etf-fields]').hidden=resume;
@@ -522,7 +530,7 @@
         catch(error){status.textContent=error.message;}
         finally{button.disabled=collectionTasks.some(task=>task.running);}return;
       }
-      const params={mode:isSchedule?'incremental':values.get('mode')};
+      const params={mode:values.get('mode')||'incremental'};
       if(key==='stocks') {
         params.datasets=values.getAll('dataset');
         if(values.get('group_id')) params.group_id=Number(values.get('group_id'));

@@ -144,6 +144,22 @@ def batch_key(day,scope):
     return digest(encoded(dict(day=day,scope=scope,parser=PARSER,definition=DEFINITION,columns='ALL')).encode())
 
 
+def _published_snapshot(conn, day, sampling=None):
+    return conn.execute("""SELECT * FROM collection_batches WHERE dataset=? AND source_system='eastmoney'
+                AND scope_start=? AND scope_end=? AND parser_version=? AND definition_version=?
+                AND status='complete' AND json_extract(result_json,'$.rows')>0
+                AND json_extract(result_json,'$.rows')=json_extract(result_json,'$.count')
+                AND json_extract(scope_json,'$.sampling') IN ('all_trading_days','quarter_end')
+                AND (? IS NULL OR json_extract(scope_json,'$.sampling')=?)
+                AND json_extract(scope_json,'$.market_scope')=? AND json_extract(scope_json,'$.columns')='ALL'
+                ORDER BY id DESC LIMIT 1""",(DATASET,day,day,PARSER,DEFINITION,
+                    sampling,sampling,'source_returned_SH_SZ_BJ_securities')).fetchone()
+
+
+def has_snapshot(conn, day):
+    return _published_snapshot(conn, day) is not None
+
+
 def collect_day(db,operation,day,*,quarter=None,http=None,recheck=False,progress=print,universe_version=None,
                 progress_state=None):
     def report(phase, **details):
@@ -157,14 +173,8 @@ def collect_day(db,operation,day,*,quarter=None,http=None,recheck=False,progress
         completed=conn.execute("SELECT * FROM collection_batches WHERE dataset=? AND idempotency_key=? AND status='complete'",
                                (DATASET,key)).fetchone()
         if not recheck and (str(operation).startswith('daily:') or quarter):
-            other = conn.execute("""SELECT * FROM collection_batches WHERE dataset=? AND source_system='eastmoney'
-                AND scope_start=? AND scope_end=? AND parser_version=? AND definition_version=?
-                AND status='complete' AND json_extract(result_json,'$.rows')>0
-                AND json_extract(result_json,'$.rows')=json_extract(result_json,'$.count')
-                AND json_extract(scope_json,'$.sampling')=?
-                AND json_extract(scope_json,'$.market_scope')=? AND json_extract(scope_json,'$.columns')='ALL'
-                ORDER BY id DESC LIMIT 1""",(DATASET,day,day,PARSER,DEFINITION,
-                    'all_trading_days' if quarter else 'quarter_end',scope['market_scope'])).fetchone()
+            other_sampling = 'all_trading_days' if quarter else 'quarter_end'
+            other = _published_snapshot(conn, day, other_sampling)
             if other:
                 completed = other
             elif completed and completed['coverage_status']=='empty' and not quarter:

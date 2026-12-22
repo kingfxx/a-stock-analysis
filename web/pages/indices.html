@@ -13,7 +13,7 @@ __RESEARCH_SIDEBAR__
 </nav>
 <div id="ix-etfs" hidden>
 <section class="etf-sheet">
-<div class="etf-tools"><h2>主动 ETF 持仓追踪</h2><label>清单日期 <select id="etf-date"></select></label></div>
+<div class="etf-tools"><h2>主动 ETF 持仓追踪</h2><label>参考价格 <select id="etf-pricing"><option value="latest">最新可用收盘价</option><option value="prior">盘前参考价</option></select></label><label>清单日期 <select id="etf-date"></select></label></div>
 <p id="etf-status" role="status"></p>
 <div id="etf-data" hidden>
 <div id="etf-summary"></div>
@@ -36,8 +36,8 @@ __RESEARCH_SIDEBAR__
 <div class="etf-scroll" tabindex="0"><table id="etf-positions"></table></div>
 <p class="muted">按估算市值排序。数量未知的清单证券列在末尾，不计入持仓合计。实际持仓以基金定期报告为准。</p>
 </dialog>
-<details><summary>盘前估算口径与限制</summary>
-<p>基金规模按前一交易日单位净值 × 基金总份额估算，占比按单股市值 ÷ 基金规模计算。清单数量 × 前一交易日基金总份额 ÷ 最小申赎单位，按前收盘价估值。当日涨跌幅取清单日行情。行业取前日行情板块。* 表示部分基金数量未知，仅汇总可估算部分。</p>
+<details><summary>持仓估算口径与限制</summary>
+<p>基金规模按前一交易日单位净值 × 基金总份额估算，占比按单股市值 ÷ 基金规模计算。清单数量 × 前一交易日基金总份额 ÷ 最小申赎单位，按最近一期可用未复权收盘价估值。最新口径截至清单日，盘前口径截至上一交易日。个股缺价不另补，价格与净值不同日时占比仅供参考。当日涨跌幅仅取清单日行情。行业按清单日申万二级分类，悬停可看完整路径。* 表示部分基金数量未知，仅汇总可估算部分。</p>
 <p>排除现金项、必须现金替代和零数量。持股与市值汇总当日可估算的全部基金。可比 / 持有表示参与变化计算的基金数与当日持有基金数。仅汇总相邻交易日均有该股正数量且份额齐备的基金，变化率以这些基金前日合计持股为分母。清单转正、转零或未列均不计变化。无可比基金显示“—”。申赎影响按前期单位配置乘份额差计算，剩余变化归入配置影响。送转、停牌和清单调整均可能影响结果。</p></details>
 <p class="muted">申赎清单换算存在误差，实际持仓以基金定期报告为准。</p>
 </section></div>

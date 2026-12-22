@@ -21,7 +21,7 @@ ZONE = market_congestion.ZONE
 TASKS = {
     history_collection.TASK_KEY: dict(name='清仓股票未复权日线补采', group='持仓分析', providers=['tencent'],
         modes=['incremental'], manual_only=True, no_file=True, fixed_pacing=True),
-    **{key:dict(spec,modes=['incremental','review']) for key,spec in daily_process.TASKS.items()},
+    **{key:dict(spec,modes=['incremental','review'] + ([] if key=='trading_calendar' else ['run_day'])) for key,spec in daily_process.TASKS.items()},
     'stocks': dict(name='个股采集', group='个股', providers=['sina','eastmoney','tencent','baidu','cninfo','hkexnews','stockanalysis'], modes=['incremental','full','resume']),
     etf_collection.TASK_KEY: dict(name='ETF 采集', group='ETF', providers=['sina','eastmoney','tencent','sse_fund','szse_fund','cninfo'],
         modes=['incremental','full','resume'],datasets=etf_collection.DATASETS),
@@ -84,8 +84,10 @@ def validate_params(key, params, *, scheduled=False):
         if scheduled:raise ValueError('此任务仅支持手动运行')
         if not spec.get('no_file') and (not isinstance(params.get('file'),str) or not params['file'].strip() or len(params['file'])>1000):
             raise ValueError('请指定本地导入文件')
-    if mode not in spec['modes'] or scheduled and mode != 'incremental':
-        raise ValueError('模式无效；自动检查仅允许增量')
+    if mode == 'run_day' and set(params) != {'mode'}:
+        raise ValueError('仅运行日不能设置历史范围或指定代码')
+    if mode not in spec['modes'] or scheduled and mode not in ('incremental','run_day'):
+        raise ValueError('此任务不支持所选模式或定时方式')
     if 'action' in spec:
         from stock_analysis.domains.industries.industry_updates import validate_request
         validate_request(spec['action'], params.get('target'), mode == 'review')
@@ -565,7 +567,9 @@ class CollectionManagement:
                 if cooling and key!='market_congestion':
                     continue
                 try:
-                    if key == etf_collection.TASK_KEY:
+                    if params['mode'] == 'run_day':
+                        ref = self.reserve(conn, key, dict(params, scheduled_at=scheduled_at.isoformat()))
+                    elif key == etf_collection.TASK_KEY:
                         ref = self.reserve(conn,key,params,scheduled=True,now=now)
                     else:
                         ref = self.reserve(conn, key, params)

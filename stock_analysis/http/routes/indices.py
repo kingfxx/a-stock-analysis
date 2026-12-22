@@ -31,8 +31,10 @@ class IndicesRoutes:
     def _get_indices_catalog(self, parsed):
         if parsed.path == '/api/indices/active-etfs':
             try:
-                day = parse_qs(parsed.query).get('date', [None])[0]
-                self._ai_reply(holdings_reader.read(Database(app.settings.DATABASE_PATH), CODES, day))
+                query = parse_qs(parsed.query)
+                day = query.get('date', [None])[0]
+                pricing = query.get('pricing', ['latest'])[0]
+                self._ai_reply(holdings_reader.read(Database(app.settings.DATABASE_PATH), CODES, day, pricing))
             except (ValueError, OSError, StorageError, sqlite3.DatabaseError) as exc:
                 self._ai_reply({'error': str(exc)}, 400)
             return True

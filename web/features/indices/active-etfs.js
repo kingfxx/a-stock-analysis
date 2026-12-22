@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const el=id=>document.getElementById('etf-'+id);
-const date=el('date'), search=el('search'), table=el('table');
+const pricing=el('pricing'), date=el('date'), search=el('search'), table=el('table');
 const tabs=document.querySelectorAll('.ix-tabs button'), modes=el('modes').children;
 const number=(x,unit=1)=>x==null?'—':(x/unit).toFixed(2);
 const signed=(x,unit=1)=>x==null?'—':(x>0?'+':'')+number(x,unit);
@@ -44,11 +44,11 @@ tabs.forEach((button,i)=>button.onclick=()=>{
 if(location.hash==='#active-etfs') showTab(true);
 
 async function load(day){
-  date.disabled=true;
+  pricing.disabled=date.disabled=true;
   el('data').hidden=true;
   el('status').textContent='正在读取本地清单…';
   try{
-    const response=await fetch('/api/indices/active-etfs?date='+encodeURIComponent(day));
+    const response=await fetch('/api/indices/active-etfs?date='+encodeURIComponent(day)+'&pricing='+pricing.value);
     const d=await response.json();
     if(!response.ok) throw Error(d.error);
     if(!d.dates.length){
@@ -57,13 +57,15 @@ async function load(day){
     }
     data=d;
     date.replaceChildren(...d.dates.map(x=>new Option(x,x,false,x===d.day)));
-    el('status').textContent='盘前估算　·　份额与收盘价 '+d.reference+'　·　涨跌幅 '+d.day;
+    const lag=d.lag?'（滞后 '+d.lag+' 个交易日）':'';
+    el('status').textContent='份额与净值 '+d.reference+'　·　参考收盘价 '+(d.price_day||'暂无')+lag+
+      (d.price_day && d.price_day!==d.reference?'　·　价格与净值不同日，占比仅供参考':'');
     const total=d.rows.reduce((sum,r)=>sum+(r.value??0),0);
     el('summary').replaceChildren();
     for(const [label,value] of [
       ['已估算市值（亿元）',d.rows.some(r=>r.value!=null)?number(total,1e8):'—'],
       ['可估算股票',d.rows.length+' 只'],['清单',d.pcf+'/'+d.count],
-      ['份额',d.shares+'/'+d.count],['前收盘价',d.priced+'/'+d.securities],
+      ['份额',d.shares+'/'+d.count],['参考价覆盖',d.priced+'/'+d.securities],
       ['相邻日可比 ETF',d.paired+'/'+d.count]]){
       const item=document.createElement('div'), strong=document.createElement('strong');
       strong.textContent=value;
@@ -74,9 +76,9 @@ async function load(day){
     page=1;
     render();
   }catch(error){el('status').textContent='读取失败，请切换标签重试。'+error.message;}
-  finally{date.disabled=false;}
+  finally{pricing.disabled=date.disabled=false;}
 }
-date.onchange=()=>load(date.value);
+pricing.onchange=date.onchange=()=>load(date.value);
 Array.from(modes).forEach((button,i)=>button.onclick=()=>{
   mode=i; search.value=''; page=1; render();
 });
@@ -196,14 +198,20 @@ function renderFunds(query){
   });
 }
 
+function appendIndustry(tr,stock){
+  const cell=tr.insertCell();
+  cell.textContent=stock.industry||'';
+  cell.title=(stock.industry_path||[]).join(' › ');
+}
+
 function openFund(code,source){
   const fund=data.funds[code], filter=el('filter'), positions=el('positions');
   const {rows,total}=fundPortfolio(code);
   el('title').textContent=fund.name+' · '+code;
-  el('basis').textContent='清单 '+data.day+'　估值 '+data.reference+'　基金规模 '+number(fund.assets,1e8)+
+  el('basis').textContent='清单 '+data.day+'　份额与净值 '+data.reference+'　参考收盘价 '+(data.price_day||'暂无')+'　基金规模 '+number(fund.assets,1e8)+
     ' 亿元　已估算股票市值 '+number(total,1e8)+' 亿元　可估算持股 '+rows.length+' 只　数量未知 '+fund.unknown.length+' 只';
   rows.push(...fund.unknown);
-  const head=['股票','代码','持股（万股）','市值（万元）','占基金净值','行业'];
+  const head=['股票','代码','持股（万股）','市值（万元）','占基金净值','申万二级'];
   positions.replaceChildren();
   const header=positions.createTHead().insertRow();
   for(const name of head){
@@ -212,16 +220,17 @@ function openFund(code,source){
   const body=positions.createTBody();
   function draw(){
     const query=filter.value.trim().toUpperCase();
-    const matches=rows.filter(r=>[r.name,r.code,r.industry].join(' ').toUpperCase().includes(query));
+    const matches=rows.filter(r=>[r.name,r.code,...(r.industry_path||[])].join(' ').toUpperCase().includes(query));
     el('count').textContent=query?'匹配 '+matches.length+' 只':'持仓明细';
     body.replaceChildren();
     for(const r of matches){
       const tr=body.insertRow();
       if(r.code===source) tr.className='fund-source';
       for(const value of [r.name,r.code,r.q==null?'数量未知':number(r.q,1e4),
-                          number(r.amount,1e4),weight(r.amount,fund.assets),r.industry||'—']){
+                          number(r.amount,1e4),weight(r.amount,fund.assets)]){
         tr.insertCell().textContent=value;
       }
+      appendIndustry(tr,r);
     }
     positions.parentElement.scrollTo(0,0);
   }
@@ -241,7 +250,7 @@ function render(){
   let rows=data.rows;
   if(gain) rows=rows.filter(r=>r.delta>0).sort((a,b)=>b.delta-a.delta);
   else if(mode===0) rows=rows.filter(r=>r.value!=null);
-  else rows=rows.filter(r=>[r.name,r.code,r.industry].join(' ').toUpperCase().includes(query));
+  else rows=rows.filter(r=>[r.name,r.code,...(r.industry_path||[])].join(' ').toUpperCase().includes(query));
   const waiting=!data.paired;
   const hint=el('hint');
   hint.textContent=gain && waiting?'暂无相邻交易日清单与份额均齐备的基金。':
@@ -253,7 +262,7 @@ function render(){
   pagers.forEach(update=>update(rows.length,start));
   if(!rows.length) return;
   const head=table.createTHead().insertRow();
-  const columns=['排名','股票','市值（亿元）','持股（万股）','净变化（万股）','变化率','当日涨跌','可比 / 持有','行业'];
+  const columns=['排名','股票','市值（亿元）','持股（万股）','净变化（万股）','变化率','当日涨跌','可比 / 持有','申万二级'];
   for(const label of columns){
     const th=document.createElement('th'); th.textContent=label; head.append(th);
   }
@@ -275,13 +284,13 @@ function render(){
     const metric=gain?delta:value;
     metric.classList.add('etf-metric');
     metric.style.setProperty('--width',100*(gain?r.delta/rows[0].delta:r.value/(rows[0].value||1))+'%');
-    for(const x of [r.rate,r.change]){
+    for(const [index,x] of [r.rate,r.change].entries()){
       const cell=tr.insertCell();
-      cell.textContent=percent(x);
+      cell.textContent=index===1 && x==null?'':percent(x);
       cell.className=x>0?'etf-up':x<0?'etf-down':'';
     }
     tr.insertCell().textContent=Object.keys(r.changes).length+' / '+r.funds.length;
-    tr.insertCell().textContent=r.industry||'—';
+    appendIndustry(tr,r);
     const detail=body.insertRow(); detail.hidden=true;
     const cell=detail.insertCell(); cell.colSpan=columns.length;
     if(r.delta!=null) cell.append('净变化 '+signed(r.delta,1e4)+' 万股　申赎影响 '+signed(r.flow,1e4)+' 万股　配置影响 '+signed(r.allocation,1e4)+' 万股',document.createElement('br'));

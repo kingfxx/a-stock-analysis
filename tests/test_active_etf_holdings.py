@@ -13,6 +13,14 @@ def test_adjacent_baskets_and_revisions():
     migration = Path(__file__).parents[1] / 'stock_analysis/infrastructure/migrations/066_etf_daily.sql'
     conn.executescript(migration.read_text(encoding='utf8'))
     conn.executescript("""
+        CREATE TABLE sw_imports(id,member_import_id);
+        CREATE TABLE sw_memberships(import_id,stock_code,effective_date,industry_code);
+        CREATE TABLE sw_membership_history(import_id,stock_code,effective_date,industry_code);
+        CREATE TABLE sw_industries(code,name,parent_code);
+        INSERT INTO sw_imports VALUES (1,1);
+        INSERT INTO sw_industries VALUES ('1','食品',NULL),('2','白酒','1'),('3','酿酒','2');
+        INSERT INTO sw_membership_history VALUES (1,'600519','01','3');
+        INSERT INTO sw_memberships VALUES (1,'600519','06','4');
         CREATE TABLE market_trading_calendar(trade_date);
         INSERT INTO market_trading_calendar VALUES ('01'),('02'),('05');
         CREATE TABLE market_trade_snapshot(exchange,security_code,trade_date,close_price,change_rate,board_name,is_latest);
@@ -30,7 +38,11 @@ def test_adjacent_baskets_and_revisions():
         conn.execute("""INSERT INTO etf_pcf_components VALUES
             (?,1,'101','600519','茅台',0,?,'1',NULL,NULL,NULL,NULL)""", (idx, qty))
     conn.execute("UPDATE etf_pcf_snapshots SET nav='1.25' WHERE id=3")
-    result = read(db, ['158900'])
+    latest = read(db, ['158900'])
+    assert latest['price_day']=='05' and latest['rows'][0]['value']==396
+    assert latest['rows'][0]['industry_path']==('食品','白酒','酿酒')
+    assert read(db, ['158900'], '02')['price_day']=='02'
+    result = read(db, ['158900'], pricing='prior')
     assert result['funds']['158900']['assets'] == 150
     assert result['funds']['158900']['name'] == '南方均衡配置'
     row, = result['rows']
@@ -43,8 +55,15 @@ def test_adjacent_baskets_and_revisions():
     conn.execute("UPDATE etf_pcf_components SET quantity=0,substitution_flag='2' WHERE snapshot_id=1")
     assert read(db, ['158900'])['rows'][0]['delta'] is None
     first = read(db, ['158900'], '02')['funds']['158900']
-    assert first['unknown'] == [dict(code='600519', name='茅台')]
+    assert first['unknown'] == [dict(code='600519', name='茅台', industry='白酒', industry_path=('食品','白酒','酿酒'))]
     assert first['assets'] is None
+    conn.execute("DELETE FROM market_trade_snapshot WHERE trade_date='05'")
+    conn.execute("INSERT INTO market_trading_calendar VALUES ('04')")
+    conn.execute("UPDATE etf_pcf_snapshots SET previous_date='04' WHERE trade_date='05'")
+    conn.execute("UPDATE etf_daily_shares SET trade_date='04' WHERE trade_date='02'")
+    weekly = read(db, ['158900'])
+    assert weekly['price_day']=='02' and weekly['lag']==2
+    assert weekly['rows'][0]['change'] is None and weekly['rows'][0]['price']==10
     conn.close()
 
 
