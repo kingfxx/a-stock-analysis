@@ -34,3 +34,8 @@
 
 ## 指数分析第二标签
 沿用 indices 页面和路由，新增 active-etfs.js 管理日期、榜单、搜索和展开行，复用主题。indices 路由传入统一名单和数据库，etfs/holdings_reader.py 单事务只读，holdings.py 纯计算，无新增状态、采集或迁移。验证隔离计算与修订、路由冲突、8765 两主题切换与首日空态。
+个股穿透扩展：etfs/active_funds.py 统一简称与采集代码，holdings_reader 读取前日净值，holdings 计算规模和未知项目。active-etfs.js 使用同一响应展开、筛选并弹窗查看基金，验证隔离样本和宿主机双主题。
+在 active-etfs.js 增加点击外部关闭，宿主机验证内外点击及切换股票。
+按基金逐股比较：holdings.py 汇总两日正数交集，reader 解除全名单门槛，active-etfs 主表显示净变化、比例、样本数，展开列出各基金贡献。隔离验证跨零、缺失、抵消及宿主机交互。
+全部持仓分页由 active-etfs.js 在筛选后切片，复用页面和样式，在 8765 核对首尾页、搜索、页容量和十大榜。
+ETF 详细作为第四个视图，由 active-etfs.js 汇总同一响应并复用 openFund，验证搜索、穿透、返回及分页切换。

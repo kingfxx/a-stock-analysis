@@ -17,15 +17,28 @@ __RESEARCH_SIDEBAR__
 <p id="etf-status" role="status"></p>
 <div id="etf-data" hidden>
 <div id="etf-summary"></div>
-<div class="etf-tools"><div id="etf-modes"><button aria-pressed="true">十大重仓股</button><button aria-pressed="false">十大增持股</button><button aria-pressed="false">全部持仓</button></div>
+<div class="etf-tools"><div id="etf-modes"><button aria-pressed="true">十大重仓股</button><button aria-pressed="false">十大增持股</button><button aria-pressed="false">全部持仓</button><button aria-pressed="false">ETF 详细</button></div>
 <input id="etf-search" type="search" aria-label="搜索全部持仓" placeholder="搜索股票名、代码或行业"></div>
 <p id="etf-hint" class="muted"></p>
 <div class="etf-scroll" tabindex="0"><table id="etf-table"></table></div>
-<button id="etf-more" hidden>加载更多</button>
+<template id="etf-pager">
+<div class="etf-pager" hidden>
+<span aria-live="polite"></span>
+<select aria-label="每页持仓数量"><option value="50">50 只 / 页</option><option value="100">100 只 / 页</option></select>
+<button type="button">上一页</button><select aria-label="跳转至持仓页"></select><button type="button">下一页</button>
 </div>
+</template>
+</div>
+<dialog id="etf-dialog" aria-labelledby="etf-title">
+<div class="etf-tools"><h2 id="etf-title"></h2><form method="dialog"><button>关闭</button></form></div>
+<p id="etf-basis" class="muted"></p>
+<div class="etf-tools"><strong id="etf-count"></strong><input type="search" id="etf-filter" placeholder="搜索基金内股票或行业" aria-label="搜索基金内股票或行业"></div>
+<div class="etf-scroll" tabindex="0"><table id="etf-positions"></table></div>
+<p class="muted">按估算市值排序。数量未知的清单证券列在末尾，不计入持仓合计。实际持仓以基金定期报告为准。</p>
+</dialog>
 <details><summary>盘前估算口径与限制</summary>
-<p>清单数量 × 前一交易日基金总份额 ÷ 最小申赎单位，按前收盘价估值。当日涨跌幅取清单日行情。行业取前日行情板块。* 表示部分基金数量未知，仅汇总可估算部分。</p>
-<p>排除现金项、必须现金替代和零数量。仅在相邻交易日全部基金可比时计算股数变化，两日任一日数量未知的股票不参与比较。新进指前日所有清单均未列出。申赎影响按前期单位配置乘份额差计算，剩余变化归入配置影响。送转、停牌和清单调整均可能影响结果。</p></details>
+<p>基金规模按前一交易日单位净值 × 基金总份额估算，占比按单股市值 ÷ 基金规模计算。清单数量 × 前一交易日基金总份额 ÷ 最小申赎单位，按前收盘价估值。当日涨跌幅取清单日行情。行业取前日行情板块。* 表示部分基金数量未知，仅汇总可估算部分。</p>
+<p>排除现金项、必须现金替代和零数量。持股与市值汇总当日可估算的全部基金。可比 / 持有表示参与变化计算的基金数与当日持有基金数。仅汇总相邻交易日均有该股正数量且份额齐备的基金，变化率以这些基金前日合计持股为分母。清单转正、转零或未列均不计变化。无可比基金显示“—”。申赎影响按前期单位配置乘份额差计算，剩余变化归入配置影响。送转、停牌和清单调整均可能影响结果。</p></details>
 <p class="muted">申赎清单换算存在误差，实际持仓以基金定期报告为准。</p>
 </section></div>
 <div id="ix-overview">

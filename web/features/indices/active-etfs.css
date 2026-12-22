@@ -23,10 +23,10 @@
 #etf-summary strong {display:block;font-size:clamp(18px,1.5vw,24px);color:light-dark(var(--light-ink),#edf4f4)}
 #etf-summary div:first-child {border:0;padding-left:0}
 #etf-summary div:first-child strong,#etf-table button:hover,.etf-sheet summary {color:var(--etf-accent)}
-#etf-modes {display:flex;gap:2px}
+#etf-modes {display:flex;flex-wrap:wrap;gap:2px}
 #etf-modes button {padding:7px 12px;font-size:14px;border-radius:6px}
 #etf-modes button[aria-pressed=true],#etf-modes button:hover {background:var(--etf-tint);color:var(--etf-accent);font-weight:bold}
-#etf-search,#etf-date,#etf-more {color:inherit;background:transparent;border:1px solid var(--etf-line);border-radius:6px;padding:8px;font-size:14px}
+#etf-search,#etf-date,.etf-pager :is(button,select) {color:inherit;background:transparent;border:1px solid var(--etf-line);border-radius:6px;padding:8px;font-size:14px}
 #etf-search {width:240px;max-width:100%}
 .etf-scroll {overflow:auto}
 #etf-table {border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}
@@ -37,14 +37,14 @@
 #etf-table small {display:inline-block;margin-left:9px}
 #etf-table button:before {content:'▸';color:var(--etf-accent);margin-right:8px}
 #etf-table button[aria-expanded=true]:before {content:'▾'}
-#etf-table td:nth-child(3) {font-weight:bold;background:linear-gradient(to left,var(--etf-tint) var(--width),transparent 0) right center/100% 65% no-repeat}
-#etf-table tbody tr:nth-child(odd),.etf-sheet summary,#etf-more {cursor:pointer}
+#etf-table td.etf-metric {font-weight:bold;background:linear-gradient(to left,var(--etf-tint) var(--width),transparent 0) right center/100% 65% no-repeat}
+#etf-table tbody tr:nth-child(odd),.etf-sheet summary,.etf-pager button {cursor:pointer}
 #etf-table tbody tr:hover,#etf-table td[colspan] {background:light-dark(var(--light-subtle),#202e35)}
 #etf-table td[colspan] {white-space:normal;padding:14px 24px}
 #etf-table span {display:inline-block;margin:4px 24px 4px 0}
 .etf-up {color:light-dark(var(--light-up),#ff957f)}
 .etf-down {color:light-dark(var(--light-down),#67d6af)}
-.etf-sheet details,#etf-more {margin-top:16px;font-size:14px}
+.etf-sheet details {margin-top:16px;font-size:14px}
 @media(max-width:1050px){#etf-summary {grid-template-columns:repeat(3,1fr)}}
 @media(max-width:640px){
   .etf-sheet {padding:12px}
@@ -60,4 +60,53 @@
     position:sticky;left:0;background:light-dark(var(--light-panel),#1a2227);
     box-shadow:1px 0 var(--etf-line)
   }
+}
+#etf-table .fund-list {margin:8px 0;font-size:14px;color:light-dark(var(--light-ink),#edf4f4)}
+.fund-list>div {display:grid;grid-template-columns:minmax(155px,1.65fr) 72px repeat(4,1fr) 1.25fr;gap:8px;
+  align-items:center;text-align:right;padding:9px 12px;border-bottom:1px solid var(--etf-line)}
+.fund-list>div:first-child {color:var(--etf-muted);font-size:13px}
+.fund-list>div>:first-child,.fund-list>div>:nth-child(2) {text-align:left}
+#etf-table .fund-list button {color:var(--etf-accent);text-decoration:underline;text-underline-offset:3px}
+#etf-table .fund-list button:before {content:none}
+.fund-list>div:not(:first-child):hover,#etf-positions .fund-source {background:var(--etf-tint)}
+#etf-dialog {
+  --surface:light-dark(var(--light-panel),#1a2227);
+  background:var(--surface);color:inherit;width:min(920px,96vw);max-width:96vw;
+  border:1px solid var(--etf-line);border-radius:12px;padding:22px;
+  max-height:92dvh;box-shadow:0 16px 80px #0004
+}
+#etf-dialog::backdrop {background:#071a2580}
+#etf-dialog[open] {display:flex;flex-direction:column;gap:10px}
+#etf-dialog :is(input,button) {color:inherit;font-size:14px;background:var(--surface);border:1px solid var(--etf-line);padding:8px 12px;border-radius:6px}
+#etf-dialog button {cursor:pointer}
+#etf-dialog button:hover {background:var(--etf-tint)}
+#etf-dialog .etf-scroll {max-height:55dvh}
+#etf-positions {border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap;font-size:14px}
+#etf-positions :is(td,th) {padding:9px;text-align:right;border-bottom:1px solid var(--etf-line)}
+#etf-positions th {position:sticky;top:0;background:var(--surface);color:var(--etf-muted)}
+#etf-positions :is(td,th):first-child {text-align:left}
+@media(max-width:700px){
+  #etf-dialog {padding:12px;gap:4px}
+  #etf-title {font-size:16px}
+  #etf-dialog .muted {font-size:12px}
+  #etf-dialog input {width:175px}
+  #etf-table td[colspan] {padding:6px}
+  .fund-list>div {grid-template-columns:160px 75px 95px 100px 105px 85px 120px}
+}
+
+.etf-pager {display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:12px 0;font-size:14px}
+.etf-pager span {margin-right:auto;color:var(--etf-muted)}
+.etf-pager button:disabled {opacity:.45;cursor:default}
+.etf-pager button:enabled:hover {background:var(--etf-tint)}
+@media(max-width:640px){
+  .etf-pager {gap:4px;justify-content:space-between}
+  .etf-pager span {width:100%}
+  .etf-pager :is(button,select) {padding:7px 3px;font-size:12px}
+}
+
+#etf-table.etf-directory tbody tr {cursor:pointer}
+#etf-table.etf-directory button:before {content:'↗'}
+@media(max-width:480px){
+  #etf-modes {display:grid;grid-template-columns:1fr 1fr;width:100%}
+  #etf-search {width:100%}
 }

@@ -8,6 +8,7 @@ from uuid import uuid4
 from stock_analysis.infrastructure.process_coordination import child_lifetime
 from stock_analysis.infrastructure.storage import utc_now
 from stock_analysis.paths import PROJECT_ROOT
+from stock_analysis.domains.etfs.active_funds import NAMES
 
 TASKS = {
     'trading_calendar': dict(name='沪深交易日历',group='全市场',providers=['sina']),
@@ -15,7 +16,7 @@ TASKS = {
     'etf_shares': dict(name='全市场 ETF 每日份额',group='ETF',providers=['sse_fund','szse_fund']),
     'daily_snapshot': dict(name='全市场股票日频快照',group='全市场',providers=['eastmoney']),
 }
-CODES = tuple(prefix+digit+suffix for prefix,suffix in [('5810','0'),('15890','')] for digit in '012356789')
+CODES = tuple(NAMES)
 
 
 def reserve(conn,key,params):
