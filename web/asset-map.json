@@ -31,6 +31,8 @@
   "trend-view.css": "features/financials/trend-view.css",
   "enterprise-trend.js": "features/financials/enterprise-trend.js",
   "index.html": "pages/index.html",
+  "active-etfs.js": "features/indices/active-etfs.js",
+  "active-etfs.css": "features/indices/active-etfs.css",
   "indices.css": "features/indices/indices.css",
   "indices.html": "pages/indices.html",
   "indices.js": "features/indices/indices.js",

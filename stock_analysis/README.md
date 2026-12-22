@@ -79,3 +79,10 @@ SQL、提示词、JS 解码器、字段定义、证书和 OCR 脚本为业务资
 迁移阶段、完整文件映射和已知测试基线见 [计划](../docs/plans/done/20261025_代码目录结构整理/PLAN.md) 与 [验收](../docs/plans/done/20261025_代码目录结构整理/ACCEPTANCE.md)。
 
 HTTP 与来源职责进一步拆分见 [本轮映射](../docs/plans/done/20261026_HTTP与来源职责拆分/MIGRATION_MAP.md) 与 [验收](../docs/plans/done/20261026_HTTP与来源职责拆分/ACCEPTANCE.md)。
+
+### 日频采集
+collection/daily_process.py 登记三个独立任务及子进程生命周期，collection/daily_worker.py 负责领取、交易日范围、取消和分段执行。domains/etfs/daily_sources.py 负责清单与份额来源，daily_parsers.py 和 daily_storage.py 分别负责解析和事实修订。股票日频沿用 domains/market/market_trade_snapshot.py。日历和采集配置仍归各自原模块。
+
+domains/indices/calendar_refresh.py 负责交易日历增量检查窗口判断，复用指数新浪日历下载及市场日历发布，由统一管理中的 trading_calendar 日历日任务触发。
+
+指数分析的「主动 ETF 持仓追踪」由 http/routes/indices.py 传入采集名单，domains/etfs/holdings_reader.py 只读相邻清单和前交易日数据，holdings.py 计算估算持仓及变化拆分。前端位于 web/features/indices/active-etfs.js 和同名样式表。

@@ -10,6 +10,8 @@ from stock_analysis.domains.indices.index_repository import read_indices
 from stock_analysis.domains.indices.index_read_service import IndexReadService
 from stock_analysis.domains.market import market_congestion
 from stock_analysis.collection.collection import read_source
+from stock_analysis.collection.daily_process import CODES
+from stock_analysis.domains.etfs import holdings_reader
 from stock_analysis import application as app
 
 
@@ -27,6 +29,13 @@ class IndicesRoutes:
         return False
 
     def _get_indices_catalog(self, parsed):
+        if parsed.path == '/api/indices/active-etfs':
+            try:
+                day = parse_qs(parsed.query).get('date', [None])[0]
+                self._ai_reply(holdings_reader.read(Database(app.settings.DATABASE_PATH), CODES, day))
+            except (ValueError, OSError, StorageError, sqlite3.DatabaseError) as exc:
+                self._ai_reply({'error': str(exc)}, 400)
+            return True
         if parsed.path in {'/api/indices/catalog','/api/indices/status','/api/indices/chart','/api/indices/price','/api/indices/crowding','/api/indices/industry-crowding','/api/indices/equity-bond-spread'}:
             try:
                 with app._SERVICE_LOCK:

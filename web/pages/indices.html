@@ -2,11 +2,33 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>指数分析</title><link rel="stylesheet" href="/indices.css"><link rel="stylesheet" href="/financial-statements.css"><link rel="stylesheet" href="/research-layout.css?v=20261017-shared-sidebar-v1"><link rel="stylesheet" href="/vendor/notes/codemirror.css"><link rel="stylesheet" href="/investment-notes.css">  <link rel="stylesheet" href="/research-theme.css">
   <script src="/research-theme.js"></script>
-</head>
+<link rel="stylesheet" href="/active-etfs.css"></head>
 <body><main class="shell">
 __RESEARCH_SIDEBAR__
 <div class="workspace-content">
-<header><div><h1>指数分析</h1><p>宽基、申万行业与红利策略；不同来源和统计口径分别展示。</p></div></header>
+<header><div><h1>指数分析</h1><p>宽基、申万行业、红利策略与主动 ETF</p></div></header>
+<nav class="ix-tabs" aria-label="指数分析视图">
+<button aria-pressed="true" aria-controls="ix-overview">指数估值与拥挤度</button>
+<button aria-pressed="false" aria-controls="ix-etfs">主动 ETF 持仓追踪</button>
+</nav>
+<div id="ix-etfs" hidden>
+<section class="etf-sheet">
+<div class="etf-tools"><h2>主动 ETF 持仓追踪</h2><label>清单日期 <select id="etf-date"></select></label></div>
+<p id="etf-status" role="status"></p>
+<div id="etf-data" hidden>
+<div id="etf-summary"></div>
+<div class="etf-tools"><div id="etf-modes"><button aria-pressed="true">十大重仓股</button><button aria-pressed="false">十大增持股</button><button aria-pressed="false">全部持仓</button></div>
+<input id="etf-search" type="search" aria-label="搜索全部持仓" placeholder="搜索股票名、代码或行业"></div>
+<p id="etf-hint" class="muted"></p>
+<div class="etf-scroll" tabindex="0"><table id="etf-table"></table></div>
+<button id="etf-more" hidden>加载更多</button>
+</div>
+<details><summary>盘前估算口径与限制</summary>
+<p>清单数量 × 前一交易日基金总份额 ÷ 最小申赎单位，按前收盘价估值。当日涨跌幅取清单日行情。行业取前日行情板块。* 表示部分基金数量未知，仅汇总可估算部分。</p>
+<p>排除现金项、必须现金替代和零数量。仅在相邻交易日全部基金可比时计算股数变化，两日任一日数量未知的股票不参与比较。新进指前日所有清单均未列出。申赎影响按前期单位配置乘份额差计算，剩余变化归入配置影响。送转、停牌和清单调整均可能影响结果。</p></details>
+<p class="muted">申赎清单换算存在误差，实际持仓以基金定期报告为准。</p>
+</section></div>
+<div id="ix-overview">
 <p id="catalog-error" class="note" role="status" aria-live="polite" hidden></p>
 <section id="valuation-panel" class="valuation-panel" aria-label="指数估值与分位">
 <div class="panel-head"><h2>估值与分位</h2><p class="muted">指数估值、拥挤度与股债利差走势 · 所选区间历史分布与当前历史位置</p>
@@ -63,4 +85,4 @@ __RESEARCH_SIDEBAR__
 <div class="congestion-footer"><details class="congestion-settings"><summary>采集状态</summary><p id="congestion-status" role="status" aria-live="polite"></p><p id="congestion-check" class="muted"></p><p id="congestion-schedule" class="muted"></p><a href="/?tab=maintenance">前往采集管理</a></details>
 <details id="congestion-explanation"><summary>说明与近期数据</summary><p class="muted">统计按所选范围内每个有效交易日取一个样本，包含有效零值；缺值不补。分位为低于当前值的日样本占比；基准为20%/50%/80%线性插值分位，或均值±总体标准差。判断始终按历史分位；图表缩放和展示频率不改变统计。</p><p id="congestion-coverage"></p><p id="congestion-points" class="muted"></p><p id="congestion-amount-note" class="muted" hidden></p><p id="congestion-gaps"></p><p id="congestion-conflicts"></p><p class="muted">图中按日期展示拥挤度，重叠日期优先使用网页表格的有效值；底层仍独立保存 API、网页和自算来源及修订。自算值仅填空，原始缺值保留；未补齐日期不连线。周／月按每周期最后一个已记录日期取当日值，缺值留空，不用前日值代替；指数只有月频时保留实际观察日，在对应周期按同日比较。网页日更仅保留请求记录，无响应文件。</p><div class="scroll"><table><thead><tr><th>日期</th><th>拥挤度</th><th>来源收盘价</th><th>前5%成交额（亿元）</th><th>全A成交额（亿元）</th></tr></thead><tbody id="congestion-recent"></tbody></table></div></details>
 </div></section>
-<section id="notes-panel" hidden></section></div></main><script src="/datetime.js"></script><script src="/plotly.min.js"></script><script src="/stock-picker-valuation.js"></script><script src="/stock-picker.js"></script><script src="/congestion.js"></script><script src="/vendor/notes/codemirror.js"></script><script src="/vendor/notes/markdown-mode.js"></script><script src="/vendor/notes/markdown-it.js"></script><script src="/vendor/notes/footnote.js"></script><script src="/vendor/notes/purify.js"></script><script src="/investment-notes.js"></script><script src="/indices.js"></script></body></html>
+</div><section id="notes-panel" hidden></section></div></main><script src="/datetime.js"></script><script src="/plotly.min.js"></script><script src="/stock-picker-valuation.js"></script><script src="/stock-picker.js"></script><script src="/congestion.js"></script><script src="/vendor/notes/codemirror.js"></script><script src="/vendor/notes/markdown-mode.js"></script><script src="/vendor/notes/markdown-it.js"></script><script src="/vendor/notes/footnote.js"></script><script src="/vendor/notes/purify.js"></script><script src="/investment-notes.js"></script><script src="/indices.js"></script><script src="/active-etfs.js"></script></body></html>

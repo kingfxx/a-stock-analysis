@@ -24,7 +24,7 @@ class PagesRoutes:
         return False
 
     def _get_indices_page(self, parsed):
-        if parsed.path in {'/indices','/indices.js','/indices.css','/congestion.js'}:
+        if parsed.path in {'/indices','/indices.js','/indices.css','/active-etfs.js','/active-etfs.css','/congestion.js'}:
             name='indices.html' if parsed.path=='/indices' else parsed.path.lstrip('/')
             if parsed.path == '/indices':
                 body=(asset_path(name)).read_text(encoding='utf-8').replace('__RESEARCH_SIDEBAR__',rendering.research_sidebar('indices')).encode('utf-8')
