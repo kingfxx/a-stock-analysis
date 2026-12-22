@@ -135,7 +135,9 @@ class MaintenanceRoutes:
     def _get_maintenance_collections(self, parsed):
         if parsed.path=='/api/maintenance/collections':
             try:
-                self._ai_reply(app.collection_management().read())
+                management = app.collection_management()
+                self._ai_reply(management.read() if self.headers.get('X-Collection-Compact')=='1'
+                               else management.read(compact=False))
             except (ValueError,TypeError,OSError,StorageError,sqlite3.DatabaseError) as exc:
                 self._ai_reply({'error':str(exc)},400)
             return True

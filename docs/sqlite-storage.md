@@ -651,3 +651,13 @@ collection_schedules的schedule_id为规则主键，task_key为可重复模块�
 证券主表 `instruments` 支持沪深六位和港股五位文本代码。迁移保留原 ID、分组和历史引用。行情、财务、估值、公告、主营与分红共用原事实表，各自按证券、真实来源和口径隔离。分红表增加宣派及支付的可空币种、金额和派付日。主营版本增加列报币种并按来源约束证券、批次和来源请求。
 
 `stock_fact_revisions` 保存港股日线、财务报表、分红和估值的旧业务值，发生确认变更时与新事实短事务发布。键按原同步运行及原事实记录键保留，`obtained_at` 为旧事实取得时间，`archived_at` 为旧版本保存时间。维护页分类为「个股数据」，以真实取得和归档时间统计，空表无更新时间。公告、主营和前复权行情沿用其已有版本链。
+
+## v66 ETF 份额与申赎清单
+
+| 表 | 事实及粒度 | 更新时间 |
+|---|---|---|
+| etf_pcf_snapshots | 交易所、代码、清单日、来源、定义和修订。前交易日、最小申赎单位（份）、净值及现金字段，金额以十进制文本保存 | updated_at |
+| etf_pcf_components | 父清单和原始行号，市场原码、证券、整数数量、现金项目和替代参数。保留零值，现金替代不能当作实际清仓 | 父清单 updated_at |
+| etf_daily_shares | 市场、代码、份额统计日、序列和修订。total_shares 为份，original_unit、precision_shares 标记原单位和换算粒度 | updated_at |
+
+清单头和份额通过 (source_id,batch_id) 关联公共来源。沪市 sh_list 和深市 sz_history 为万份换算值，深市 sz_list 为整份；同日不同序列不可相加。修订按同一事实键最大 revision 读取。原文另存 collection_sources，备份 SQLite 不含原文。股票日频复用 market_trade_snapshot 的 em-valueanalysis-v1。估算持仓和排行不落库。详见[采集管理](collection-management.md)。

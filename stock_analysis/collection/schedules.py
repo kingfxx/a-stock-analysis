@@ -4,6 +4,18 @@ from uuid import uuid4
 from stock_analysis.infrastructure.storage import utc_now
 
 
+from stock_analysis.collection.collection_schedule import ZONE
+
+
+def allows_slot(conn, schedule, slot, now):
+    """Only claim today's mainland trading slot, never catch up yesterday's."""
+    if schedule['rule'].get('daily_mode') != 'trading':
+        return True
+    return slot == now.astimezone(ZONE).date().isoformat() and conn.execute(
+        'SELECT 1 FROM market_trading_calendar WHERE trade_date=?', (slot,)
+    ).fetchone() is not None
+
+
 def read(conn, task_key):
     result = []
     for row in conn.execute('SELECT * FROM collection_schedules WHERE task_key=? AND deleted=0 ORDER BY schedule_id', (task_key,)):

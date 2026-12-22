@@ -37,7 +37,8 @@ def test_read_and_save_preserve_existing_profiles_and_shared_state(management):
     db = management.db
     before = management.read()
     index = next(t for t in before['tasks'] if t['task_key'] == 'indices')
-    assert [r['current']['interval'] for r in index['rate_limits']] == [2, 3, 2]
+    assert [(r['provider'],r['current']['interval']) for r in index['rate_limits']] == [
+        ('csindex',2),('legu',3),('sws',2),('sina',2)]
     with db.connection() as conn:
         assert conn.execute('SELECT count(*) FROM collection_rate_limits').fetchone()[0] == 0
     collector = RequestCollector(db); state = collector.state('legu')
@@ -57,7 +58,8 @@ def test_read_and_save_preserve_existing_profiles_and_shared_state(management):
 def test_running_guard_and_provider_caps(management):
     for task, provider in [('indices','legu'),('sovereign_yields','eastmoney'),('trade_snapshot','eastmoney')]:
         with pytest.raises(ValueError): management.configure_rate(task, provider, settings(max_concurrency=2))
-    with pytest.raises(ValueError): management.configure_rate('indices', 'sina', settings())
+    with pytest.raises(ValueError): management.configure_rate('indices', 'sina', settings(max_concurrency=2))
+    with pytest.raises(ValueError): management.configure_rate('indices', 'sse_fund', settings())
     with pytest.raises(ValueError): management.configure_rate('shipping_image_review', 'mot', settings())
     operation(management.db, status='running')
     with pytest.raises(ValueError, match='运行'): management.configure_rate('indices', 'csindex', settings())

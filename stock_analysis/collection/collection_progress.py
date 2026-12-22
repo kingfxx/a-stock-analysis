@@ -25,6 +25,7 @@ LABELS = {
     'market.financial.cashflow': '现金流量表', 'market.financial.performance': '业绩指标',
     'market.trade_snapshot': '交易快照', 'bond_zh_us_rate': '国债收益率',
     'portfolio.historical_closes': '持仓历史未复权收盘价',
+    'etf.pcf': 'ETF 申赎清单', 'etf.shares': 'ETF 份额', 'etf.shares.history':'深市历史份额',
     'etf.prices': 'ETF 历史行情', 'etf.dividends': 'ETF 历史分红', 'etf.dividends.official': 'ETF 正式分红公告',
     'etf.dividends.audit': 'ETF 累计分红核对',
     'market.legu.congestion': '拥挤度 API', 'market.legu.congestion.page': '拥挤度页面',

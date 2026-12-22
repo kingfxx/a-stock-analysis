@@ -269,3 +269,18 @@ def test_manual_stock_schedule_progress(service,monkeypatch):
     run=stocks['rules'][0]['history'][0]
     assert run['operation_ref']==ref and run['trigger_type']=='manual'
     assert run['result']['work_progress']['total']==1
+
+
+def test_exchange_day_group_schedule(service,monkeypatch):
+    identity=group(service,'交易日',['601919'])
+    command=dict(enabled=True,local_time='09:15',rule=dict(frequency='daily',daily_mode='trading'),
+                 params=dict(group_id=identity,datasets=['financing'],mode='incremental'))
+    collection_schedules.configure(service.db,command)
+    with service.db.connection(write=True) as conn:
+        conn.execute("UPDATE collection_schedules SET updated_at='2026-01-01T00:00:00+00:00'")
+        conn.execute("INSERT INTO market_trading_calendar VALUES('2026-12-21'),('2026-12-23')")
+    calls=[]
+    monkeypatch.setattr(service,'collect',lambda code,dataset,mode,*args:calls.append((code,dataset,mode)))
+    for day,hour in [(22,10),(23,8),(23,10),(23,11),(24,12)]:
+        collection_schedules.tick(service,datetime(2026,12,day,hour,tzinfo=timezone(timedelta(hours=8))),lambda:False)
+        assert len(calls)==int(day>23 or day==23 and hour>=10)

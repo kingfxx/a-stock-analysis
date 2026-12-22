@@ -13,7 +13,7 @@ from stock_analysis.collection.collection import encoded
 from stock_analysis.collection.collection_schedule import latest_daily_date, latest_financial_season_date
 from stock_analysis.collection.collection_progress import attach_data_counts
 from stock_analysis.infrastructure.storage import utc_now
-from stock_analysis.collection import schedules as schedule_store
+from stock_analysis.collection import schedules as schedule_store, daily_process
 from stock_analysis.domains.portfolio import history_collection
 from stock_analysis.domains.etfs import collection as etf_collection
 
@@ -21,6 +21,7 @@ ZONE = market_congestion.ZONE
 TASKS = {
     history_collection.TASK_KEY: dict(name='清仓股票未复权日线补采', group='持仓分析', providers=['tencent'],
         modes=['incremental'], manual_only=True, no_file=True, fixed_pacing=True),
+    **{key:dict(spec,modes=['incremental','review']) for key,spec in daily_process.TASKS.items()},
     'stocks': dict(name='个股采集', group='个股', providers=['sina','eastmoney','tencent','baidu','cninfo','hkexnews','stockanalysis'], modes=['incremental','full','resume']),
     etf_collection.TASK_KEY: dict(name='ETF 采集', group='ETF', providers=['sina','eastmoney','tencent','sse_fund','szse_fund','cninfo'],
         modes=['incremental','full','resume'],datasets=etf_collection.DATASETS),
@@ -64,7 +65,17 @@ def validate_params(key, params, *, scheduled=False):
         return result
     if not isinstance(params, dict):
         raise ValueError('任务参数须为对象')
-    allowed = {'mode'} if spec.get('no_file') else {'mode','file'} if spec.get('manual_only') else {'mode', 'target'} if 'action' in spec else {'mode', 'providers', 'start', 'end'} if key == 'indices' else {'mode','start','end'} if key == 'shipping_monthly' else {'mode'}
+    allowed = {'mode'} if spec.get('no_file') else {'mode','file'} if spec.get('manual_only') else {'mode', 'target'} if 'action' in spec else {'mode', 'providers', 'start', 'end'} if key == 'indices' else {'mode','start','end'} if key == 'shipping_monthly' or key in daily_process.TASKS else {'mode'}
+    if key=='trading_calendar':
+        allowed = {'mode'}
+    if key=='etf_shares':
+        allowed = allowed | {'sz_codes'}
+        if 'sz_codes' in params:
+            codes = params['sz_codes']
+            if (scheduled or not isinstance(codes,list) or not 1<=len(codes)<=100
+                    or any(not isinstance(code,str) or not re.fullmatch(r'15[0-9]{4}',code) for code in codes)
+                    or len(set(codes))!=len(codes) or 'start' not in params or 'end' not in params):
+                raise ValueError('深市历史份额须手动指定起止日和 1 至 100 个不重复的深市 ETF 代码')
     if set(params) - allowed:
         raise ValueError('任务参数不在白名单中')
     params = dict(params)
@@ -78,7 +89,7 @@ def validate_params(key, params, *, scheduled=False):
     if 'action' in spec:
         from stock_analysis.domains.industries.industry_updates import validate_request
         validate_request(spec['action'], params.get('target'), mode == 'review')
-    if key == 'shipping_monthly':
+    if key == 'shipping_monthly' or key in daily_process.TASKS:
         for boundary in ('start','end'):
             if boundary in params and (not isinstance(params[boundary],str) or index_collection.day(params[boundary]) != params[boundary]):
                 raise ValueError('范围须为YYYY-MM-DD')
@@ -110,7 +121,8 @@ def validate_rule(rule):
     rule['frequency'] = frequency
     if frequency != 'daily' and 'daily_mode' in rule or frequency != 'weekly' and 'weekdays' in rule:
         raise ValueError('规则字段与频率不匹配')
-    if frequency == 'daily' and rule.get('daily_mode', 'calendar') not in ('calendar', 'weekdays'):
+    modes = ('calendar','weekdays','trading')
+    if frequency == 'daily' and rule.get('daily_mode', 'calendar') not in modes:
         raise ValueError('每日模式无效')
     if frequency not in ('daily', 'weekly', 'monthly', 'financial_season'):
         raise ValueError('仅支持日、周、月、财报季规则')
@@ -171,9 +183,15 @@ def due_slot(schedule, now):
     return day.isoformat()
 
 
-def next_check(schedule, now):
+def next_check(schedule, now, conn=None):
     if not schedule['enabled']:
         return None
+    if schedule['rule'].get('daily_mode')=='trading':
+        local = now.astimezone(ZONE)
+        start = local.date() + timedelta(days=int(local.strftime('%H:%M') >= schedule['local_time']))
+        day = conn.execute('SELECT min(trade_date) FROM market_trading_calendar WHERE trade_date>=?',
+                           (start.isoformat(),)).fetchone()[0]
+        return datetime.fromisoformat(day+'T'+schedule['local_time']).replace(tzinfo=ZONE).isoformat() if day else None
     # Bounded local calendar search, including month-end and publication windows.
     for offset in range(370):
         day = now.astimezone(ZONE).date() + timedelta(days=offset)
@@ -198,7 +216,7 @@ class CollectionManagement:
         result={}
         for key in TASKS:
             rules=schedule_store.read(conn,key)
-            default=dict(enabled=False,local_time='18:00',timezone='Asia/Shanghai',updated_at=None,rule={'frequency':'daily'},params={'mode':'incremental'})
+            default=dict(enabled=False,local_time='07:30' if key=='trading_calendar' else '18:00',timezone='Asia/Shanghai',updated_at=None,rule={'frequency':'daily'},params={'mode':'incremental'})
             result[key]=next((r for r in rules if r['schedule_id']==key),rules[0] if rules else default)
         return result
 
@@ -230,8 +248,11 @@ class CollectionManagement:
             if type(current['enabled']) is not bool or not isinstance(current['local_time'],str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',current['local_time']):
                 raise ValueError('请指定布尔开关和北京时间HH:MM')
             current['rule']=validate_rule(current['rule'])
-            if key == etf_collection.TASK_KEY and current['rule']['frequency']=='financial_season':
-                raise ValueError('ETF 自动检查仅支持日、周、月')
+            if key=='trading_calendar' and (current['rule']['frequency']!='daily' or
+                    current['rule'].get('daily_mode','calendar')!='calendar'):
+                raise ValueError('交易日历更新须按日历日运行，不能依赖交易日历本身')
+            if (key == etf_collection.TASK_KEY or key in daily_process.TASKS) and current['rule']['frequency']=='financial_season':
+                raise ValueError('此任务自动检查仅支持日、周、月')
             if 'window' in current['rule'] and 'action' not in spec:
                 raise ValueError('发布窗口仅适用于指定报告期／季度目标')
             if current['enabled'] or 'params' in command:
@@ -245,6 +266,8 @@ class CollectionManagement:
 
     def reserve(self, conn, key, params, *, scheduled=False, now=None):
         spec = task(key)
+        if key in daily_process.TASKS:
+            return daily_process.reserve(conn,key,params)
         if key == etf_collection.TASK_KEY:
             return etf_collection.reserve(conn,params,scheduled=scheduled,now=now)
         if key == 'stocks':
@@ -273,6 +296,8 @@ class CollectionManagement:
         try:
             if key == 'stocks':
                 self.stocks.run(ref)
+            elif key in daily_process.TASKS:
+                daily_process.run(self.db,ref)
             elif key == etf_collection.TASK_KEY:
                 etf_collection.run(self.db,ref)
             elif key == history_collection.TASK_KEY:
@@ -347,7 +372,7 @@ class CollectionManagement:
         with self.db.connection(write=True) as conn:
             return save(conn, key, provider, settings)
 
-    def read(self):
+    def read(self, *, compact=True):
         from stock_analysis.collection.collection_rate_limits import describe
         now = datetime.now(ZONE)
         items = []
@@ -383,24 +408,37 @@ class CollectionManagement:
                 schedule = dict(schedules[key])
                 rules=schedule_store.read(conn,key)
                 schedule['enabled']=any(r['enabled'] for r in rules)
-                schedule['next_check']=min((value for r in rules if (value:=next_check(r,now))),default=None)
+                schedule['next_check']=min((value for r in rules if (value:=next_check(r,now,conn))),default=None)
                 coverage_states={r[0] for r in conn.execute('SELECT DISTINCT coverage_status FROM collection_batches WHERE operation_id=?',
                     (latest['operation_ref'],))} if latest else set()
                 coverage=('complete' if coverage_states=={'complete'} else 'empty' if coverage_states=={'empty'}
                     else 'partial' if 'partial' in coverage_states else 'unknown')
                 if key == etf_collection.TASK_KEY and coverage_states == {'empty','complete'}:
                     coverage = 'complete'
-                items.append(dict(task_key=key,rules=[dict(r,next_check=next_check(r,now)) for r in schedule_store.read(conn,key)], **spec, supports_cancel='action' not in spec,
+                items.append(dict(task_key=key,rules=[dict(r,next_check=next_check(r,now,conn)) for r in schedule_store.read(conn,key)], **spec, supports_cancel='action' not in spec,
                     rate_limits=[] if spec.get('manual_only') or spec.get('fixed_pacing') else describe(conn,key,spec['providers']),
                     schedule=schedule, running=bool(conn.execute("SELECT 1 FROM collection_operations WHERE task_key=? AND status='running' LIMIT 1",(key,)).fetchone()),
                     last_check=source[0] if source else None,
                     last_success=next((r['finished_at'] for r in rows if r['status'] == 'complete'), None),
                     history=rows, batches=batches, cooldowns=cooling, slots=slots,
-                    coverage=coverage,
-                    coverage_note='仅最近运行的分段诊断；全历史及逐字段覆盖未知'))
+                    coverage=coverage))
             from stock_analysis.collection.schedule_overview import attach_history
             attach_history(conn, items, RESULT_SUMMARY)
-        return dict(tasks=items, generated_at=utc_now())
+        if not compact:
+            for item in items:
+                item.setdefault('coverage_note','仅最近运行的分段诊断；全历史及逐字段覆盖未知')
+            return dict(tasks=items,generated_at=utc_now())
+        # Presets repeat across providers on every poll. Send each distinct template once.
+        presets = []
+        for item in items:
+            for rate in item.get('rate_limits',[]):
+                for field in ('default','faster'):
+                    preset = rate.get(field)
+                    if preset is not None:
+                        if preset not in presets:
+                            presets.append(preset)
+                        rate[field] = presets.index(preset)
+        return dict(tasks=items, rate_presets=presets, generated_at=utc_now())
 
     def detail(self, key, ref, before_batch_id=None):
         spec = task(key)
@@ -434,6 +472,10 @@ class CollectionManagement:
             self.stocks.recover()
         with self.db.connection(write=True) as conn:
             recovered_at = utc_now()
+            conn.execute("""UPDATE collection_batches SET status='failed',finished_at=?,error='日频任务中断'
+                WHERE status='running' AND operation_id LIKE 'daily:%'""",(recovered_at,))
+            conn.execute("""UPDATE collection_operations SET status='failed',finished_at=?,error='日频任务中断'
+                WHERE status='running' AND operation_id LIKE 'daily:%'""",(recovered_at,))
             # These manual refresh batches have no parent operation to recover them.
             conn.execute(
                 "UPDATE collection_batches SET status='failed', finished_at=?, "
@@ -491,6 +533,8 @@ class CollectionManagement:
             if schedule['updated_at'] and scheduled_at < datetime.fromisoformat(schedule['updated_at']):
                 continue  # Saving/enabling starts with the next future slot, never an old backlog.
             with self.db.connection(write=True) as conn:
+                if not schedule_store.allows_slot(conn,schedule,slot,now):
+                    continue
                 # Recheck under the same transaction as domain reservation.
                 current = next((r for r in schedule_store.read(conn,key) if r['schedule_id']==schedule_id),None)
                 if stopped() or not current or not current['enabled'] or current != schedule:
@@ -505,7 +549,7 @@ class CollectionManagement:
                 providers = [etf_collection.SCHEDULED_PROVIDERS[item] for item in params['datasets']] if is_etf else TASKS[key]['providers']
                 states = conn.execute('SELECT cooldown_until FROM collection_provider_state WHERE source_system IN (' + ','.join('?' for _ in providers) + ')', providers).fetchall()
                 blocked = sum(bool(r[0] and datetime.fromisoformat(r[0]) > now) for r in states)
-                cooling = blocked == len(providers) if is_etf else bool(blocked)
+                cooling = blocked == len(providers) if is_etf or key in daily_process.TASKS else bool(blocked)
                 skip_reason=None
                 if key=='market_congestion':
                     if not market_congestion.initialized(conn):
@@ -603,7 +647,7 @@ class Scheduler:
             self.management.stocks.cancel()
         with self.management.db.connection(write=True) as conn:
             conn.execute("UPDATE collection_operations SET cancel_requested=1 WHERE status='running' AND (operation_id IN "
-                         "(SELECT operation_ref FROM collection_schedule_slots WHERE status='running') OR trigger_type='scheduled')")
+                         "(SELECT operation_ref FROM collection_schedule_slots WHERE status='running') OR trigger_type='scheduled' OR operation_id LIKE 'daily:%')")
         self.thread.join(timeout=90)
         if self.thread.is_alive():
             raise RuntimeError('统一采集尚未停止，不能关闭数据库')
@@ -614,7 +658,7 @@ class Scheduler:
             deadline = time.monotonic() + 60
             while True:
                 with self.management.db.connection() as conn:
-                    active = conn.execute("SELECT 1 FROM collection_operations WHERE task_key='stocks' AND status='running' LIMIT 1").fetchone()
+                    active = conn.execute("SELECT 1 FROM collection_operations WHERE (task_key='stocks' OR operation_id LIKE 'daily:%') AND status='running' LIMIT 1").fetchone()
                 if not active and not self.management.stocks.workers_active():
                     break
                 if time.monotonic() >= deadline:

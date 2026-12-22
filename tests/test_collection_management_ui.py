@@ -31,8 +31,8 @@ def live(tmp_path,monkeypatch):
     root=Path(__file__).resolve().parents[1]
     state={'storage':0,'collections':0,'running':False}
     original_read=CollectionManagement.read
-    def read(self):
-        result=original_read(self)
+    def read(self, **options):
+        result=original_read(self, **options)
         if state['running']:next(t for t in result['tasks'] if t['task_key']=='market_financial')['running']=True
         return result
     monkeypatch.setattr(CollectionManagement,'read',read)
@@ -173,7 +173,8 @@ def test_browser_rate_templates_custom_save_polling_and_guards(live):
             card=page.locator('[data-task="indices"]')
             expect(card.locator('[data-task-rates]')).not_to_have_attribute('open','')
             card.locator('[data-task-rates] > summary').click()
-            forms=card.locator('[data-task-rate-form]'); expect(forms).to_have_count(3)
+            forms=card.locator('[data-task-rate-form]'); expect(forms).to_have_count(4)
+            expect(card.locator('[data-rate-provider="sina"] input[name=interval]')).to_have_value('2')
             form=card.locator('[data-rate-provider="legu"]')
             expect(form.locator('input[name=interval]')).to_have_value('3')
             form.locator('[data-rate-preset]').select_option('default')
@@ -678,7 +679,10 @@ def test_financial_season_available_everywhere_and_roundtrips_without_collection
             forms=page.locator('[data-task-schedule]')
             expect(forms).to_have_count(len([task for task in TASKS.values() if not task.get('manual_only')]))
             for form in forms.all():
-                expect(form.locator('[name=frequency] option[value=financial_season]')).to_have_count(1)
+                task_key = form.locator('xpath=ancestor::*[@data-task][1]').get_attribute('data-task')
+                expect(form.locator('[name=daily_mode] option[value=trading]')).to_have_count(0 if task_key=='trading_calendar' else 1)
+                daily_only = task_key in {'trading_calendar','etfs','etf_pcf','etf_shares','daily_snapshot'}
+                expect(form.locator('[name=frequency] option[value=financial_season]')).to_have_count(0 if daily_only else 1)
             for task in ('indices','stocks'):
                 card=page.locator(f'[data-task="{task}"]');form=card.locator('[data-task-schedule]')
                 form.locator('..').locator(':scope > summary').click()

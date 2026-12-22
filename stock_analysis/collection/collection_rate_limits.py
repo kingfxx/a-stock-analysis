@@ -41,7 +41,7 @@ def baseline(key, provider):
     from stock_analysis.collection.collection import PacingPolicy, pacing_policy
     base = PacingPolicy(max_attempts=1 if key == 'market_congestion' else 3)
     return pacing_policy(provider, base, index_parallel=key == 'indices',
-                         industry_profile={'market_financial': 'financial', 'trade_snapshot': 'snapshot'}.get(key))
+                         industry_profile={'market_financial': 'financial', 'trade_snapshot': 'snapshot', 'daily_snapshot':'snapshot'}.get(key))
 
 
 def describe(conn, key, providers):
@@ -92,6 +92,8 @@ def task_for_batch(conn, batch_id, provider):
     row = conn.execute('SELECT task_key,scope_json FROM collection_operations WHERE operation_id=?', (operation,)).fetchone()
     if not row:
         return None  # Unregistered CLI backfills retain their existing strategy.
+    if row['task_key'] in ('etf_shares','etf_pcf','daily_snapshot','trading_calendar') and batch['source_system']==provider:
+        return row['task_key']
     if batch['domain'] == 'etf':
         return 'etfs' if row['task_key'] == 'etfs' and batch['source_system'] == provider else None
     if batch['dataset'].startswith('bond_zh_us_rate') and provider == 'eastmoney':

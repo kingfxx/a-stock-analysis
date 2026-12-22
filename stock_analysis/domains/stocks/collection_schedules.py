@@ -23,7 +23,7 @@ def read_rules(conn):
         rule['group_name'] = group[0] if group else '分组已删除'
         if not group:
             rule['enabled'] = False
-        rule['next_check'] = next_check(rule, datetime.now(ZONE))
+        rule['next_check'] = next_check(rule, datetime.now(ZONE), conn)
         result.append(rule)
     return result
 
@@ -91,6 +91,8 @@ def tick(service, now, stopped):
         if scheduled_at < datetime.fromisoformat(rule['updated_at']):
             continue
         with db.connection(write=True) as conn:
+            if not schedules.allows_slot(conn,rule,slot,now):
+                continue
             current = next((r for r in read_rules(conn) if r['task_key'] == key), None)
             if not current or any(current[k] != rule[k] for k in ('enabled','updated_at','rule','params','local_time')) or not current['enabled'] or stopped():
                 continue

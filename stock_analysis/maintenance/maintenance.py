@@ -53,6 +53,9 @@ DESCRIPTIONS={
  'portfolio_snapshot_positions':('持仓分析','各版持仓快照的证券数量、成本、市值和盈亏'),
  'portfolio_ledger_entries':('持仓分析','券商历史成交、银证转账和其他业务事件、导入来源及重复关联'),
  'portfolio_historical_closes':('持仓分析','清仓股票人民币未复权日收盘价、修订与腾讯来源页引用'),
+ 'etf_pcf_snapshots':('ETF','ETF 申赎清单及生效日修订'),
+ 'etf_pcf_components':('ETF','ETF 篮子证券与现金替代明细'),
+ 'etf_daily_shares':('ETF','沪深 ETF 每日总份额与来源精度'),
  'etf_daily_prices':('ETF','ETF 未复权日行情、成交额及来源扩展字段'),
  'etf_cash_dividend_events':('ETF','ETF 逐笔现金分红、发放日及来源版本'),
  'collection_operations':('运行与配置','公共采集整次启动、范围、状态和简短结果；保留行业数字运行身份'),
@@ -146,6 +149,7 @@ DESCRIPTIONS={
 TIME_COLUMNS=('updated_at','obtained_at','archived_at','checked_at','completed_at','finished_at','started_at','validated_at',
               'captured_at','imported_at','applied_at','viewed_at','created_at','unfollowed_at','written_at')
 PARENT_TIMES={
+ 'etf_pcf_components':('etf_pcf_snapshots','snapshot_id','id','updated_at'),
  'portfolio_snapshot_positions':('portfolio_snapshots','snapshot_id','id','imported_at'),
  'business_segment_items':('business_segment_versions','version_id','id','obtained_at'),
  'stock_unfollowed_groups':('stock_unfollowed','instrument_id','instrument_id','unfollowed_at'),

@@ -68,3 +68,56 @@ assert len(days) == 1100 and source == int(sys.argv[2])
 assert modules.isdisjoint(sys.modules)
 '''
     subprocess.run([sys.executable, '-B', '-c', probe, str(restored), str(source)], check=True)
+
+
+def test_calendar_renewal_before_and_after_year_end(tmp_path,monkeypatch):
+    from stock_analysis.domains.indices import calendar_refresh
+    db=Database(tmp_path/'renew.db')
+    db.initialize()
+    last=date(2026,12,31)
+    old={(last-timedelta(days=n)).isoformat() for n in range(1100)}
+    publish_calendar(db,old,archive(db,'2026-11-01T00:00:00+00:00'))
+    attempts=[]
+    class Collector:
+        def __init__(self,db,ref,request_collector):
+            pass
+        def load_calendar(self,cached):
+            assert not cached
+            attempts.append(1)
+            if len(attempts)==1:
+                self.trading_days=old
+                publish_calendar(db,old,archive(db,'2026-12-20T00:00:00+00:00'))
+            else:
+                self.trading_days=old|{'2027-01-04','2027-12-31'}
+                publish_calendar(db,self.trading_days,archive(db,'2027-01-01T00:00:00+00:00'))
+    monkeypatch.setattr(calendar_refresh,'IndexCollector',Collector)
+    def check(day):
+        return calendar_refresh.refresh(db,'fixture',None,date.fromisoformat(day))[0]
+    assert check('2026-10-31')==0
+    assert check('2026-12-20')==1100
+    assert check('2026-12-20')==0
+    assert check('2027-01-01')==1102
+    assert check('2027-01-02')==0 and len(attempts)==2
+
+
+def test_calendar_schedule_is_independent_of_trading_days(tmp_path,monkeypatch):
+    from datetime import datetime
+    from stock_analysis.collection.collection_management import CollectionManagement,ZONE
+    db=Database(tmp_path/'schedule.db')
+    db.initialize()
+    manager=CollectionManagement(db,None)
+    config=dict(enabled=True,local_time='07:30',params=dict(mode='incremental'))
+    with pytest.raises(ValueError):
+        manager.configure('trading_calendar',dict(config,rule=dict(frequency='daily',daily_mode='trading')))
+    manager.configure('trading_calendar',dict(config,rule=dict(frequency='daily')))
+    with db.connection(write=True) as c:
+        c.execute("UPDATE collection_schedules SET updated_at='2026-12-20T00:00:00+00:00'")
+    calls=[]
+    def run(key,params,ref):
+        calls.append(key)
+        with db.connection(write=True) as c:
+            c.execute("UPDATE collection_operations SET status='complete' WHERE operation_id=?",(ref,))
+    monkeypatch.setattr(manager,'execute',run)
+    for day in (2,2,3):
+        manager.tick(now=datetime(2027,1,day,7,30,tzinfo=ZONE))
+    assert calls==['trading_calendar','trading_calendar']

@@ -156,6 +156,19 @@ def collect_day(db,operation,day,*,quarter=None,http=None,recheck=False,progress
     with db.connection() as conn:
         completed=conn.execute("SELECT * FROM collection_batches WHERE dataset=? AND idempotency_key=? AND status='complete'",
                                (DATASET,key)).fetchone()
+        if not recheck and (str(operation).startswith('daily:') or quarter):
+            other = conn.execute("""SELECT * FROM collection_batches WHERE dataset=? AND source_system='eastmoney'
+                AND scope_start=? AND scope_end=? AND parser_version=? AND definition_version=?
+                AND status='complete' AND json_extract(result_json,'$.rows')>0
+                AND json_extract(result_json,'$.rows')=json_extract(result_json,'$.count')
+                AND json_extract(scope_json,'$.sampling')=?
+                AND json_extract(scope_json,'$.market_scope')=? AND json_extract(scope_json,'$.columns')='ALL'
+                ORDER BY id DESC LIMIT 1""",(DATASET,day,day,PARSER,DEFINITION,
+                    'all_trading_days' if quarter else 'quarter_end',scope['market_scope'])).fetchone()
+            if other:
+                completed = other
+            elif completed and completed['coverage_status']=='empty' and not quarter:
+                completed = None
     if completed and not recheck:
         result=json.loads(completed['result_json'])
         # Empty is a known gap, not full coverage; subsequent manual recheck remains possible.
