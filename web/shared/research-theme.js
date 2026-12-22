@@ -80,7 +80,7 @@
           const yellowLine = trace && source.type === 'scatter' && (path === 'line.color' || path === 'marker.color' && source.mode?.includes('lines'));
           const seriesColor = trace
             ? ['line.color', 'marker.color', 'marker.line.color'].includes(path)
-            : /^yaxis\d*\.title\.font\.color$/.test(path);
+            : /^yaxis\d*\.(?:title\.font|tickfont)\.color$/.test(path);
           const mapColor = color => (seriesColor ? lightSeriesColors?.get(color) : undefined)
             ?? lightColor(color, path, read, yellowLine);
           const mapped = Array.isArray(value)

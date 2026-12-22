@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>A 股季度分析</title>
   <style>
-    :root { color-scheme: dark; --yellow:light-dark(var(--light-warm), #f4d35e); --danger:light-dark(var(--light-up), #f4a9a3); }
+    :root { color-scheme: dark; --stock-price-light:#D3635C; --yellow:light-dark(var(--light-warm), #f4d35e); --danger:light-dark(var(--light-up), #f4a9a3); }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--research-font-family); }
     button,input,select { font:inherit; }
@@ -176,7 +176,7 @@
   <link rel="stylesheet" href="/research-theme.css">
   <style>
     /* 个股桌面布局。保留共享趋势组件的窄屏排版。 */
-    #trend-panel { --trend-A:var(--light-accent); --trend-B:#6485D5; --trend-C:#d3635c; }
+    #trend-panel { --trend-A:var(--light-accent); --trend-B:#6485D5; --trend-C:var(--stock-price-light); }
     [data-research-theme="light"] #trend-panel .series-key i { background:var(--swatch); }
     [data-research-theme="light"] #trend-panel .series-key b { display:none; }
     #trend-panel .series-key b { font-weight:inherit; }
@@ -360,7 +360,7 @@
     <p class="sub" id="chips-description">对照股东人数、融资资金与股价变化，观察持有结构和杠杆资金的趋势。</p>
     <section class="panel chip-panel" aria-label="股东人数与股价趋势">
       <div class="panel-head">
-        <div><h3>股东人数与股价</h3><p>按实际统计频率采样 · 青色为股东人数，黄色为所选口径股价</p></div>
+        <div><h3>股东人数与股价</h3><p>按实际统计频率采样 · 左轴为股东人数，右轴为所选口径股价</p></div>
         <div class="chip-controls"><label for="shareholders-range">时间范围
           <select id="shareholders-range"><option value="all">全部时间</option><option value="10">最近 10 年</option><option value="5">最近 5 年</option></select></label>
           <label for="shareholders-series">人数来源<select id="shareholders-series"></select></label>
@@ -381,7 +381,7 @@
     </section>
     <section class="panel chip-panel" aria-label="融资与股价趋势">
       <div class="panel-head">
-        <div><h3 id="financing-title">融资与股价 · 最近 1 年</h3><p id="financing-description">按交易日展示 · 绿色为融资指标，黄色为所选口径股价</p></div>
+        <div><h3 id="financing-title">融资与股价 · 最近 1 年</h3><p id="financing-description">按交易日展示 · 左轴为融资指标，右轴为所选口径股价</p></div>
         <div class="chip-controls"><label for="financing-range">时间范围
           <select id="financing-range"><option value="1" selected>1年</option><option value="3">3年</option><option value="5">5年</option></select></label>
           <label for="financing-metric">融资指标
@@ -590,6 +590,9 @@
     const savedFrequency = localStorage.getItem(valuationFrequencyKey);
     if (['auto','day','week','month'].includes(savedFrequency)) valuationFrequency.value = savedFrequency;
   } catch { /* Storage may be unavailable; automatic frequency still works. */ }
+  const priceSeriesColors = new Map([
+    ['#f4d35e', getComputedStyle(document.documentElement).getPropertyValue('--stock-price-light').trim()]
+  ]);
   const valuationPriceOverlay = document.getElementById('valuation-price-overlay');
   if (['3','5','10'].includes(savedSelections.valuationRange)) valuationRange.value = savedSelections.valuationRange;
   if (typeof savedSelections.valuationPriceOverlay === 'boolean')
@@ -730,7 +733,7 @@
         ...noteLayout.guideShapes],
       annotations: rows.length ? noteAnnotations : [{text:'暂无可用估值数据',xref:'paper',yref:'paper',x:.5,y:.5,
         showarrow:false,font:{color:'#9aadb3',size:17}}]
-    }, {responsive:true,displaylogo:false,locale:'zh-CN'}).then(()=>{
+    }, {responsive:true,displaylogo:false,locale:'zh-CN'}, priceSeriesColors).then(()=>{
       const chart=document.getElementById('valuation-chart');
       window.investmentNotes?.styleMarkerAnnotations('valuation-chart');
       if(chart.notesClickBound)return;chart.notesClickBound=true;
@@ -815,7 +818,7 @@
     if (financing) {
       rows = financingData.rows;
       document.getElementById('financing-title').textContent = `融资与股价 · 最近 ${years} 年`;
-      document.getElementById('financing-description').textContent = `${weekly ? '按周展示' : '按交易日展示'} · 绿色为融资指标，黄色为所选口径股价`;
+      document.getElementById('financing-description').textContent = `${weekly ? '按周展示' : '按交易日展示'} · 左轴为融资指标，右轴为所选口径股价`;
     }
     if (!financing && data.series?.length) {
       const selected = holderSeriesExplicit ? holderSeriesSelect.value || savedSelections.shareholdersSeries : data.series[0].id;
@@ -936,7 +939,7 @@
       annotations:rows.length && rows.some(row => row[metric] != null || row.close != null) ? [] :
         [{text:financing && data.stored_count ? `最近 ${years} 年暂无记录` : '暂无可用数据',xref:'paper',yref:'paper',x:.5,y:.5,
           showarrow:false,font:{color:'#9aadb3',size:17}}]
-    }, {responsive:true,displaylogo:false,locale:'zh-CN'});
+    }, {responsive:true,displaylogo:false,locale:'zh-CN'}, priceSeriesColors);
   }
   shareholdersRange.addEventListener('change', () => { saveSelections(); renderChips('shareholders'); });
   financingMetricSelect.addEventListener('change', () => { saveSelections(); renderChips('financing'); });
