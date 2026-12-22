@@ -176,6 +176,10 @@
   <link rel="stylesheet" href="/research-theme.css">
   <style>
     /* 个股桌面布局。保留共享趋势组件的窄屏排版。 */
+    #trend-panel { --trend-A:var(--light-accent); --trend-B:#6485D5; --trend-C:#d3635c; }
+    [data-research-theme="light"] #trend-panel .series-key i { background:var(--swatch); }
+    [data-research-theme="light"] #trend-panel .series-key b { display:none; }
+    #trend-panel .series-key b { font-weight:inherit; }
     @media (min-width:1101px) {
       .shell { padding-top:14px; }
       header { align-items:center; padding-bottom:12px; gap:14px; flex-wrap:wrap; }
@@ -197,9 +201,9 @@
       #trend-panel :is(.metric-choice,.comparison-range-control) { gap:4px; }
       #trend-panel .metric-choice-head { justify-content:flex-start; gap:5px; }
       #trend-panel .metric-choice-head > :last-child { margin-left:auto; }
-      #trend-panel .metric-choice-head::before { content:""; width:4px; height:14px; background:var(--cyan); border-radius:3px; }
-      #trend-panel .metric-choice:nth-child(2) .metric-choice-head::before { background:light-dark(var(--light-purple),#b9a0f5); }
-      #trend-panel .metric-choice:nth-child(3) .metric-choice-head::before { background:light-dark(var(--light-yellow-line),#f4d35e); }
+      #trend-panel .metric-choice-head::before { content:""; width:4px; height:14px; background:light-dark(var(--trend-A),#38c4dc); border-radius:3px; }
+      #trend-panel .metric-choice:nth-child(2) .metric-choice-head::before { background:light-dark(var(--trend-B),#b9a0f5); }
+      #trend-panel .metric-choice:nth-child(3) .metric-choice-head::before { background:light-dark(var(--trend-C),#f4d35e); }
     }
     @media (min-width:1101px) and (max-width:1300px) {
       #trend-panel .comparison-panel .controls { grid-template-columns:repeat(3,minmax(0,1fr)); }
@@ -247,9 +251,9 @@
         <h2 id="chart-title">归母净利润与披露日前复权股价</h2>
         <p id="chart-subtitle">A 柱形：归母净利润（亿元） · C 折线：披露日前复权股价（元/股）</p>
         <div class="series-key" aria-label="固定颜色图例">
-          <span style="--series-color:var(--cyan)"><i aria-hidden="true"></i>A · 青色</span>
-          <span style="--series-color:light-dark(var(--light-purple), #b9a0f5)"><i aria-hidden="true"></i>B · 紫色</span>
-          <span style="--series-color:var(--yellow)"><i aria-hidden="true"></i>C · 黄色</span>
+          <span style="--swatch:var(--trend-A);--series-color:var(--cyan)"><i aria-hidden="true"></i>A<b> · 青色</b></span>
+          <span style="--swatch:var(--trend-B);--series-color:light-dark(var(--light-purple), #b9a0f5)"><i aria-hidden="true"></i>B<b> · 紫色</b></span>
+          <span style="--swatch:var(--trend-C);--series-color:var(--yellow)"><i aria-hidden="true"></i>C<b> · 黄色</b></span>
         </div>
       </div>
       <div id="trend-controls-mount"></div>
@@ -434,7 +438,7 @@
 <link rel="stylesheet" href="/industry.css?v=20261021-desktop-filter-grid">
 <link rel="stylesheet" href="/company-preview.css?v=20261031">
 <link rel="stylesheet" href="/trend-view.css?v=20261031">
-<script src="/trend-view.js?v=20261212-compact"></script>
+<script src="/trend-view.js?v=20261222-palette"></script>
 <script src="/enterprise-trend.js?v=20261212-compact"></script>
 <script>
   document.getElementById('trend-controls-mount').innerHTML = TrendView.controls();

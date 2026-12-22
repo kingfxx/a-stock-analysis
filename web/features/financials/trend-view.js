@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   function compactLayout(layout, rows, xs, width, annual) {
+    layout.barcornerradius = 2;
     const {margin, xaxis, yaxis} = layout;
     const available = Math.max(180, (width || 1000) - margin.l - margin.r);
     margin.b = 46;
@@ -207,7 +208,13 @@
     if (compact) compactLayout(layout, rows, xs, elements.chart.clientWidth, selectedPeriod === 'year');
     if (emptyDataMessage && active.length && active.every(series => series.values.every(value => value == null)))
       layout.annotations = [{text:emptyDataMessage,xref:'paper',yref:'paper',x:.5,y:.5,showarrow:false,font:{color:'#9aadb3',size:17}}];
-    (globalThis.ResearchTheme?.plot ?? Plotly.react)(elements.chart, traces, layout, {responsive:true,displaylogo:false,locale:'zh-CN'});
+    const style = getComputedStyle(elements.chart);
+    const lightSeriesColors = new Map();
+    for (const series of active) {
+      const color = style.getPropertyValue('--trend-' + series.label).trim();
+      if (color) lightSeriesColors.set(series.color, color);
+    }
+    (globalThis.ResearchTheme?.plot ?? Plotly.react)(elements.chart, traces, layout, {responsive:true,displaylogo:false,locale:'zh-CN'}, lightSeriesColors);
     return {referenceCount, showQoq, comparisonText, periodOffsets};
   }
   function history({elements, rows, active, selectedPeriod, label, showQoq, comparisonText, periodOffsets, emptyDataMessage = '', marketComparisonLabel = '股价／市值'}) {

@@ -78,7 +78,9 @@
         const path = prefix ? prefix + '.' + key : key;
         if (colorKey.test(key)) {
           const yellowLine = trace && source.type === 'scatter' && (path === 'line.color' || path === 'marker.color' && source.mode?.includes('lines'));
-          const seriesColor = trace && (path === 'line.color' || path === 'marker.color');
+          const seriesColor = trace
+            ? ['line.color', 'marker.color', 'marker.line.color'].includes(path)
+            : /^yaxis\d*\.title\.font\.color$/.test(path);
           const mapColor = color => (seriesColor ? lightSeriesColors?.get(color) : undefined)
             ?? lightColor(color, path, read, yellowLine);
           const mapped = Array.isArray(value)
@@ -123,7 +125,7 @@
     const node = typeof target === 'string' ? document.getElementById(target) : target;
     for (const chart of charts.keys()) if (!chart.isConnected) charts.delete(chart);
     const read = palette();
-    const layoutStyle = chartStyle(layout, false, read);
+    const layoutStyle = chartStyle(layout, false, read, lightSeriesColors);
     const traceStyles = traces.map(trace => chartStyle(trace, true, read, lightSeriesColors));
     if (!layout.hoverlabel?.bgcolor) {
       layoutStyle.dark['hoverlabel.bgcolor'] = null;
