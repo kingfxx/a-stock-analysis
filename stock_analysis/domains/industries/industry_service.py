@@ -8,6 +8,7 @@ from time import monotonic
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from stock_analysis.domains.industries.company_snapshot import read_company_snapshot
 from stock_analysis.domains.industries.industry_sources import STORED_FINANCIAL_FIELDS, number
 from stock_analysis.domains.industries.industry_storage import latest_financial_rows, store_provenance, store_cap_provenance
 from stock_analysis.domains.financials.statements import find, previous_quarter
@@ -938,6 +939,8 @@ class IndustryService:
                 'market_summary':next((r for r in market_history if r['quarter']==selected_quarter),None),
                 'saved_stocks':saved,
                 'companies':companies,
+                'company_snapshot':read_company_snapshot(self.db, company_caps)
+                    if company_caps and period == data['periods'][-1] else None,
                 'universe_count':len(paths),'classified_count':sum(bool(p) for p in paths.values()),
                 'unclassified':[m for m in data['members'] if not m['industry_code']],
                 'notes':NOTES,'status':self.status()}

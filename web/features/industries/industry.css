@@ -135,3 +135,15 @@
 #sw-companies .sw-col-value{width:6%}
 #sw-companies .sw-col-date{width:7%}
 #sw-companies-panel .sw-company-footer{flex-wrap:wrap;justify-content:flex-start;gap:3px 16px}
+
+.sw-company-info{flex-wrap:wrap;gap:12px}
+.sw-company-context-wrap{flex:1 1 320px}
+#sw-company-period{color:var(--muted);font-size:12px;line-height:1.6;margin-top:6px}
+.sw-quote-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.sw-quote-controls label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.sw-quote-controls .sw-basis-hidden{visibility:hidden}
+.sw-quote-controls select{font-size:13px;min-width:0;width:auto;padding:7px 10px}
+@media(max-width:700px){
+  .sw-company-context-wrap{flex:auto}
+  .sw-quote-controls label{flex-direction:column;align-items:flex-start}
+}

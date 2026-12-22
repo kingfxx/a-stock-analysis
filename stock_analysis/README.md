@@ -46,7 +46,7 @@
 | `domains/indices/` | 指数定义、采集、查询、行情与编码 |
 | `domains/indices/sina_index_collection.py` · `sina_index_parser.py` | 创业板50新浪日线采集与历史文件、收盘快照解析 |
 | `domains/market/trading_calendar.py` | 当前沪深交易日历逐日存储，ETF 和指数可读，首次从公共归档准备，新响应由既有指数采集入口获取。固定新浪解码资源由市场领域管理。 |
-| `domains/industries/` | 通用行业分类、成员、财务／市值汇总与比较；company_preview.py 只读组装单公司快览 |
+| `domains/industries/` | 通用行业分类、成员、财务／市值汇总与比较；company_preview.py 只读组装单公司快览，company_snapshot.py 读取最新市值、源估值和对比基准 |
 | `domains/financials/company_preview_metrics.py` | 行业公司快览纯周期、同比及派生计算；不引入网络或存储 |
 | `domains/financials/company_preview_dividends.py` | 快览上年分红方案纯解析、保守年度合并及季末股息率估算，不取数、不写库 |
 | `domains/market/` | 全市场财务、交易快照、拥挤度、国债及市场数据工具；market_financial_missing.py负责按公司／接口缺行的手动补缺，不修改既有行 |

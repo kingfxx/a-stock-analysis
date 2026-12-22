@@ -86,3 +86,35 @@ def test_quarter_end_valuation_same_date_and_ttm_across_modes(tmp_path):
     with db.connection(write=True) as conn:
         conn.execute('DELETE FROM market_trade_snapshot')
     assert company()['pb'] is None
+
+
+def test_latest_company_quotes_use_source_and_exact_year_end(tmp_path):
+    from market_snapshot_fixture import collector, cap_record
+    from stock_analysis.domains.market.market_trade_snapshot import collect_day
+
+    db = Database(tmp_path/'latest.sqlite3')
+    db.initialize()
+    service = PublishedIndustryService(db)
+    service.import_bundle(copy.deepcopy(fixture_bundle()), capture_local=False)
+    with db.connection(write=True) as conn:
+        member = conn.execute('SELECT member_import_id FROM sw_imports ORDER BY id DESC LIMIT 1').fetchone()[0]
+        conn.execute("INSERT INTO sw_cap_quarter_rosters VALUES('2024Q4','2024-12-31','current_constituents_backfill',?)",(member,))
+
+    def publish(day, cap, pe, pb):
+        item = cap_record('300750',day,cap)
+        item.update(PE_TTM=pe,PB_MRQ=pb)
+        client,_ = collector(db,[item])
+        collect_day(db,'test-current',day,http=client,progress=lambda _:None)
+
+    publish('2024-12-31',100,12,2)
+    publish('2025-07-04',125,-3,0)
+    result = service.read(code='300750')
+    snapshot = result['company_snapshot']
+    assert snapshot['year_end']=='2024-12-31'
+    assert snapshot['values']['300750']==dict(total_cap=125,pe=-3,pb=0,ytd=25,since_period=None)
+    assert service.read(code='300750',period='2024-06-30')['company_snapshot'] is None
+    publish('2025-07-11',130,None,1.76)
+    refreshed = service.read(code='300750')['company_snapshot']
+    assert refreshed['day']=='2025-07-11'
+    assert refreshed['values']['300750']['pe'] is None
+    assert refreshed['values']['300750']['pb']==1.76

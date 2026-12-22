@@ -268,7 +268,7 @@ v64 的 `portfolio_performance_revision` 保存一行盈亏计算输入的版本
 只新增一张业务表 `market_trade_snapshot` 和一个逻辑 View `market_cap_latest`。任务复用 `sw_update_runs`，逐日分段、逐次请求和预算复用公共三表；没有新增快照专用批次、来源或控制表。源字段转小写，共22列，加11个本地身份/版本/追溯字段，共33列。
 
 - 身份和修订：`security_code + exchange + trade_date + definition_version + version`；最新部分唯一索引保证同公司/交易日/定义只有一个最新版本。季度属于采样策略，未来日频同日不会重复建档。
-- 价格/股本/市值：`close_price` 为未复权收盘价，`total_shares/free_shares_a` 为股数INTEGER，`total_market_cap/notlimited_marketcap_a` 为金额REAL；源PE/PB/PCF/PS/PEG按原值保存，待核实辅助定义不替换页面计算。
+- 价格/股本/市值：`close_price` 为未复权收盘价，`total_shares/free_shares_a` 为股数INTEGER，`total_market_cap/notlimited_marketcap_a` 为金额REAL；源PE/PB/PCF/PS/PEG按原值保存。行业内公司最新快照直接读取 pe_ttm、pb_mrq，期末计算不变。
 - 来源：`source_id/batch_id` 组合外键引用 `collection_sources(id,batch_id)`；原文、请求参数及双哈希集中保存，行内不复制整行JSON或文件路径。
 - 真实时间：`obtained_at` 为来源取得时间，`updated_at` 为本地写入时间。维护分类为行业数据，空表/缺时间显示未记录。View不保存时间，维护页显示未记录，实际时间查底层来源。
 - 发布：按固定交易日全市场、500行分页，所有页完整校验后短事务提交。共用同源并发1、完成后10—15秒、60秒最多5次及每20次额外60—120秒休息；拒绝立即停止并持久冷却至少一小时。旧财务请求未全部接入，不能宣称所有东财旧流程已共用保护。

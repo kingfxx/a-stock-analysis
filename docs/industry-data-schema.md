@@ -678,7 +678,9 @@ WHERE m.import_id = (
 
 结构 21 的全市场季度末未复权价格独立存储于 `market_quarterly_prices`，共享来源为 `market_price_sources`，批次为 `market_price_batches`；不绑定用户关注列表。字段、时间及采集流程见[专项来源说明](data-sources/market-quarterly-prices.md)。
 
-行业内公司表新增可排序的 PE（TTM）、PB，不展示估值同比。PE 固定为所选财报季度对应的总市值（元）÷ TTM 归母净利润（元），利润来自 `market_financial_industry.parent_profit`，按本期累计＋上年全年－上年同期累计计算，年末直接使用全年值；不随页面累计／单季度切换改变。公司市值按原季度名单的精确交易日，从 `market_trade_snapshot.total_market_cap` 读取。行业总市值由每季度冻结名单和已发布快照生成，保存至 `sw_industry_cap_quarters`，部分覆盖仅报告已知金额而完整总额留空。利润非正、市值非正或任一必要输入缺失时显示 `—`。
+行业内公司表在最新财报期默认使用最新交易快照。全部公司统一采用 market_trade_snapshot 中 em-valueanalysis-v1 最新交易日的有效版本，直接展示 total_market_cap、pe_ttm、pb_mrq，保留有效负值和零值。单股缺值显示 —，不跨日补价或自行重算。较年初使用行情年份上一年 Q4 登记的目标交易日市值；较财报期末使用所选报告期末市值。变化率为（最新市值 ÷ 基期市值 − 1）× 100%，缺数据或基期非正时留空。行业排名、历史趋势和汇总不随公司表切换。
+
+历史报告期或切回财报期末时沿用市值同比与原估值口径。PE 固定为所选财报季度对应的总市值（元）÷ TTM 归母净利润（元），利润来自 `market_financial_industry.parent_profit`，按本期累计＋上年全年－上年同期累计计算，年末直接使用全年值；不随页面累计／单季度切换改变。公司市值按原季度名单的精确交易日，从 `market_trade_snapshot.total_market_cap` 读取。行业总市值由每季度冻结名单和已发布快照生成，保存至 `sw_industry_cap_quarters`，部分覆盖仅报告已知金额而完整总额留空。利润非正、市值非正或任一必要输入缺失时显示 `—`。
 
 PB = 同日 `market_trade_snapshot.close_price` 的季末未复权收盘价（元/股）÷ 同报告期最新 `market_financial_performance.bps`（元/股），结果为倍。BPS 统一通过结构 22 的 `market_financial_industry.bps` 读取，不按季度差分、不相加、不随页面周期模式改变；最新财务修订使缓存失效。价格按股票和自然季度末精确匹配，若已有市值季末交易日还须一致。价格缺失、BPS 缺失或非正时显示 `—`，不回退其他报告期、腾讯／百度现成 PB 或含少数股东权益的总权益；无市值但具备有效季末股价及同报告期 BPS 时仍可计算 PB。查看行业表不会自动联网补采。API 返回 `bps` 和 `pb_trade_date` 便于复核，表格提示显示日期与 BPS。两项均为历史估值参考，使用该报告期最新财务修订，不能作为当时已披露口径的无偏回测。
 
@@ -743,7 +745,7 @@ PB = 同日 `market_trade_snapshot.close_price` 的季末未复权收盘价（�
 | `PS_TTM` | `ps_ttm` | REAL | 倍；来源滚动市销率，收入口径待核实 |
 | `PEG_CAR` | `peg_car` | REAL | 来源PEG原值，增长期间及单位待核实 |
 
-所有数值可空，有效零/负值按来源保留，特别是不删除负PE/PCF；非法/非有限数值拒绝发布。股数严格INTEGER，不四舍五入非整数或溢出值。源估值字段用于原文保存，页面PE/PB继续按第9节计算，不直接替换为源PE/PB。
+所有数值可空，有效零/负值按来源保留，特别是不删除负PE/PCF；非法/非有限数值拒绝发布。股数严格INTEGER，不四舍五入非整数或溢出值。行业公司表最新快照使用源 PE/PB，财报期末仍按第9节计算。
 
 ### 10.3 公共采集、归档与恢复
 
