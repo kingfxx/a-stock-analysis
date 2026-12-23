@@ -20,7 +20,8 @@ print(json.dumps([MIGRATIONS[-1][0], sorted(str(p) for p in paths if p.is_file()
 
 
 def expected_paths(root):
-    paths = {'.nas-image', 'app.py', 'nas.py', 'control_socket.py', 'requirements-linux.txt'}
+    paths = {'.nas-image', 'app.py', 'nas.py', 'control_socket.py', 'requirements-linux.txt',
+             'migration.py', 'migration_files.py', 'migration_evidence.py'}
     for base in ('stock_analysis', 'web'):
         for path in (root / base).rglob('*'):
             rel = path.relative_to(root).as_posix()

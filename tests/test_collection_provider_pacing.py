@@ -11,6 +11,12 @@ from stock_analysis.collection.collection import (PacingPolicy, ProviderBlocked,
 from stock_analysis.infrastructure.storage import Database
 
 
+@pytest.fixture(autouse=True)
+def simulated_transport_only(monkeypatch):
+    # Tests supply a mock session/SDK. The Docker profile's real gate stays closed.
+    monkeypatch.setattr('stock_analysis.collection.collection.require_collection', lambda: None)
+
+
 @pytest.mark.parametrize('concurrency',[1,2])
 def test_reservation_error_releases_slots_while_traceback_is_retained(tmp_path,monkeypatch,concurrency):
     db,_,_,session,collector=setup(tmp_path)

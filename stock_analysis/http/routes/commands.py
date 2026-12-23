@@ -12,8 +12,7 @@ def command_post(self, path):
         return
     status = 200
     try:
-        allowed = {f'http://127.0.0.1:{self.server.server_port}', f'http://localhost:{self.server.server_port}'}
-        if self.headers.get('Origin') and self.headers['Origin'] not in allowed:
+        if self.headers.get('Origin') and self.headers['Origin'] not in self._allowed_origins():
             raise ValueError('不允许跨站修改分组')
         if self.headers.get_content_type() != 'application/json':
             raise ValueError('请使用 JSON 操作分组')

@@ -70,7 +70,7 @@ class ShippingRoutes:
                 # Drain the bounded body before closing an unauthorized request;
                 # unread inbound bytes can reset the connection before 403 arrives.
                 body=self.rfile.read(size)
-                if self.headers.get('Origin') not in {f'http://127.0.0.1:{self.server.server_port}',f'http://localhost:{self.server.server_port}'} or not secrets.compare_digest(self.headers.get('X-Local-Session',''),app.LOCAL_SESSION_TOKEN):
+                if self.headers.get('Origin') not in self._allowed_origins() or not secrets.compare_digest(self.headers.get('X-Local-Session',''),app.LOCAL_SESSION_TOKEN):
                     self._ai_reply({'error':'拒绝跨站或缺少本地会话的保存'},403);return True
                 from stock_analysis.domains.research.sectors.shipping.shipping_forecast import save_version, delete_version
                 command=json.loads(body)

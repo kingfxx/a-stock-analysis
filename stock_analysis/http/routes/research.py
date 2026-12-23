@@ -18,11 +18,18 @@ class ResearchRoutes:
     def _ai_get(self, parsed):
             try:
                 self._ai_host()
-                service = app.business_service() if parsed.path.startswith('/api/business-judgment') else app.ai_service()
+                business = parsed.path.startswith('/api/business-judgment')
+                read_only = getattr(self, '_nas_admitted', False)
+                if read_only:
+                    service = app.analysis_history(business=business)
+                else:
+                    service = app.business_service() if business else app.ai_service()
                 parsed = parsed._replace(path=parsed.path.replace('/api/business-judgment', '/api/analysis', 1))
                 query = parse_qs(parsed.query)
                 if parsed.path == "/api/ai/status":
-                    data = {**service.status(), "session_token": app.LOCAL_SESSION_TOKEN}
+                    data = service.status()
+                    if not read_only:
+                        data = {**data, "session_token": app.LOCAL_SESSION_TOKEN}
                 elif parsed.path == "/api/ai/models":
                     data = {"models": service.provider.models()}
                 elif parsed.path == "/api/analysis":
@@ -30,6 +37,8 @@ class ResearchRoutes:
                     data['display_version'] = rendering.CHECKLIST_DISPLAY_VERSION
                 elif parsed.path == "/api/analysis/history":
                     data = service.repository.history(normalize_code(query.get("code", [""])[0]), query.get("cursor", [None])[0])
+                    if read_only:
+                        data["read_only"] = True
                 elif parsed.path.startswith("/api/analysis/runs/"):
                     data = service.repository.run(parsed.path.rsplit("/", 1)[-1])
                 else:
@@ -44,8 +53,7 @@ class ResearchRoutes:
     def _ai_post(self, path):
             try:
                 self._ai_host()
-                allowed = {f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"}
-                if self.headers.get("Origin") not in allowed or not secrets.compare_digest(
+                if self.headers.get("Origin") not in self._allowed_origins() or not secrets.compare_digest(
                         self.headers.get("X-Local-Session", ""), app.LOCAL_SESSION_TOKEN):
                     self._ai_reply({"error": "拒绝跨站或无本地会话的 AI 操作，请刷新页面"}, 403)
                     return

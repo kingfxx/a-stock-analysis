@@ -61,13 +61,16 @@ class NoteConflict(ValueError):
 
 
 class InvestmentNotes:
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, *, fixed_root=None):
         self.data_dir = Path(data_dir).resolve()
+        self.fixed_root = fixed_root
         self.config = self.data_dir / 'notes-settings.json'
         self.lock = RLock()
         self.previews = {}
 
     def root(self):
+        if self.fixed_root is not None:
+            return self.fixed_root
         if self.config.exists():
             data = json.loads(self.config.read_text(encoding='utf-8'))
             return Path(data['directory']).resolve()

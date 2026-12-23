@@ -56,8 +56,7 @@ class AluminumRoutes:
                 raise ValueError('请提交有效 JSON')
             body = self.rfile.read(size)
             origin = self.headers.get('Origin')
-            allowed = {f'http://127.0.0.1:{self.server.server_port}', f'http://localhost:{self.server.server_port}'}
-            if origin not in allowed or not secrets.compare_digest(
+            if origin not in self._allowed_origins() or not secrets.compare_digest(
                     self.headers.get('X-Local-Session', '').encode(), app.LOCAL_SESSION_TOKEN.encode()):
                 self._ai_reply({'error': '拒绝跨站或缺少本地会话的操作'}, 403)
                 return True

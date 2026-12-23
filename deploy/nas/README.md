@@ -82,3 +82,86 @@ python deploy/nas/tools/release.py verify BUNDLE_DIR --revision GIT_SHA --digest
 ```
 
 NAS 未来拉取时单独使用仅获该包读取权的账号与 read:packages 范围的经典 PAT，遵循 [GHCR 认证说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。凭据只交给宿主机凭据管理器，轮换后验证新凭据再撤销旧凭据。正式上线另行确认版本和部署权限，禁止使用 latest。P3 不连接 NAS，不执行升级和回退。
+
+## P4 本机 HTTPS 演练
+
+`compose.proxy.yaml` 是本机回环演练的可选覆盖文件。原 `compose.yaml` 单独运行时仍断网、无宿主端口并拒绝业务 HTTP。合并覆盖文件后，应用继续使用 `network_mode: none`，Nginx 通过专用 Unix 套接字访问应用，宿主仅发布 IPv4 回环 HTTPS。该模板供本机验收，群晖与公网均需独立验收。
+
+```sh
+python deploy/nas/tools/proxy_smoke.py --image investment-local:p4 --port 8768 --openssl openssl
+```
+
+演练前构建上面指定的本机镜像，并预拉取覆盖文件中固定摘要的 Nginx 镜像。演练生成短期测试证书、合成密码及可清理的 Compose 项目，验证完成后删除该项目的卷和证书，宿主无需信任测试证书或修改 hosts。
+
+手工演练时，沿用四卷登记步骤，另设 `NAS_ORIGIN=https://investment.test:8768`、`NAS_HTTPS_PORT=8768` 及 `NAS_TLS_ROOT`。TLS 目录需要匹配主机名的 `fullchain.pem`、`privkey.pem`，应由宿主限制读取。应用与代理固定使用 UID/GID 65532。使用 Nginx 镜像中的固定代理配置，应用专用凭据卷仅挂载给应用。凭据卷单独保管，业务数据库备份不含管理员密码散列及会话。
+
+```sh
+docker compose -f deploy/nas/compose.yaml -f deploy/nas/compose.proxy.yaml run --rm --pull never investment create
+docker compose -f deploy/nas/compose.yaml -f deploy/nas/compose.proxy.yaml run --rm --pull never investment auth-init
+docker compose -f deploy/nas/compose.yaml -f deploy/nas/compose.proxy.yaml up --pull never -d
+```
+
+首次管理员密码由本地终端双次输入，至少 15 字符，无初始默认值。登录后点主页面侧栏的「NAS 会话」可注销本设备。会话闲置 30 分钟或登录满 12 小时失效，重启或恢复重绑撤销全部会话。需更换或找回密码时停止应用，使用相同 Compose 配置运行 `auth-reset`，再启动服务。管理员密码与令牌不写入真实 `.env`、命令参数或镜像。
+
+代理限制 16 个并发请求、8 MiB 请求体，剥除客户端转发头并统一禁止缓存。NAS 开放登录后的本地查询、笔记、分组和部分持仓及预测保存入口。数据库恢复、笔记目录修改、模型和采集的远程写入保持关闭。业务版本、凭据与真实 TLS 私钥各自管理。
+
+## P5 一次性快照迁移与本机演练
+
+从仓库根目录运行以下命令。示例使用已停机的合成数据目录，输出路径的父目录应已存在，输出目录必须不存在。
+
+```sh
+python -m deploy.nas.tools.migration export --data SAMPLE_DATA --output NEW_BUNDLE
+python -m deploy.nas.tools.migration verify --bundle NEW_BUNDLE --manifest-sha256 EXPORT_DIGEST
+python -m deploy.nas.tools.migration stage --bundle NEW_BUNDLE --output NEW_NAS_ROOT --manifest-sha256 EXPORT_DIGEST
+```
+
+正式迁移应先安全停止源应用，确认没有外部采集进程或编辑器在改数据库、归档及笔记。导出取得源实例锁并核对活动状态。校验结束后即可恢复原端运行。将导出显示的清单 SHA-256 单独保管，用它校验传输后的文件夹。快照清单含业务路径、文件哈希和历史路径，和数据库、文件目录一样只在本地受限位置保存。
+
+工具从同一份数据库快照确定正式财报原件、解析和公共来源证据。配套保留笔记及支持的附件、行业和市场原始文件、持仓凭证、研报及本地业务缓存。公共来源 ZIP 按登记验证成员和原文双层哈希。市场财务、季度价格和持仓凭证中已登记的当前引用缺失会停止导出。用 `--verification-file verification/samples/相对文件` 补选验收资料，用 `--history-backup 相对备份.sqlite3` 逐个选取历史备份。后者进入暂存根 `history/`，应用从这次迁移生成的 `data/` 挂载中看不到这些备份。
+
+历史旧绝对路径保留在原数据库。清单 `legacy` 项记录是否通过相对位置或留存哈希找到本地证据。历史缺件须人工核对清单后，在 `stage` 显式带上 `--accept-legacy-gaps`，源发布记录和事实仍保留。源令牌、ACL、运行锁、临时缓存和服务认证卷不随快照迁移。迁移只进行一次，应用版本更新之后不再覆盖 NAS 数据。
+
+把 `NAS_ROOT` 指向新暂存目录，再使用同版本镜像执行一次登记。启动前应用重新验证业务库及笔记文件。该登记命令只用于未登记的卷。
+
+```sh
+docker compose -f deploy/nas/compose.yaml run --rm --pull never investment import-snapshot
+docker compose -f deploy/nas/compose.yaml up --pull never -d
+```
+
+基础模板下复制的日程配置保留，服务仍不领取计划槽位，不联网、不导入旧缓存。配合 P4 代理时沿用独立认证卷及其初始化步骤。Windows 的笔记依照原配置读取，NAS 使用 /notes。股息预测参数在当前股票及财年的预测卡片，用「导出参数」生成 JSON，再在新站点同一股票及财年下使用「导入参数」。文件只含该卡片本地参数，已有参数须确认覆盖，主题和页签继续按站点保存。
+
+开发验收使用 `tests/test_nas_migration.py` 的合成样本。设置环境变量 `NAS_MIGRATION_IMAGE=investment-local:p5-rehearsal` 后运行该测试文件，额外覆盖临时 Docker 导入、重启、笔记分离及双端各自恢复。
+
+## P6 断网专项验收
+
+登录后的 NAS 页面可以查看已保存的 Checklist、经营判断历史、本地财报状态和研报 HTML。模型连接、授权回调、生成和联网财报准备暂未开放。Linux 航运 OCR 使用镜像内 RapidOCR，识别有冲突时保留原始证据供人工核验。
+
+[来源与限流作用域](source-scope.md)记录项目实际使用的身份、来源键和待验证的上游额度。NAS 目前关闭联网采集和日程执行。
+
+使用已构建的本地镜像和宿主机已安装的 pytest 运行。容器没有网络，只读取挂载的测试文件及离线样本，业务数据写入容器临时目录。
+
+```sh
+python deploy/nas/tools/offline_tests.py --p6 investment-local:p6-rehearsal
+```
+
+## P7 本机升级、回退与备份
+
+从仓库根目录运行宿主工具。使用已经运行的 NAS Compose 项目、当前挂载根和该项目专用的外置工作目录。启用 P4 代理的项目同时传 `--proxy`，沿用原 HTTPS 和认证卷设置。当前及目标镜像均须提供 P7 生命周期接口。目标使用已在本机缓存的完整镜像 ID 或固定仓库摘要。工具仅连接本机 Docker socket，并核对现有容器的模板、挂载、隔离状态和镜像身份。
+
+```sh
+python -m deploy.nas.tools.maintenance upgrade --project PROJECT --root NAS_ROOT --work MAINTENANCE_ROOT --image sha256:IMAGE_ID
+python -m deploy.nas.tools.maintenance status --project PROJECT --root NAS_ROOT --work MAINTENANCE_ROOT
+python -m deploy.nas.tools.maintenance backup --project PROJECT --root NAS_ROOT --work MAINTENANCE_ROOT
+```
+
+升级时先冻结请求，确认空闲并停止旧容器，导出数据库、笔记附件、受支持的正式财报和来源归档。工作目录保存旧镜像、Compose 副本、快照清单、校验值和时间。关闭外部编辑器和维护脚本后再启动该流程。候选启动一直处于维护状态，验证数据库和运行状态后才开放写入。
+
+候选在放行前启动失败时，数据库和业务文件仍一致可在原卷启动旧镜像。需要恢复快照时，工具创建同级新目录并登记旧版本，失败版本的卷保持原状。以状态中的 `active_root` 为后续操作的目录。进程在放行中断后用同一项目和工作目录运行 `finish`，并使用状态中的活动目录。一旦记录写入可能开放，`rollback` 会拒绝，当前资料继续保留。
+
+单独恢复到新目录的命令如下。用日志中的 `backup_sha256` 核验快照。恢复目录使用独立实例 ID，先按 P5 流程运行 `import-snapshot`，再在隔离的 Compose 项目验收。认证凭据和 TLS 材料各自保管。
+
+```sh
+python -m deploy.nas.tools.maintenance restore --bundle SNAPSHOT --manifest-sha256 BACKUP_DIGEST --output NEW_ROOT
+```
+
+独立备份使用短维护窗口生成完整快照。当前工具保留每次快照和日志，备份设备、定期任务、文件增量和保留策略待实机验证。验收可设置 `NAS_P7_BASE=investment-local:p6-rehearsal`，使用 `tests/test_nas_maintenance.py` 在本机 Docker 验证升级、失败恢复和放行后写入保护。

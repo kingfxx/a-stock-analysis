@@ -1,0 +1,39 @@
+# Local P4 HTTPS acceptance. Pair explicitly with compose.yaml.
+services:
+  investment:
+    user: "65532:65532"
+    environment:
+      INVESTMENT_NAS_PROXY: "1"
+      INVESTMENT_NAS_ORIGIN: ${NAS_ORIGIN:?Set the canonical HTTPS origin}
+    volumes:
+      - auth:/var/lib/investment-auth
+      - upstream:/var/lib/investment-proxy
+  proxy:
+    image: nginx:1.30.9-alpine@sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90
+    platform: linux/amd64
+    user: "65532:65532"
+    entrypoint: ["nginx", "-c", "/etc/nginx/nas.conf", "-g", "daemon off;"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m,mode=1777
+    ports:
+      - "127.0.0.1:${NAS_HTTPS_PORT:-8768}:8443"
+    volumes:
+      - upstream:/var/lib/investment-proxy:ro
+      - type: bind
+        source: ./nginx.local.conf
+        target: /etc/nginx/nas.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NAS_TLS_ROOT:?Set NAS_TLS_ROOT to the local certificate directory}
+        target: /tls
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  auth:
+  upstream:

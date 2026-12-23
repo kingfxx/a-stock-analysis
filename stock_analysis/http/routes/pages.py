@@ -27,7 +27,8 @@ class PagesRoutes:
         if parsed.path in {'/indices','/indices.js','/indices.css','/active-etfs.js','/active-etfs.css','/congestion.js'}:
             name='indices.html' if parsed.path=='/indices' else parsed.path.lstrip('/')
             if parsed.path == '/indices':
-                body=(asset_path(name)).read_text(encoding='utf-8').replace('__RESEARCH_SIDEBAR__',rendering.research_sidebar('indices')).encode('utf-8')
+                sidebar = rendering.research_sidebar('indices', nas_account=getattr(self, '_nas_admitted', False))
+                body = asset_path(name).read_text(encoding='utf-8').replace('__RESEARCH_SIDEBAR__', sidebar).encode('utf-8')
             else:
                 body=(asset_path(name)).read_bytes()
             self.send_response(200)
@@ -78,7 +79,10 @@ class PagesRoutes:
             elif query.get('tab')==['shipping-forecast'] and code=='601919':
                 body=(asset_path('shipping-forecast.html')).read_bytes()
             else:
-                body = rendering.render_page(code, query.get("refresh") == ["1"]).encode("utf-8")
+                if getattr(self, '_nas_admitted', False):
+                    body = rendering.render_page(code, False, nas_account=True).encode('utf-8')
+                else:
+                    body = rendering.render_page(code, query.get("refresh") == ["1"]).encode("utf-8")
             content_type = "text/html; charset=utf-8"
             self._send_body(status, body, content_type)
             return True

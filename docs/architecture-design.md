@@ -61,6 +61,8 @@ PS(TTM)、ROIC、ROE、自由现金流、分红率、股息率及分位统计并
 | [app.py](../app.py) | 命令行入口，解析 `--port`、`--open-browser`，启动本地服务。 |
 | [start_dashboard.bat](../start_dashboard.bat) | Windows 本机启动脚本，切换到仓库目录、运行 Python 并打开浏览器。 |
 | [stock_analysis/http/server.py](../stock_analysis/http/server.py) | 本地 HTTP 协议、鉴权与恢复门禁，以及启动入口；按原顺序分发至 http/routes。 |
+| [stock_analysis/http/nas_access.py](../stock_analysis/http/nas_access.py) | NAS HTTPS 代理的 Unix 套接字、可信头与统一准入，默认隔离模式及 Windows 原入口不使用该代理。 |
+| [stock_analysis/infrastructure/nas_auth.py](../stock_analysis/infrastructure/nas_auth.py) | 独立管理员凭据、登录限速、可撤销会话；业务库恢复不复制认证状态。 |
 | [stock_analysis/http/routes/](../stock_analysis/http/routes/) | 航运、笔记、维护、研究、指数、行业、个股及页面资源路由；保留 URL、参数、响应和错误契约。 |
 | [stock_analysis/application.py](../stock_analysis/application.py) | 应用服务组装、共享缓存与锁、初始化及恢复清理；路径配置来自 infrastructure/app_settings.py。 |
 | [stock_analysis/domains/stocks/data_service.py](../stock_analysis/domains/stocks/data_service.py) | 显式接收路径配置的个股数据服务；加载及刷新编排、旧缓存兼容、公告列表、共享价格版本和页面初始数据，不依赖 HTTP。 |

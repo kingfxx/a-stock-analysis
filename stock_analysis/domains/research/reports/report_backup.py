@@ -10,23 +10,37 @@ from stock_analysis.infrastructure.storage import Database, DEFAULT_DATABASE
 from stock_analysis.domains.research.reports.company_report_service import CompanyReportService
 
 
+def file_sha256(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def report_files(db, snapshot):
+    """Enumerate formal report originals and their approved companion files."""
+    service = CompanyReportService(db)
+    with snapshot.connection() as conn:
+        documents = conn.execute('SELECT relative_path,content_hash FROM company_report_documents').fetchall()
+    files = {}
+    scanned = set()
+    for document in documents:
+        original = service.resolve(document['relative_path'])
+        if not original.is_file() or file_sha256(original) != document['content_hash']:
+            raise ValueError("正式财报缺失或哈希不符，备份未完成")
+        if original.parent not in scanned:
+            scanned.add(original.parent)
+            for file in original.parent.rglob('*'):
+                if file.is_file() and file.suffix in ('.pdf', '.json', '.jsonl'):
+                    files['company_reports/' + service._relative(file)] = file
+    return files
+
+
 def backup(db, destination):
     destination=Path(destination).resolve();destination.parent.mkdir(parents=True,exist_ok=True)
     if destination.exists():raise ValueError("备份目标已存在")
-    service=CompanyReportService(db)
     with tempfile.TemporaryDirectory() as temporary:
         snapshot=Database(db.backup(Path(temporary)/'stock_analysis.sqlite3'))
-        entries={'stock_analysis.sqlite3':snapshot.path}
-        with snapshot.connection() as conn:
-            docs=[dict(r) for r in conn.execute('SELECT * FROM company_report_documents')]
-        for doc in docs:
-            original=service.resolve(doc['relative_path'])
-            if not original.is_file() or hashlib.sha256(original.read_bytes()).hexdigest()!=doc['content_hash']:
-                raise ValueError("正式财报缺失或哈希不符，备份未完成")
-            for file in original.parent.rglob('*'):
-                if file.is_file() and file.suffix in ('.pdf','.json','.jsonl'):
-                    entries['company_reports/'+service._relative(file)]=file
-        hashes={name:hashlib.sha256(file.read_bytes()).hexdigest() for name,file in entries.items()}
+        entries={'stock_analysis.sqlite3':snapshot.path, **report_files(db, snapshot)}
+        hashes={name:file_sha256(file) for name,file in entries.items()}
         with zipfile.ZipFile(destination,'x',compression=zipfile.ZIP_DEFLATED) as archive:
             for name,file in entries.items():archive.write(file,name)
             archive.writestr('archive-manifest.json',json.dumps({'version':1,'sha256':hashes},indent=2))

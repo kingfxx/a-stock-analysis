@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>登录投资研究</title>
+<style>
+  body { max-width: 24rem; margin: 12vh auto; padding: 0 1rem; font: 1rem/1.6 system-ui, sans-serif; }
+  input, button { box-sizing: border-box; width: 100%; padding: .65rem; font: inherit; }
+  button { margin-top: 1rem; cursor: pointer; }
+</style>
+<main>
+  <h1>登录投资研究</h1>
+  <p role="status">__MESSAGE__</p>
+  <form action="/nas/login" method="post">
+    <input type="text" value="admin" autocomplete="username" hidden>
+    <label for="password">管理员密码</label>
+    <input id="password" type="password" name="password" autocomplete="current-password" maxlength="512" required>
+    <button type="submit">登录</button>
+  </form>
+</main>
+</html>

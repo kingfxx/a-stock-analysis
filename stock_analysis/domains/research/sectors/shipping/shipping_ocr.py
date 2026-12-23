@@ -74,7 +74,7 @@ ROUTES={'综合','欧洲','地中海','美西','美东','波红','澳新','西�
 @lru_cache(maxsize=1)
 def engine():
     runtime=PROJECT_ROOT/'data/runtime/shipping-ocr'
-    if runtime.is_dir() and str(runtime) not in sys.path:
+    if sys.platform=='win32' and runtime.is_dir() and str(runtime) not in sys.path:
         sys.path.insert(0,str(runtime))
     try:
         from rapidocr_onnxruntime import RapidOCR
@@ -120,10 +120,12 @@ def extract_month_table(raw,month):
         gray=ImageOps.grayscale(image).convert('RGB')
         scans=[recognize_rapid(image,xs,ys,3),recognize_rapid(gray,xs,ys,2),
                recognize_rapid(gray,xs,ys,3),recognize_rapid(gray,xs,ys,4)]
-    try:
-        native=recognize_native(raw)['cells']
-    except ValueError:
-        native=None  # RapidOCR can still pass if its route labels are unambiguous.
+    native=None
+    if sys.platform=='win32':
+        try:
+            native=recognize_native(raw)['cells']
+        except ValueError:
+            pass  # RapidOCR can still pass if its route labels are unambiguous.
     year,m=map(int,month.split('-'))
     headers=[''.join(token['text'] for cell in scan[0] for token in cell) for scan in scans]
     if not any(str(year-1) in h and str(year) in h and re.search(rf'(?<!\d){m}月',h) for h in headers):

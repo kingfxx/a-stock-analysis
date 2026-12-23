@@ -93,6 +93,35 @@ def test_three_year_controls_scenarios_storage_and_switching():
                 assert field('neutral',i,'cash').input_value()=='60'
                 assert result('pessimistic',i,4)=='48.00'
                 assert result('optimistic',i,4)=='72.00'
+            with page.expect_download() as download:
+                page.locator('#df-export').click()
+            exported=download.value.path()
+            snapshot=json.loads(exported.read_text(encoding='utf-8'))
+            assert snapshot['code']=='601919' and snapshot['year']==2026
+            assert snapshot['saved']['parameters']['scenarios']['neutral']['uniform_payout_ratio']==.6
+            destination=browser.new_page()
+            destination.route('**/*',route)
+            destination.emulate_media(color_scheme='dark')
+            destination.goto('http://forecast-nas.test/')
+            destination.locator('#dividend-forecast > summary').click()
+            assert destination.evaluate('localStorage.length')==0
+            destination.locator('#df-import-file').set_input_files(exported)
+            destination.wait_for_function("document.getElementById('df-uniform-payout').value==='60'")
+            destination.emulate_media(color_scheme='light')
+            assert destination.locator('#df-uniform-payout').input_value()=='60'
+            assert page.locator('#df-uniform-payout').input_value()=='60'
+            snapshot['year']=2025
+            destination.locator('#df-import-file').set_input_files({
+                'name':'wrong-year.json','mimeType':'application/json','buffer':json.dumps(snapshot).encode()})
+            destination.wait_for_function("document.getElementById('df-status').textContent.includes('不匹配')")
+            assert destination.locator('#df-uniform-payout').input_value()=='60'
+            snapshot['year']=2026
+            snapshot['saved']['parameters']['edits']['event1']=None
+            destination.locator('#df-import-file').set_input_files({
+                'name':'invalid.json','mimeType':'application/json','buffer':json.dumps(snapshot).encode()})
+            destination.wait_for_function("document.getElementById('df-status').textContent.includes('格式无效')")
+            assert destination.locator('#df-uniform-payout').input_value()=='60'
+            destination.close()
             field('neutral',0,'cash').fill('80')
             assert result('neutral',0,3)=='80.00%'
             assert result('pessimistic',0,4)=='64.00'

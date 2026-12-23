@@ -5,7 +5,7 @@ from threading import Event, Thread
 
 
 ADDRESS = b'\0investment.lifecycle.v1'
-ACTIONS = ('live', 'ready', 'freeze', 'resume')
+ACTIONS = ('live', 'ready', 'freeze', 'resume', 'prepared')
 
 
 def query(action):

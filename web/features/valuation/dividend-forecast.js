@@ -108,7 +108,40 @@
     for(const row of result.rows)row.warnings=row.warnings.map(w=>w==='分红不可用；亏损时请手填非负现金金额'?'派生分红不可用，请核对中性现金金额及情景系数':w);
     return result;
   }
-  const api={finite,quantile,profit_basis,build_history,payout_basis,calculate_scenario,target_price,scenario_factors,derive_scenario};
+  const TRANSFER_FORMAT='investment-dividend-forecast-v1',TRANSFER_LIMIT=1024*1024;
+  const transferFields=new Set(['layout_version','window','method','payoutMode','exclude','edits','confirmations','factors','scenarios',
+    'targetScenario','targetYear','targetRate','price','legacy_scenarios']);
+  function validate_transfer(text, code, year) {
+    const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+    if(new TextEncoder().encode(text).length>TRANSFER_LIMIT)throw new Error('参数文件不能超过 1 MiB。');
+    const envelope=JSON.parse(text);
+    if(envelope?.format!==TRANSFER_FORMAT||envelope.code!==code||envelope.year!==year)
+      throw new Error('参数文件的股票、财年或格式与当前页面不匹配。');
+    const saved=envelope.saved,parameters=saved?.parameters;
+    if(saved?.version!==1||typeof saved.saved_at!=='string'||!Number.isFinite(Date.parse(saved.saved_at))||
+       !record(parameters)||parameters.layout_version!==2||
+       Object.keys(parameters).some(key=>!transferFields.has(key)))
+      throw new Error('股息预测参数版本或字段无效。');
+    function check(value,depth=0) {
+      if(depth>8)throw new Error('参数文件层级无效。');
+      if(value&&typeof value==='object')for(const [key,item] of Object.entries(value)) {
+        if(['__proto__','prototype','constructor'].includes(key))throw new Error('参数文件包含不支持的字段。');
+        check(item,depth+1);
+      }
+      if(typeof value==='number'&&!Number.isFinite(value))throw new Error('参数数值超出范围。');
+    }
+    check(parameters);
+    if(!['edits','confirmations','factors'].every(field=>
+      record(parameters[field])&&Object.values(parameters[field]).every(record)))
+      throw new Error('事件、年度确认或情景系数格式无效。');
+    if(!['pessimistic','neutral','optimistic'].every(name=>{
+      const entry=parameters.scenarios?.[name];
+      return record(entry)&&['A','B','C'].includes(entry.mode)&&Array.isArray(entry.rows)&&
+        entry.rows.length===3&&entry.rows.every(record);
+    }))throw new Error('预测情景无效。');
+    return saved;
+  }
+  const api={finite,quantile,profit_basis,build_history,payout_basis,calculate_scenario,target_price,scenario_factors,derive_scenario,validate_transfer};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   if(typeof document==='undefined')return;
   window.DividendForecast=api;
@@ -164,9 +197,39 @@
       if(![0,1,2].includes(Number(fresh.targetYear)))fresh.targetYear=0;
       state=fresh;
     }
+    function saved_record(timestamp) {
+      return {version:1,saved_at:timestamp,parameters:{...state,scenarios:{...state.scenarios,
+        neutral:{...state.scenarios.neutral,mode:state.scenarios.neutral.mode==='D'?'A':state.scenarios.neutral.mode}}}};
+    }
     function persist() {
-      try {savedAt=new Date().toISOString();localStorage.setItem(key(),JSON.stringify({version:1,saved_at:savedAt,parameters:{...state,scenarios:{...state.scenarios,neutral:{...state.scenarios.neutral,mode:state.scenarios.neutral.mode==='D'?'A':state.scenarios.neutral.mode}}}}));}
+      try {savedAt=new Date().toISOString();localStorage.setItem(key(),JSON.stringify(saved_record(savedAt)));}
       catch {storageError=true;}
+    }
+    function export_parameters() {
+      const year=payload.years[0],saved=saved_record(savedAt||new Date().toISOString());
+      const text=JSON.stringify({format:TRANSFER_FORMAT,code,year,saved},null,2);
+      try {validate_transfer(text,code,year);}
+      catch(error) {render(error.message);return;}
+      const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+      const link=document.createElement('a');
+      link.href=url;link.download=`dividend-forecast-${code}-${year}.json`;link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+    async function import_parameters(event) {
+      const file=event.target.files[0],target=key(),year=payload.years[0],stock=code;
+      event.target.value='';
+      if(!file)return;
+      try {
+        if(file.size>TRANSFER_LIMIT)throw new Error('参数文件不能超过 1 MiB。');
+        const saved=validate_transfer(await file.text(),stock,year);
+        if(!payload||key()!==target||root.hidden)return;
+        if(localStorage.getItem(target)!==null&&!window.confirm('覆盖本浏览器同一股票及财年的已保存参数？'))return;
+        localStorage.setItem(target,JSON.stringify(saved));
+        consensusController?.abort();consensusSerial++;consensus=null;consensusLoading=false;consensusError='';
+        storageError=false;restore();scaffold();render('已导入当前股票及财年的参数。');
+      } catch(error) {
+        if(payload&&key()===target&&!root.hidden)render('导入失败：'+error.message);
+      }
     }
     function history() {return build_history(payload.reports,payload.events,payload.years[0],state.edits,state.confirmations,state.exclude);}
     function ratioDefault(hist) {
@@ -207,7 +270,9 @@
       const m=payload.market;
       body.innerHTML=`<p class="df-intro">按财年归属预测 · 以当前未复权股价为基准 · 参数仅在本浏览器保存</p>
         <p id="df-status" role="status" aria-live="polite"></p>
-        <div class="df-actions"><button type="button" id="df-reload">重读本地依据</button><button type="button" id="df-reset">恢复默认</button></div>
+        <div class="df-actions"><button type="button" id="df-reload">重读本地依据</button><button type="button" id="df-reset">恢复默认</button>
+          <button type="button" id="df-export">导出参数</button><button type="button" id="df-import">导入参数</button>
+          <input id="df-import-file" type="file" accept=".json,application/json" hidden></div>
         <p class="df-note">${esc(payload.name)} ${esc(code)} · 基准日 ${esc(payload.as_of_date)} · 归属财年税前口径<br>
         股价：${num(m.price)} 元（${esc(m.price_date||'未记录')}，${m.price_source?.includes('腾讯')?'腾讯未复权收盘价':m.price!==null?'本地交易日快照未复权收盘价':'缺失'}）；总股本：${amount(m.shares)} 亿股（${esc(m.shares_date||'未记录')}）。<br>A/B/C读取本地资料；选择机构预期时联网读取同花顺，预测仅用于当前页面，不保存。手动参数与原始财务事实分离。</p>
         <details><summary>查看事实来源与计算证据</summary><pre id="df-evidence"></pre></details>
@@ -267,6 +332,9 @@
       el('reset').onclick=()=>{consensusController?.abort();consensusSerial++;consensus=null;consensusLoading=false;consensusError='';state=defaults();persist();scaffold();};
       el('reset-factors').onclick=()=>{state.factors={pessimistic:{},optimistic:{}};persist();render();};
       el('reload').onclick=()=>load(true);
+      el('export').onclick=export_parameters;
+      el('import').onclick=()=>el('import-file').click();
+      el('import-file').onchange=import_parameters;
       el('consensus-reload').onclick=()=>loadConsensus();
       render(refreshed?'本地依据已更新；保留手动参数，请核对适用性。':'');
     }

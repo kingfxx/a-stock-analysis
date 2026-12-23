@@ -2,6 +2,9 @@
 !app.py
 !deploy/nas/tools/nas.py
 !deploy/nas/tools/control_socket.py
+!deploy/nas/tools/migration.py
+!deploy/nas/tools/migration_files.py
+!deploy/nas/tools/migration_evidence.py
 !deploy/nas/requirements-linux.txt
 !stock_analysis/**/*.py
 !stock_analysis/infrastructure/migrations/*.sql

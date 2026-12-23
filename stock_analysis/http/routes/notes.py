@@ -17,7 +17,8 @@ class NotesRoutes:
     def _notes_service(self):
             with app._SERVICE_LOCK:
                 if not hasattr(self.server, 'investment_notes'):
-                    self.server.investment_notes = InvestmentNotes(Path(app.settings.DATABASE_PATH).parent)
+                    self.server.investment_notes = InvestmentNotes(
+                        Path(app.settings.DATABASE_PATH).parent, fixed_root=getattr(self.server, 'notes_root', None))
             return self.server.investment_notes
 
     def _notes_request(self, parsed, *, write=False):

@@ -14,7 +14,7 @@ RESEARCH_SIDEBAR_TEMPLATE = asset_path('research-sidebar.html').read_text(encodi
 
 CHECKLIST_DISPLAY_VERSION = hashlib.sha256(asset_path('ai-checklist.js').read_bytes()).hexdigest()[:12]
 
-def render_research_sidebar(page: str, template: str) -> str:
+def render_research_sidebar(page: str, template: str, *, nas_account=False) -> str:
     """Render the shared stock picker and research navigation for each page."""
     views = (('trend', '企业经营趋势', 'trend-panel'), ('business', '主营构成', 'business-panel'), ('statements', '财务分析', 'statements-panel'), ('notes', '投资笔记', 'notes-panel'), ('industry', '行业内对比', 'industry-panel'), ('maintenance', '后台维护', 'maintenance-panel'))
     if page in ('indices', 'portfolio'):
@@ -39,16 +39,18 @@ def render_research_sidebar(page: str, template: str) -> str:
         filters = '<details id="industry-filter-details" class="industry-filter-details" hidden><summary>行业筛选</summary><div class="industry-filter-body"></div></details>\n  <details id="statement-filter-details" class="industry-filter-details statement-filter-details" open hidden><summary>财务筛选</summary><div class="statement-filter-body"></div></details>\n  <details id="business-filter-details" class="industry-filter-details business-filter-details" hidden><summary>主营筛选</summary><div class="business-filter-body"></div></details>'
         entity = ('当前标的', 'current-stock-name', 'current-stock-code', '—', '当前标的、股票选择和研究视图')
     caption, name_id, code_id, initial_name, aria_label = entity
+    if nas_account:
+        filters += '<a class="nav-link" href="/nas/account">NAS 会话</a>'
     return template.replace('__SIDEBAR_LABEL__', aria_label).replace('__ENTITY_CAPTION__', caption).replace('__ENTITY_NAME_ID__', name_id).replace('__ENTITY_CODE_ID__', code_id).replace('__ENTITY_NAME__', initial_name).replace('__ENTITY_CODE__', '—').replace('__NAV_ROLE__', nav_role).replace('__NAV_ITEMS__', ''.join(items)).replace('__FILTERS__', filters)
 
-def research_sidebar(page: str) -> str:
-    return render_research_sidebar(page, RESEARCH_SIDEBAR_TEMPLATE)
+def research_sidebar(page: str, *, nas_account=False) -> str:
+    return render_research_sidebar(page, RESEARCH_SIDEBAR_TEMPLATE, nas_account=nas_account)
 
-def render_portfolio() -> str:
+def render_portfolio(*, nas_account=False) -> str:
     return asset_path('portfolio.html').read_text(encoding='utf-8').replace(
-        '__RESEARCH_SIDEBAR__', research_sidebar('portfolio'))
+        '__RESEARCH_SIDEBAR__', research_sidebar('portfolio', nas_account=nas_account))
 
-def render_page(code: str, refresh: bool) -> str:
+def render_page(code: str, refresh: bool, *, nas_account=False) -> str:
     code, payload, error = app.data.page_payload(code, refresh)
     embedded = json.dumps(payload, ensure_ascii=False, allow_nan=False).replace('<', r'\u003c')
-    return TEMPLATE.replace('__RESEARCH_SIDEBAR__', research_sidebar('stock')).replace('__PAYLOAD__', embedded).replace('__CODE__', html.escape(code, quote=True)).replace('__ERROR__', html.escape(error))
+    return TEMPLATE.replace('__RESEARCH_SIDEBAR__', research_sidebar('stock', nas_account=nas_account)).replace('__PAYLOAD__', embedded).replace('__CODE__', html.escape(code, quote=True)).replace('__ERROR__', html.escape(error))

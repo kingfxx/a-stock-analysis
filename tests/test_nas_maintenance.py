@@ -1,0 +1,267 @@
+"""Synthetic P7 acceptance through real, network-disabled Compose containers."""
+import json
+import os
+from pathlib import Path
+import shutil
+from subprocess import run
+from sys import executable
+from uuid import uuid4
+
+import pytest
+
+from deploy.nas.tools import migration
+from deploy.nas.tools.maintenance import Maintenance
+from deploy.nas.tools.maintenance_docker import Compose
+from stock_analysis.collection.collection import read_source
+from stock_analysis.infrastructure.storage import Database
+from test_nas_migration import group_name, sample
+
+
+BASE = os.environ.get('NAS_P7_BASE')
+pytestmark = pytest.mark.skipif(not BASE, reason='requires an explicit cached Docker base for P7')
+NOTE = 'sh600000_合成.md'
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope='module')
+def images(tmp_path_factory):
+    compose = Compose('nas-p7-images')
+    assert BASE and BASE.startswith('investment-local:')
+    compose.image(BASE, require_pin=False)
+    folder = tmp_path_factory.mktemp('p7-image')
+    paths = {
+        'deploy/nas/tools/nas.py': 'nas.py',
+        'deploy/nas/tools/control_socket.py': 'control_socket.py',
+        'deploy/nas/tools/migration.py': 'migration.py',
+        'stock_analysis/container_control.py': 'stock_analysis/container_control.py',
+    }
+    instructions = []
+    for local, remote in paths.items():
+        name = Path(local).name
+        shutil.copyfile(ROOT / local, folder / name)
+        instructions.append(f'COPY {name} /app/{remote}')
+    tags = {}
+
+    def build(name, base, lines):
+        dockerfile = folder / 'Dockerfile'
+        dockerfile.write_text('\n'.join([f'FROM {base}', *lines, f'LABEL investment.p7.test={name}']) + '\n')
+        tag = 'investment-local:p7-' + name
+        compose.run([*compose.docker, 'build', '--network', 'none', '--pull=false', '-t', tag, str(folder)],
+                    timeout=90)
+        tags[name] = compose.image(tag, require_pin=False)
+
+    build('baseline', BASE, instructions)
+    build('rehearsal', 'investment-local:p7-baseline', [])
+    runtime = (folder / 'nas.py').read_text(encoding='utf-8')
+    (folder / 'failed.py').write_text(runtime.replace('        run(volumes)', '        raise RuntimeError("synthetic startup failure")'),
+                                      encoding='utf-8')
+    build('failed-start', 'investment-local:p7-baseline', ['COPY failed.py /app/nas.py'])
+    (folder / 'failed.py').write_text(runtime.replace('        Database().check()',
+                                                      '        raise RuntimeError("synthetic post-migration validation failure")'),
+                                      encoding='utf-8')
+    storage = (ROOT / 'stock_analysis/infrastructure/storage.py').read_text(encoding='utf-8')
+    (folder / 'storage.py').write_text(storage.replace('(66, "066_etf_daily.sql"))',
+                                                      '(66, "066_etf_daily.sql"), (67, "067_p7_test.sql"))'),
+                                      encoding='utf-8')
+    (folder / '067_p7_test.sql').write_text('CREATE TABLE p7_test_migration (id INTEGER PRIMARY KEY);\n')
+    build('failed-migration', 'investment-local:p7-baseline', [
+        'COPY failed.py /app/nas.py', 'COPY storage.py /app/stock_analysis/infrastructure/storage.py',
+        'COPY 067_p7_test.sql /app/stock_analysis/infrastructure/migrations/067_p7_test.sql',
+    ])
+    yield tags
+    compose.run([*compose.docker, 'image', 'rm', 'investment-local:p7-failed-start',
+                 'investment-local:p7-failed-migration'], optional=True)
+
+
+@pytest.fixture
+def project(sample, tmp_path, images, request):
+    source, _, source_id = sample
+    bundle = tmp_path / 'initial'
+    info = migration.export_snapshot(source.path.parent, bundle)
+    root = tmp_path / 'nas'
+    migration.stage_snapshot(bundle, root, info['manifest_sha256'])
+    proxy = getattr(request, 'param', False)
+    compose = Compose('nas-p7-' + uuid4().hex[:10], timeout=22, proxy=proxy)
+    if proxy:
+        compose.env.update(NAS_ORIGIN='https://investment.test', NAS_TLS_ROOT=str(tmp_path))
+    old = images['baseline']
+    compose.register_restore(root, old)
+    try:
+        if proxy:
+            compose.compose(root, old, 'run', '--pull', 'never', '--no-deps', '--rm', '-T', '--entrypoint',
+                            'python', 'investment', '-c',
+                            'from pathlib import Path; from stock_analysis.infrastructure.nas_auth import provision; '
+                            'provision(Path("/var/lib/investment-auth"), Path("/config/instance-id").read_text().strip(), '
+                            '"synthetic-p7-test-password")')
+        compose.start(root, old)
+        compose.wait(root, old, 'ready')
+        yield Maintenance(compose, root, tmp_path / 'work'), source_id
+    finally:
+        compose.compose(root, old, 'down', '--remove-orphans', '--volumes', timeout=80)
+
+
+def ledger(db):
+    with db.connection() as conn:
+        return list(row[0] for row in conn.execute('SELECT fingerprint FROM portfolio_ledger_entries ORDER BY id'))
+
+
+def test_success_and_published_writes_block_rollback(project, images, tmp_path):
+    operator, source_id = project
+    root, compose = operator.root, operator.compose
+    with operator.locked():
+        record = operator.upgrade(images['rehearsal'])
+    assert record['phase'] == 'released' and record['write_intent']
+    before_write = compose.inspect_container(root, record['target'])
+    assert before_write['Image'] == record['target']
+    synthetic_write = """
+from pathlib import Path
+from stock_analysis.infrastructure.storage import Database
+with Database().connection(write=True) as connection:
+    connection.execute("UPDATE stock_groups SET name='updated after release'")
+    connection.execute(
+        "INSERT INTO portfolio_ledger_entries(account_id,event_date,event_type,source_label,asset_type,code,name,"
+        "quantity,source_sha256,source_name,source_row,fingerprint,imported_at) "
+        "SELECT account_id,'2026-10-01',event_type,source_label,asset_type,code,name,quantity,source_sha256,"
+        "source_name,source_row+1,'new-after-upgrade',imported_at FROM portfolio_ledger_entries WHERE fingerprint='p5'"
+    )
+Path('/notes').joinpath(next(path.name for path in Path('/notes').glob('*.md'))).write_text('new note after upgrade')
+"""
+    compose.compose(root, record['target'], 'exec', '-T', 'investment', 'python', '-c', synthetic_write)
+    action = [executable, '-X', 'utf8', '-m', 'deploy.nas.tools.maintenance', 'rollback', '--project', compose.project,
+              '--root', str(root), '--work', str(operator.work)]
+    result = run(action, cwd=ROOT, capture_output=True, timeout=30)
+    assert result.returncode == 1 and '拒绝自动回退'.encode() in result.stderr
+    current = Database(root / 'data' / migration.DATABASE)
+    assert ledger(current) == ['p5', 'new-after-upgrade']
+    assert group_name(current) == 'updated after release'
+    assert (root / 'notes' / NOTE).read_text() == 'new note after upgrade'
+    assert compose.inspect_container(root, record['target'])['Id'] == before_write['Id']
+
+    restored = tmp_path / 'offline-recovery'
+    command = [executable, '-m', 'deploy.nas.tools.maintenance', 'restore', '--bundle', record['backup'],
+               '--output', str(restored), '--manifest-sha256', record['backup_sha256']]
+    assert run(command, cwd=ROOT, capture_output=True, timeout=30).returncode == 0
+    assert run(command, cwd=ROOT, capture_output=True, timeout=30).returncode == 1
+    lab = Compose('nas-p7-restore-' + uuid4().hex[:8])
+    try:
+        lab.register_restore(restored, record['old'])
+        lab.start(restored, record['old'])
+        lab.wait(restored, record['old'], 'ready')
+        snapshot = Database(restored / 'data' / migration.DATABASE)
+        assert ledger(snapshot) == ['p5']
+        assert group_name(snapshot) == '合成分组'
+        assert read_source(snapshot, source_id)[0] == b'synthetic response'
+        assert (restored / 'notes' / '资料' / '附件.txt').read_bytes() == b'synthetic attachment'
+        assert next((restored / 'data' / 'company_reports').rglob('report.pdf')).read_bytes().startswith(b'%PDF-1.4')
+        assert ledger(current) == ['p5', 'new-after-upgrade']
+    finally:
+        lab.compose(restored, record['old'], 'down', '--remove-orphans', timeout=80)
+
+
+@pytest.mark.parametrize('candidate', ['failed-start', 'failed-migration'])
+def test_candidate_failure_recovers_without_overwriting_failed_root(project, images, candidate):
+    operator, source_id = project
+    with operator.locked(), pytest.raises(RuntimeError, match='已回退'):
+        operator.upgrade(images[candidate])
+    record = operator.active()
+    assert record['phase'] == 'rolled-back'
+    active = Path(record['active_root'])
+    original = operator.root / 'data' / migration.DATABASE
+    if candidate == 'failed-migration':
+        assert active != operator.root
+        import sqlite3
+        with sqlite3.connect(original) as conn:
+            assert conn.execute('PRAGMA user_version').fetchone()[0] == 67
+            assert conn.execute('SELECT count(*) FROM p7_test_migration').fetchone()[0] == 0
+        assert (operator.root / 'config' / '.nas-release-hold').is_file()
+    else:
+        assert active == operator.root
+    restored = Database(active / 'data' / migration.DATABASE)
+    assert restored.check()['schema_version'] == 66
+    assert read_source(restored, source_id)[0] == b'synthetic response'
+    assert ledger(restored) == ['p5']
+    assert not (active / 'config' / '.nas-release-hold').exists()
+    assert operator.compose.inspect_container(active, record['old'])['Image'] == record['old']
+    operator.compose.wait(active, record['old'], 'ready')
+
+
+@pytest.mark.parametrize('project', [True], indirect=True)
+def test_admission_intent_blocks_rollback_after_interrupted_host_command(project, images, monkeypatch):
+    operator, _ = project
+    unhold = operator.unhold
+
+    def interrupt(*args):
+        raise OSError('synthetic interruption before removing the hold')
+
+    monkeypatch.setattr(operator, 'unhold', interrupt)
+    with operator.locked(), pytest.raises(OSError, match='synthetic interruption'):
+        operator.upgrade(images['rehearsal'])
+    record = operator.active()
+    assert record['phase'] == 'admitting' and record['write_intent']
+    assert operator.compose.control(operator.root, record['target'], 'prepared') == 'ok'
+    with pytest.raises(ValueError, match='拒绝自动回退'):
+        operator.rollback(record)
+    with pytest.raises(RuntimeError, match='release-held'):
+        operator.compose.control(operator.root, record['target'], 'resume')
+    operator.compose.compose(operator.root, record['target'], 'restart', 'investment', timeout=90)
+    operator.compose.wait(operator.root, record['target'], 'prepared')
+    probe = """
+from http.client import HTTPConnection
+import socket
+import sys
+
+def call(method, route, body=None, **headers):
+    host = 'investment.test'
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect('/var/lib/investment-proxy/http.sock')
+        client = HTTPConnection(host, timeout=3)
+        client.sock = sock
+        forwarded = {'Host': host, 'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https'}
+        client.request(method, route, body, forwarded | headers)
+        response = client.getresponse()
+        cookie = response.getheader('Set-Cookie')
+        response.read()
+        return response.status, cookie
+
+if sys.argv[1] == 'held':
+    assert call('GET', '/nas/login')[0] == 503
+else:
+    assert call('GET', '/nas/login')[0] == 200
+    status, cookie = call('POST', '/nas/login', 'password=synthetic-p7-test-password',
+                          **{'Origin': 'https://investment.test', 'Content-Type': 'application/x-www-form-urlencoded'})
+    assert status == 303 and cookie
+    assert call('GET', '/api/stock-groups', Cookie=cookie.split(';', 1)[0])[0] == 200
+"""
+    def check_http(state):
+        operator.compose.compose(operator.root, record['target'], 'exec', '-T', 'investment',
+                                 'python', '-c', probe, state)
+
+    check_http('held')
+    monkeypatch.setattr(operator, 'unhold', unhold)
+    with operator.locked():
+        assert operator.finish(operator.active())['phase'] == 'released'
+    check_http('running')
+
+
+def test_busy_instance_delays_upgrade_and_allows_later_standalone_backup(project, images):
+    operator, source_id = project
+    old, root, compose = images['baseline'], operator.root, operator.compose
+    original = compose.inspect_container(root, old)['Id']
+    db = Database(root / 'data' / migration.DATABASE)
+    with db.connection(write=True) as conn:
+        conn.execute("INSERT INTO collection_operations(operation_id,status,started_at) "
+                     "VALUES ('synthetic-busy','running','2026-12-23')")
+    with operator.locked(), pytest.raises(RuntimeError, match='collection'):
+        operator.upgrade(images['rehearsal'])
+    assert operator.active()['phase'] == 'aborted'
+    assert compose.inspect_container(root, old)['Id'] == original
+    assert compose.control(root, old, 'ready') == 'ok'
+    with db.connection(write=True) as conn:
+        conn.execute("UPDATE collection_operations SET status='complete' WHERE operation_id='synthetic-busy'")
+    with operator.locked():
+        backup = operator.backup()
+    assert backup['phase'] == 'backed-up'
+    assert compose.inspect_container(root, old)['Image'] == old
+    snapshot = Database(Path(backup['backup']) / 'data' / migration.DATABASE)
+    assert read_source(snapshot, source_id)[0] == b'synthetic response'
+    assert ledger(snapshot) == ['p5']

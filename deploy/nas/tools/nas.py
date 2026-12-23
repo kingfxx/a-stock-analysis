@@ -27,22 +27,39 @@ from stock_analysis.infrastructure.runtime_settings import runtime_settings
 from stock_analysis.infrastructure.storage import Database, DEFAULT_DATABASE, instance_lock
 
 
+AUTH_ROOT = Path("/var/lib/investment-auth")
+PROXY_ROOT = Path("/var/lib/investment-proxy")
+RELEASE_HOLD = ".nas-release-hold"
+
+
+def proxy_enabled():
+    enabled = os.environ.get("INVESTMENT_NAS_PROXY", "0")
+    if enabled not in ("0", "1"):
+        raise RuntimeError("NAS 代理模式配置无效")
+    return enabled == "1"
+
+
 def check_container():
     if not runtime_settings().isolated or os.geteuid() == 0:
         raise RuntimeError("需要非 root NAS 隔离环境")
     check_isolation({p.name for p in Path("/sys/class/net").iterdir()},
-                    Path("/proc/self/mountinfo").read_text())
+                    Path("/proc/self/mountinfo").read_text(), proxy=proxy_enabled())
+    if proxy_enabled() and any(AUTH_ROOT.samefile(directory) for directory in
+                               (PROXY_ROOT, Path("/app/data"), Path("/notes"))):
+        raise RuntimeError("NAS 认证卷不可与代理、数据库或笔记共享")
 
 
-def check_isolation(interfaces, mountinfo):
+def check_isolation(interfaces, mountinfo, *, proxy=False):
     if interfaces != {"lo"}:
         raise RuntimeError("隔离演练需要 network_mode: none")
     mounts = {}
     for line in mountinfo.splitlines():
         fields = line.split()
         mounts[fields[4]] = fields[5].split(",")
-    for target, flag in (("/app/data", "rw"), ("/notes", "rw"), ("/config", "ro"),
-                         ("/run/secrets", "ro")):
+    required = [("/app/data", "rw"), ("/notes", "rw"), ("/config", "ro"), ("/run/secrets", "ro")]
+    if proxy:
+        required.extend(((str(AUTH_ROOT), "rw"), (str(PROXY_ROOT), "rw")))
+    for target, flag in required:
         if flag not in mounts.get(target, ()):
             raise RuntimeError(f"挂载或读写模式错误：{target}")
 
@@ -102,8 +119,11 @@ class Volumes:
             # Claim the empty directory before another provisioning process can use it.
             with path.open("xb"):
                 pass
-        elif action == "import-sample":
+        elif action in ("import-sample", "import-snapshot"):
             self.check_database(path)
+            if action == "import-sample" and any((self.config / name).exists() or (self.config / name).is_symlink()
+                                                 for name in ("migration.json", "migration.sha256")):
+                raise RuntimeError("P5 暂存卷必须使用 import-snapshot 校验后登记")
             if any((self.data / name).exists() for name in ("ai-private", "runtime", "credentials")):
                 raise RuntimeError("样本含本机凭据或运行环境目录")
         else:
@@ -112,7 +132,14 @@ class Volumes:
             db = Database(path)
             if action == "create":
                 db.initialize()
-            db.check()
+            if action == "import-snapshot":
+                if __package__:
+                    from .migration import check_staged
+                else:
+                    from migration import check_staged
+                check_staged(self.data, self.notes, self.config)
+            else:
+                db.check()
             for marker, expected in markers:
                 with marker.open("x", encoding="ascii") as stream:
                     stream.write(expected)
@@ -121,6 +148,14 @@ class Volumes:
 def run(volumes):
     from control_socket import listen
     from stock_analysis.container_control import ContainerControl
+    auth_options = {}
+    if proxy_enabled():
+        from stock_analysis.http.nas_access import NasAccess
+        from stock_analysis.infrastructure.nas_auth import NasAuth
+
+        auth = NasAuth(AUTH_ROOT, volumes.identity())
+        auth_options = dict(nas_access=NasAccess(os.environ["INVESTMENT_NAS_ORIGIN"], auth),
+                            proxy_socket=PROXY_ROOT / "http.sock", notes_root=volumes.notes)
 
     def check_ready():
         check_container()
@@ -130,7 +165,8 @@ def run(volumes):
         from stock_analysis.application import _cancel_runtime_work
         _cancel_runtime_work()
 
-    control = ContainerControl(check_ready, cancel)
+    control = ContainerControl(check_ready, cancel,
+                               release_held=lambda: os.path.lexists(volumes.config / RELEASE_HOLD))
     signal.signal(signal.SIGTERM, control.terminate)
     signal.signal(signal.SIGINT, control.terminate)
     if stop_pending:
@@ -138,16 +174,40 @@ def run(volumes):
     with listen(control):
         from stock_analysis.http.server import serve
         try:
-            serve(8765, nas_check=volumes.check, control=control)
+            serve(8765, nas_check=volumes.check, control=control, **auth_options)
         finally:
             control.finish()
 
 
+def provision_admin(volumes, reset):
+    from getpass import getpass
+    from stock_analysis.infrastructure.nas_auth import provision
+
+    if not proxy_enabled() or not sys.stdin.isatty():
+        raise RuntimeError("管理员设置需要启用代理配置并使用本地终端")
+    with instance_lock(DEFAULT_DATABASE):
+        volumes.check(DEFAULT_DATABASE)
+        password = getpass("NAS 管理员密码：")
+        if password != getpass("再次输入密码："):
+            raise ValueError("两次输入的密码不一致")
+        provision(AUTH_ROOT, volumes.identity(), password, reset=reset)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("create", "import-sample", "serve", "check"))
+    parser.add_argument("action", choices=("create", "import-sample", "import-snapshot", "serve", "check", "release-info",
+                                           "release-check",
+                                           "auth-init", "auth-reset"))
     args = parser.parse_args()
     os.umask(0o077)
+    if args.action == "release-info":
+        import json
+        from stock_analysis.infrastructure.storage import MIGRATIONS
+
+        if not runtime_settings().isolated:
+            raise RuntimeError("需要 NAS 镜像")
+        print(json.dumps({"protocol": 1, "schema": MIGRATIONS[-1][0]}))
+        return
     check_container()
     volumes = Volumes(Path("/app/data"), Path("/notes"), Path("/config"), Path("/run/secrets"))
     if args.action == "serve":
@@ -155,6 +215,15 @@ def main():
     elif args.action == "check":
         volumes.check(DEFAULT_DATABASE)
         Database().validate_existing()
+    elif args.action == "release-check":
+        from control_socket import query as control_query
+
+        if control_query("prepared"):
+            raise RuntimeError("候选服务未处于可核验的冻结状态")
+        volumes.check(DEFAULT_DATABASE)
+        Database().check()
+    elif args.action in ("auth-init", "auth-reset"):
+        provision_admin(volumes, args.action == "auth-reset")
     else:
         volumes.provision(args.action)
 

@@ -146,8 +146,13 @@ window.initBusinessJudgment = function(state, actions, openSettings) {
   async function refresh() {
     clearTimeout(timer);view='report';const seq=++epoch,code=state.code;
     const data=await api(base+'?code='+encodeURIComponent(code));if(seq!==epoch || code!==state.code || !dialog.open)return;
-    current=data;header();dialog.append(el('p','依据宏观环境、行业五力和公司能力形成明确经营判断。生成分为联网检索与分析两阶段，共两次模型请求；查看与历史不会调用模型。','ai-meta'));
-    const generate=button(data.report ? '重新生成':'生成经营判断',()=>generateReport());generate.classList.add('business-generate');generate.disabled=!!data.active || busy || !!data.quality?.updating;dialog.append(generate);
+    current=data;header();
+    if(data.read_only){
+      dialog.append(el('p','NAS 仅供查看本地历史，暂未启用联网检索和生成。','ai-meta'));
+    }else{
+      dialog.append(el('p','依据宏观环境、行业五力和公司能力形成明确经营判断。生成分为联网检索与分析两阶段，共两次模型请求；查看与历史不会调用模型。','ai-meta'));
+      const generate=button(data.report ? '重新生成':'生成经营判断',()=>generateReport());generate.classList.add('business-generate');generate.disabled=!!data.active || busy || !!data.quality?.updating;dialog.append(generate);
+    }
     if(data.quality?.updating)dialog.append(el('p','本地数据更新中，请稍后生成。','ai-message'));
     if(data.active){
       const active=data.active,clock=el('p',undefined,'ai-message business-progress');clock.setAttribute('aria-live','off');
@@ -157,7 +162,7 @@ window.initBusinessJudgment = function(state, actions, openSettings) {
     }
     const attempt=data.latest_attempt;failure(dialog,attempt);
     if(data.changed && data.report)dialog.append(el('p','资料日期或本地证据已变化；下面保留上次结果，点击重新生成更新。','ai-message'));
-    if(data.report)report(data.report);else dialog.append(el('p',data.data_error || '尚无保存的经营判断。生成时将联网检索当前公司资料。'));
+    if(data.report)report(data.report);else dialog.append(el('p',data.data_error || (data.read_only ? '尚无保存的经营判断。' : '尚无保存的经营判断。生成时将联网检索当前公司资料。')));
   }
   async function generateReport() {
     if(busy)return;busy=true;const code=state.code,clickedAt=Date.now();
@@ -191,6 +196,8 @@ window.initBusinessJudgment = function(state, actions, openSettings) {
     const data=await api(base+'/history?code='+encodeURIComponent(code)+(cursor ? '&cursor='+encodeURIComponent(cursor):''));if(seq!==epoch || code!==state.code || !dialog.open)return;
     if(!append){
       selectedHistory.clear();header();dialog.append(el('h3','已保存的经营判断'));
+    }
+    if(!append && !data.read_only){
       const toolbar=el('div',undefined,'ai-toolbar');
       historyCount=el('span','已选 0 条','ai-meta');historyDeleteButton=button('删除所选',deleteHistory);
       toolbar.append(button('全选已加载',()=>{
@@ -203,11 +210,15 @@ window.initBusinessJudgment = function(state, actions, openSettings) {
     dialog.querySelector('.business-more')?.remove();
     if(!data.items.length && !append)dialog.append(el('p','暂无历史记录。'));
     for(const item of data.items){
-      const row=el('div',undefined,'ai-history-row'),checkbox=el('input',undefined,'ai-history-select');checkbox.type='checkbox';checkbox.value=item.id;
-      checkbox.setAttribute('aria-label','选择记录 '+date(item.created_at)+' '+item.id);checkbox.disabled=['queued','running','validating'].includes(item.status);
-      checkbox.addEventListener('change',()=>{if(checkbox.checked)selectedHistory.add(item.id);else selectedHistory.delete(item.id);updateHistorySelection();});
+      const row=el('div',undefined,'ai-history-row');
+      if(!data.read_only){
+        const checkbox=el('input',undefined,'ai-history-select');checkbox.type='checkbox';checkbox.value=item.id;
+        checkbox.setAttribute('aria-label','选择记录 '+date(item.created_at)+' '+item.id);checkbox.disabled=['queued','running','validating'].includes(item.status);
+        checkbox.addEventListener('change',()=>{if(checkbox.checked)selectedHistory.add(item.id);else selectedHistory.delete(item.id);updateHistorySelection();});
+        row.append(checkbox);
+      }
       const node=button(`${date(item.created_at)} · ${item.status} · ${item.summary || '无结果'}`,async()=>{const seq=++epoch,code=state.code;const run=await api(base+'/runs/'+item.id);if(seq!==epoch || code!==state.code || !dialog.open)return;view='saved';header();if(run.result)report(run);else if(run.error)failure(dialog,run);else dialog.append(el('p','该任务尚无成功结果。'));});
-      node.classList.add('ai-history-item');row.append(checkbox,node);dialog.append(row);
+      node.classList.add('ai-history-item');row.append(node);dialog.append(row);
     }
     if(data.next_cursor){const more=button('更多记录',()=>history(data.next_cursor,true));more.classList.add('business-more');dialog.append(more);}
   }

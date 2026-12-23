@@ -39,7 +39,8 @@ class PortfolioRoutes:
                 self._send_body(200, asset_path(path[1:]).read_bytes(), ASSETS[path] + '; charset=utf-8')
                 return True
             if path == '/portfolio':
-                self._send_body(200, render_portfolio().encode(), 'text/html; charset=utf-8')
+                page = render_portfolio(nas_account=getattr(self, '_nas_admitted', False))
+                self._send_body(200, page.encode(), 'text/html; charset=utf-8')
                 return True
             query = parse_qs(parsed.query, keep_blank_values=True)
             allowed = {'snapshot', 'account', 'day', 'estimate'} if path in SNAPSHOT_READS else (

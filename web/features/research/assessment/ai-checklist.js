@@ -450,19 +450,24 @@ window.initAIChecklist = function(state) {
     dialog.replaceChildren(); header(dialog,'投资 checklist · '+(state.name || '')+' '+state.code);
     const toolbar=el('div',undefined,'ai-toolbar');
     toolbar.append(button('历史记录',openHistory));
-    const prepare=button(preparing ? '财报准备中…' : '准备财报资料',()=>prepareReports(false));
-    const update=button('刷新财报版本',()=>prepareReports(true));
-    prepare.disabled=update.disabled=preparing || Boolean(overview.active);
-    const generateButton=button(overview.report ? '重新生成' : '生成 checklist',()=>generate(Boolean(overview.report)));
-    generateButton.disabled=preparing || Boolean(overview.active || updating || overview.quality?.updating || overview.data_error);
-    toolbar.append(prepare,update,generateButton,el('span','生成时使用 ChatGPT 额度','ai-meta'));dialog.append(toolbar);
+    if (overview.read_only) {
+      toolbar.append(el('span','NAS 仅供查看本地历史，暂未启用联网准备和生成。','ai-meta'));
+    } else {
+      const prepare=button(preparing ? '财报准备中…' : '准备财报资料',()=>prepareReports(false));
+      const update=button('刷新财报版本',()=>prepareReports(true));
+      prepare.disabled=update.disabled=preparing || Boolean(overview.active);
+      const generateButton=button(overview.report ? '重新生成' : '生成 checklist',()=>generate(Boolean(overview.report)));
+      generateButton.disabled=preparing || Boolean(overview.active || updating || overview.quality?.updating || overview.data_error);
+      toolbar.append(prepare,update,generateButton,el('span','生成时使用 ChatGPT 额度','ai-meta'));
+    }
+    dialog.append(toolbar);
     const cached=el('div',undefined,'checklist-report-cache');
     cached.append(el('strong','本地财报资料'));
     for (const doc of overview.company_reports || []) {
       const type=doc.report_type==='annual' ? '年报' : '中报';
       const states={ready:'已解析，可复用',unparsed:'已下载，待解析',missing_file:'原件缺失',missing:'尚未下载'};
       const row=el('p',type+'：'+(doc.report_period || '尚未下载')+(doc.version ? ' · '+doc.version : '')+' · '+states[doc.state],'ai-meta');
-      if (doc.outdated) row.append(el('span','；早于本地财务期 '+doc.expected_period+'，请准备或刷新财报','ai-message'));
+      if (doc.outdated) row.append(el('span','；早于本地财务期 '+doc.expected_period+(overview.read_only ? '' : '，请准备或刷新财报'),'ai-message'));
       if (doc.report_period && /^https:\/\//.test(doc.source_url || '')) {const link=el('a',' 来源公告');link.href=doc.source_url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);}
       cached.append(row);
     }
@@ -471,8 +476,16 @@ window.initAIChecklist = function(state) {
     if (overview.data_error) dialog.append(el('p',overview.data_error,'ai-message'));
     if (overview.latest_attempt?.error) dialog.append(el('p',overview.latest_attempt.error,'ai-message'));
     const report=currentReport;
-    if (!report?.result?.items) {const ready=overview.company_reports?.every(doc=>doc.state==='ready' && !doc.outdated);dialog.append(el('p',ready ? '财报资料已准备好，可点击生成 checklist。' : '先准备年报和中报资料，再点击生成。已有解析结果会直接复用。'));dataRange(dialog);return;}
-    if (report.snapshot_hash!==overview.current_snapshot_hash) dialog.append(el('p','资料已变化，本版本保留生成时的依据，可重新生成。','ai-message'));
+    if (!report?.result?.items) {
+      if (overview.read_only) dialog.append(el('p','暂无保存的 checklist。'));
+      else {
+        const ready=overview.company_reports?.every(doc=>doc.state==='ready' && !doc.outdated);
+        dialog.append(el('p',ready ? '财报资料已准备好，可点击生成 checklist。' : '先准备年报和中报资料，再点击生成。已有解析结果会直接复用。'));
+        dataRange(dialog);
+      }
+      return;
+    }
+    if (!overview.read_only && report.snapshot_hash!==overview.current_snapshot_hash) dialog.append(el('p','资料已变化，本版本保留生成时的依据，可重新生成。','ai-message'));
     dialog.append(el('p','生成于 '+date(report.completed_at)+generationTime(report)+' · '+dataDates(report),'ai-meta'));
     const table=el('table',undefined,'checklist-table');
     const titles=Object.fromEntries(report.input.checklist_items.map(i=>[i.id,i.title]));
@@ -546,10 +559,12 @@ window.initAIChecklist = function(state) {
   async function openHistory() {
     view='history'; open(dialog); historyCursor=null; selectedHistory.clear(); dialog.replaceChildren(); header(dialog,'checklist历史 · ' + state.code);
     const toolbar=el('div',undefined,'ai-toolbar');
+    toolbar.append(button('本次报告',() => {view='report'; currentReport=overview.report; renderReport();}));
+    dialog.append(toolbar);
+    if (overview.read_only) {await moreHistory();return;}
     historyCount=el('span','已选 0 条','ai-meta');
     historyDeleteButton=button('删除所选',deleteHistory);
-    toolbar.append(button('本次报告',() => {view='report'; currentReport=overview.report; renderReport();}),
-      button('全选已加载',() => {
+    toolbar.append(button('全选已加载',() => {
         for (const checkbox of dialog.querySelectorAll('.ai-history-select:not(:disabled)')) {
           checkbox.checked=true; selectedHistory.add(checkbox.value);
         }
@@ -559,7 +574,7 @@ window.initAIChecklist = function(state) {
         for (const checkbox of dialog.querySelectorAll('.ai-history-select')) checkbox.checked=false;
         updateHistorySelection();
       }),historyDeleteButton,historyCount);
-    dialog.append(toolbar,el('p','删除会移除本地数据库中的报告、任务记录及不再被其他报告引用的数据快照。正在分析的任务须先取消。','ai-meta'));
+    dialog.append(el('p','删除会移除本地数据库中的报告、任务记录及不再被其他报告引用的数据快照。正在分析的任务须先取消。','ai-meta'));
     updateHistorySelection();
     await moreHistory();
   }
@@ -588,19 +603,22 @@ window.initAIChecklist = function(state) {
     if (!data.items.length && !historyCursor) dialog.append(el('p','暂无checklist记录'));
     for (const item of data.items) {
       const row=el('div',undefined,'ai-history-row');
-      const checkbox=el('input',undefined,'ai-history-select'); checkbox.type='checkbox'; checkbox.value=item.id;
-      checkbox.setAttribute('aria-label','选择记录 '+date(item.created_at)+' '+item.id);
-      checkbox.disabled=['queued','running','validating'].includes(item.status);
-      checkbox.addEventListener('change',() => {
-        if (checkbox.checked) selectedHistory.add(item.id); else selectedHistory.delete(item.id);
-        updateHistorySelection();
-      });
+      if (!data.read_only) {
+        const checkbox=el('input',undefined,'ai-history-select'); checkbox.type='checkbox'; checkbox.value=item.id;
+        checkbox.setAttribute('aria-label','选择记录 '+date(item.created_at)+' '+item.id);
+        checkbox.disabled=['queued','running','validating'].includes(item.status);
+        checkbox.addEventListener('change',() => {
+          if (checkbox.checked) selectedHistory.add(item.id); else selectedHistory.delete(item.id);
+          updateHistorySelection();
+        });
+        row.append(checkbox);
+      }
       const node = button(date(item.created_at) + ' · ' + taskText(item) + ' · ' + item.model + '\n' + (item.summary || ''), async () => {
         const report = await api('/api/analysis/runs/' + item.id);
         if (report.code !== state.code) return;
         view='report'; currentReport=report; renderReport();
         if (report.error) dialog.append(el('p',report.error,'ai-message'));
-      }); node.classList.add('ai-history-item'); row.append(checkbox,node); dialog.append(row);
+      }); node.classList.add('ai-history-item'); row.append(node); dialog.append(row);
     }
     historyCursor=data.next_cursor;
     if (historyCursor) {const more=button('更多历史',moreHistory); more.dataset.moreHistory='true'; dialog.append(more);}
@@ -608,6 +626,7 @@ window.initAIChecklist = function(state) {
   async function openSettings() {
     open(settings); settings.replaceChildren(); header(settings,'AI 设置');
     status = await api('/api/ai/status');
+    if (status.read_only) {settings.append(el('p','NAS 仅供查看本地历史，暂未启用模型连接和生成。','ai-message'));return;}
     settings.append(el('p',status.connected ? '账号：' + status.account : '尚未连接 ChatGPT'));
     settings.append(el('p',status.plan_authorized ? '已授权使用 ChatGPT 额度' : '尚未授权使用 ChatGPT 额度','ai-meta'));
     if (status.error) settings.append(el('p',status.error,'ai-message'));

@@ -6,10 +6,11 @@ from stock_analysis.runtime_control import RuntimeControl
 
 
 class ContainerControl(RuntimeControl):
-    def __init__(self, check_mounts, cancel):
+    def __init__(self, check_mounts, cancel, *, release_held=lambda: False):
         super().__init__()
         self.check_mounts = check_mounts
         self.cancel = cancel
+        self.release_held = release_held
         self.terminating = False
         self.last_poll = None
         self.failures = 0
@@ -56,6 +57,10 @@ class ContainerControl(RuntimeControl):
 
         server.service_actions = poll
         super().bind(server, activity_check)
+        if self.release_held():
+            with self.lock, server.request_gate.lock:
+                server.request_gate.blocked = True
+                self.phase = 'frozen'
 
     def drain(self):
         """Run under the instance lock after the scheduler and archive have closed."""
@@ -67,14 +72,14 @@ class ContainerControl(RuntimeControl):
                 raise RuntimeError('NAS 等待工作线程退出超时')
             sleep(.1)
 
-    def _ready(self):
+    def _ready(self, *, frozen=False):
         server = self.server
-        if self.terminating or self.phase != 'running' or not server:
+        if self.terminating or self.phase != ('frozen' if frozen else 'running') or not server:
             return False
         if self.last_poll is None or monotonic() - self.last_poll > 5:
             return False
         with server.request_gate.lock:
-            if (server.request_gate.blocked or server.restore_manager.pending
+            if (server.request_gate.blocked != frozen or server.restore_manager.pending
                     or server.restore_manager.state.get('phase') == 'uncertain'):
                 return False
         scheduler = server.scheduler
@@ -102,10 +107,17 @@ class ContainerControl(RuntimeControl):
         if action == 'resume':
             if self.terminating or self.phase != 'frozen':
                 return 'not-frozen'
+            if self.release_held():
+                return 'release-held'
             with self.server.request_gate.lock:
                 self.server.request_gate.blocked = False
             self.phase = 'running'
             return 'ok'
+        if action == 'prepared':
+            try:
+                return 'ok' if self._ready(frozen=True) else 'unavailable'
+            except Exception:
+                return 'unavailable'
         if action not in ('ready', 'freeze'):
             return 'invalid'
         if action == 'freeze' and self.server:

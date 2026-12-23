@@ -119,6 +119,14 @@ def business_service():
                 prompt_factory=business.prompt, validator=business.validate, output_version=business.OUTPUT_VERSION, shared=shared)
         return _AI_SERVICES[key]
 
+def analysis_history(*, business=False):
+    from stock_analysis.domains.research.assessment.analysis_history import AnalysisHistory
+    from stock_analysis.domains.research.assessment.business_judgment import OUTPUT_VERSION as BUSINESS_VERSION
+
+    return AnalysisHistory(Database(settings.DATABASE_PATH), output_version=BUSINESS_VERSION if business else OUTPUT_VERSION,
+                           include_company_reports=not business)
+
+
 def _initialize_runtime(db, skip_legacy=False):
     runtime=db.initialize();StockCleanupService(db).recover();db.check();db.automatic_backup()
     from stock_analysis.domains.stocks.collection_operations import StockCollections

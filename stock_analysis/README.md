@@ -9,6 +9,8 @@
 | `runtime.py` | HTTP 服务、唯一调度器、退出与恢复重载生命周期 |
 | `runtime_control.py` | 可选桌面生命周期控制：事件循环就绪、恢复换绑、关闭准入后检查活动与安全退出；不导入 UI |
 | `container_control.py` | NAS 复用 RuntimeControl 和 RequestGate，处理发布冻结、就绪检查、停机取消和等待。信号与容器内 Unix 套接字适配在 deploy/nas/tools |
+| `deploy/nas/tools/migration.py` | 一次性离线快照、证据哈希和卷暂存。复用 SQLite 备份及正式财报清单，容器只在通过校验后登记新卷。 |
+| `deploy/nas/tools/maintenance.py` | 宿主 NAS 发布、备份及隔离恢复。Compose 调用单独封装，维护标记跨容器重启生效，放行意图入日志后禁止自动回退。 |
 | `desktop/` | 可选 Windows 托盘、命名互斥量/激活事件及轮转日志；通过 runtime 控制后台，与 HTTP 共用一个进程 |
 | `desktop/restart.py` | 托盘重启的完整进程交接：同环境 pythonw 启动、等待原进程退出，保留端口且不重复打开浏览器；不导入业务模块 |
 | `maintenance/runtime_activity.py` | 退出前检查持久化采集、同步、分析状态；NAS 发布复查备份与子进程锁，宿主停机按原采集状态请求取消 |
@@ -16,6 +18,8 @@
 | `infrastructure/memory_reclaim.py` | 无前台请求一小时且无任务时，每小时GC及Windows未使用LFH堆页回收，记录前后真实内存；复用原请求/恢复门禁，不压活跃工作集；runtime拥有实例 |
 | `application.py` | 唯一数据服务、行业/AI/维护实例组装，以及初始化和恢复清理 |
 | `http/` | server 保留协议/鉴权/门禁，routes 按功能分发；rendering 负责侧栏、页面模板与安全插值 |
+| `http/nas_access.py` · `http/routes/auth.py` | NAS 专用 Unix 上游、可信 HTTPS Origin 与 Cookie 准入；登录、会话页及注销 |
+| `infrastructure/nas_auth.py` | 独立卷的本地管理员凭据、登录限速和进程内多设备会话，恢复重绑时统一撤销 |
 | `infrastructure/` | SQLite 连接、事务、版本检查及网络基础；SQL 历史在 `migrations/` |
 | `collection/` | 公共运行控制、来源归档、预算、锁、限速、调度及已注册任务适配；publication_counts提供不含IO的发布计数，collection_progress只读汇总公共批次 |
 | `maintenance/` | 统计、备份恢复、空间整理和清理 |
