@@ -16,6 +16,7 @@ from stock_analysis.domains.research.assessment.checklist_validation import prom
 from stock_analysis.domains.research.ai.ai_provider import ChatGPTProvider
 from stock_analysis.domains.stocks.source_parsers import normalize_code
 from stock_analysis.infrastructure.app_settings import AppSettings
+from stock_analysis.infrastructure.runtime_settings import runtime_settings
 from stock_analysis.domains.stocks.data_service import StockDataService
 from stock_analysis.domains.stocks.collection_process import StockCollectionProcesses
 
@@ -125,7 +126,11 @@ def _initialize_runtime(db, skip_legacy=False):
     recover_operations(db)
     recovered=db.recover_interrupted_runs()
     industry_recovered=IndustryService(db).recover_interrupted_runs()
-    ai_recovered=ai_service().repository.recover()
+    if runtime_settings().models:
+        ai_recovered = ai_service().repository.recover()
+    else:
+        from stock_analysis.domains.research.assessment.analysis_repository import AnalysisRepository
+        ai_recovered = AnalysisRepository(db, output_version=OUTPUT_VERSION).recover()
     chips,_=data.services(initialized=True)
     # After restoring, do not silently import newer external cache files into the snapshot.
     if not skip_legacy:
@@ -162,8 +167,31 @@ def _shutdown_activity():
     from stock_analysis.maintenance.runtime_activity import has_background_work
     return _runtime_worker_activity() or has_background_work(Database(settings.DATABASE_PATH))
 
-def _clear_runtime_services():
+
+def _release_activity():
+    from stock_analysis.maintenance.runtime_activity import release_blocker
+    return release_blocker(Database(settings.DATABASE_PATH)) or ('worker' if _runtime_worker_activity() else '')
+
+
+def _cancel_runtime_work():
+    from stock_analysis.maintenance.runtime_activity import cancel_collections
+    cancel_collections(Database(settings.DATABASE_PATH))
     with _SERVICE_LOCK:
+        service = _AI_SERVICES.get(str(Path(settings.DATABASE_PATH).resolve()))
+    if service:
+        # Both analysis variants share a queue. Cancel the waiting run first.
+        with service.db.connection() as conn:
+            active = [row[0] for row in conn.execute(
+                "SELECT id FROM ai_analysis_runs WHERE status IN ('queued','running','validating') "
+                "ORDER BY status='queued' DESC")]
+        for run_id in active:
+            service.cancel(run_id)
+
+def _clear_runtime_services():
+    global LOCAL_SESSION_TOKEN
+    with _SERVICE_LOCK:
+        if runtime_settings().isolated:
+            LOCAL_SESSION_TOKEN = secrets.token_urlsafe(32)
         data._SERVICES.clear(); _AI_SERVICES.clear(); _INDUSTRY_SERVICES.clear(); _MAINTENANCE_SERVICES.clear()
         data._DATA_LOCKS.clear()
         _ALUMINUM_SERVICES.clear()

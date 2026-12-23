@@ -1,0 +1,136 @@
+name: NAS image
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a private SHA image after verification
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nas-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+  DOCKER_BUILD_SUMMARY: "false"
+  IMAGE: ghcr.io/kingfxx/a-stock-analysis
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'kingfxx/a-stock-analysis' &&
+      github.actor == 'kingfxx' && github.triggering_actor == 'kingfxx' &&
+      github.event.repository.default_branch == 'main' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'push' && github.ref_type == 'tag' &&
+        github.event.created && !github.event.deleted && !github.event.forced))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.target.outputs.version }}
+      schema: ${{ steps.audit.outputs.schema }}
+      imageid: ${{ steps.build.outputs.imageid }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: target
+        run: python3 deploy/nas/tools/release.py target >> "$GITHUB_OUTPUT"
+      - &builder
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 2
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/nas/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=nas-linux-amd64
+          cache-to: type=gha,scope=nas-linux-amd64,mode=max
+          tags: ${{ env.IMAGE }}:${{ steps.target.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/kingfxx/a-stock-analysis
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.target.outputs.version }}
+      - id: audit
+        env:
+          VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          python3 deploy/nas/tools/audit_image.py "$IMAGE:$VERSION" "$GITHUB_SHA" "$VERSION" >> "$GITHUB_OUTPUT"
+          python3 deploy/nas/tools/offline_tests.py "$IMAGE:$VERSION"
+          python3 deploy/nas/tools/smoke.py --image "$IMAGE:$VERSION"
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push' || inputs.publish == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      SCHEMA: ${{ needs.verify.outputs.schema }}
+    steps:
+      - *checkout
+      - name: Recheck target
+        run: test "$(python3 deploy/nas/tools/release.py target)" = "version=$VERSION"
+      - *builder
+      - id: load
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/nas/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=nas-linux-amd64
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/kingfxx/a-stock-analysis
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+      - name: Compare with tested image and retest any cache miss
+        env:
+          VERIFIED_ID: ${{ needs.verify.outputs.imageid }}
+          LOADED_ID: ${{ steps.load.outputs.imageid }}
+        run: |
+          test -n "$VERIFIED_ID" && test -n "$LOADED_ID"
+          test "$(python3 deploy/nas/tools/audit_image.py "$IMAGE:$VERSION" "$GITHUB_SHA" "$VERSION")" = "schema=$SCHEMA"
+          if [[ "$VERIFIED_ID" != "$LOADED_ID" ]]; then
+            python3 deploy/nas/tools/offline_tests.py "$IMAGE:$VERSION"
+            python3 deploy/nas/tools/smoke.py --image "$IMAGE:$VERSION"
+          fi
+      - name: Publish once and verify private access
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d)"
+          python3 deploy/nas/tools/ghcr.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nas-${{ env.VERSION }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/nas-release/manifest.json
+            ${{ runner.temp }}/nas-release/compose.yaml
+            ${{ runner.temp }}/nas-release/.env.example
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

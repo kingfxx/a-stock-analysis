@@ -22,6 +22,7 @@ from threading import Lock
 from uuid import uuid4
 
 import requests
+from stock_analysis.infrastructure.runtime_settings import require_collection
 
 from stock_analysis.infrastructure.network import create_data_session
 from stock_analysis.infrastructure.storage import StorageError, instance_lock, utc_now
@@ -611,6 +612,7 @@ class RequestCollector:
         Request metadata must be sanitized by the adapter. Exceptions are recorded
         by class only because SDK diagnostics may contain authentication material.
         """
+        require_collection()
         policy=self.batch_policy(batch_id,provider,self.policy_for(provider))
         for attempt in range(1,policy.max_attempts+1):
             if provider in self.halted:
@@ -716,6 +718,7 @@ class RequestCollector:
     def request(self, batch_id, provider, dataset, method, url, params=None, *, data=None, headers=None, expect='json',
                 healthy_response=None, evidence_mode='archive', recovery_token=None, stock_fast=False,index_parallel=False,
                 industry_profile=None):
+        require_collection()
         method=method.upper()
         from stock_analysis.collection.execution_context import current_execution
         execution = current_execution.get()

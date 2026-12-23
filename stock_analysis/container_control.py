@@ -1,0 +1,133 @@
+"""Container lifecycle on the same listener, admission gate and scheduler as desktop."""
+from os.path import samestat
+from time import monotonic, sleep
+
+from stock_analysis.runtime_control import RuntimeControl
+
+
+class ContainerControl(RuntimeControl):
+    def __init__(self, check_mounts, cancel):
+        super().__init__()
+        self.check_mounts = check_mounts
+        self.cancel = cancel
+        self.terminating = False
+        self.last_poll = None
+        self.failures = 0
+
+    def terminate(self, *_):
+        # May interrupt startup, SQLite, or a lock holder. Never block here.
+        self.terminating = True
+
+    def bind(self, server, activity_check):
+        self.last_poll = None
+        self.bound_database = server.database_path.stat()
+        original = server.service_actions
+        cancelled = False
+        recheck = False
+
+        def poll():
+            nonlocal cancelled, recheck
+            original()
+            self.last_poll = monotonic()
+            if not self.terminating:
+                return
+            with self.lock:
+                gate = server.request_gate
+                with gate.lock:
+                    active = gate.active
+                    maintenance = gate.blocked and self.phase != 'frozen'
+                if maintenance or server.restore_manager.pending:
+                    return
+                if not cancelled or (recheck and not active):
+                    if server.scheduler:
+                        server.scheduler.stop_event.set()
+                    if self.phase != 'frozen':
+                        try:
+                            self.cancel()
+                        except Exception:
+                            print('NAS 停机取消请求失败，等待现有工作退出', flush=True)
+                    cancelled = True
+                    # Already admitted requests may launch a worker before leaving.
+                    recheck = bool(active)
+                if not active:
+                    with gate.lock:
+                        gate.blocked = True
+                    self.phase = 'stopping'
+
+        server.service_actions = poll
+        super().bind(server, activity_check)
+
+    def drain(self):
+        """Run under the instance lock after the scheduler and archive have closed."""
+        if not self.terminating or self.activity_check is None:
+            return
+        deadline = monotonic() + 60
+        while self.activity_check():
+            if monotonic() >= deadline:
+                raise RuntimeError('NAS 等待工作线程退出超时')
+            sleep(.1)
+
+    def _ready(self):
+        server = self.server
+        if self.terminating or self.phase != 'running' or not server:
+            return False
+        if self.last_poll is None or monotonic() - self.last_poll > 5:
+            return False
+        with server.request_gate.lock:
+            if (server.request_gate.blocked or server.restore_manager.pending
+                    or server.restore_manager.state.get('phase') == 'uncertain'):
+                return False
+        scheduler = server.scheduler
+        if server.expect_scheduler:
+            if not scheduler or not scheduler.thread.is_alive() or scheduler.stop_event.is_set():
+                return False
+        elif scheduler is not None:
+            return False
+        self.check_mounts()
+        return samestat(self.bound_database, server.database_path.stat())
+
+    def command(self, action):
+        """Only fixed status codes cross the container control socket."""
+        with self.lock:
+            result = self._command(action)
+            if action == 'ready':
+                self.failures = 0 if result == 'ok' else self.failures + 1
+                if self.failures == 3:
+                    print('NAS 连续三次未就绪，请检查挂载、维护和任务状态', flush=True)
+            return result
+
+    def _command(self, action):
+        if action == 'live':
+            return 'ok' if self.phase not in ('failed', 'stopped') else 'unavailable'
+        if action == 'resume':
+            if self.terminating or self.phase != 'frozen':
+                return 'not-frozen'
+            with self.server.request_gate.lock:
+                self.server.request_gate.blocked = False
+            self.phase = 'running'
+            return 'ok'
+        if action not in ('ready', 'freeze'):
+            return 'invalid'
+        if action == 'freeze' and self.server:
+            if self.server.restore_manager.pending:
+                return 'restore'
+            worker = self.server.source_archive.worker
+            if worker and worker.is_alive():
+                return 'archive'
+            if self.phase == 'frozen':
+                return 'already-frozen'
+            if self.server.request_gate.blocked:
+                return 'maintenance'
+        try:
+            if not self._ready():
+                return 'unavailable'
+            if action == 'freeze':
+                if self._freeze_if_idle():
+                    return 'request'
+                self.phase = 'frozen'
+            return 'ok'
+        except ValueError as exc:
+            reason = str(exc)
+            return reason if reason in ('sync', 'collection', 'analysis', 'worker', 'backup') else 'unavailable'
+        except Exception:
+            return 'unavailable'

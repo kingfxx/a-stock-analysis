@@ -1,0 +1,54 @@
+services:
+  investment:
+    image: ${NAS_IMAGE:?Set NAS_IMAGE to the isolated test image}
+    platform: linux/amd64
+    network_mode: none
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "/app/nas.py", "ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    read_only: true
+    user: "${NAS_UID:?Set NAS_UID}:${NAS_GID:?Set NAS_GID}"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 5m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+    environment:
+      INVESTMENT_MODE: nas
+      INVESTMENT_SCHEDULES: "0"
+      INVESTMENT_COLLECTION: "0"
+      INVESTMENT_MODELS: "0"
+      INVESTMENT_LEGACY_IMPORT: "0"
+    volumes:
+      - type: bind
+        source: ${NAS_ROOT:?Set NAS_ROOT}/data
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NAS_ROOT:?Set NAS_ROOT}/notes
+        target: /notes
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NAS_ROOT:?Set NAS_ROOT}/config
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NAS_ROOT:?Set NAS_ROOT}/secrets
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

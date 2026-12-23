@@ -11,6 +11,7 @@ from threading import Thread
 from stock_analysis.infrastructure.app_settings import AppSettings
 from stock_analysis.infrastructure.memory_reclaim import memory_state
 from stock_analysis.infrastructure.process_coordination import process_lock
+from stock_analysis.infrastructure.runtime_settings import require_collection
 from stock_analysis.infrastructure.storage import Database
 
 
@@ -20,6 +21,7 @@ def _watch_parent(pipe):
 
 
 def main():
+    require_collection()
     pipe = sys.stdin.buffer
     raw = pipe.readline(65537)
     if not raw or len(raw) > 65536 or not raw.endswith(b'\n'):

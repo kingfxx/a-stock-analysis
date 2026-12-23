@@ -40,14 +40,15 @@ def schema_contract(conn):
 
 class RequestGate:
     """Freeze admissions only when the confirming request is the sole active request."""
-    def __init__(self, *, clock=None):
+    def __init__(self, *, clock=None, stopping=None):
         self.lock=Lock();self.active=0;self.blocked=False
+        self.stopping = stopping
         self.clock=clock or monotonic
         self.last_request_at=self.clock()
 
     def enter(self, *, background=False):
         with self.lock:
-            if self.blocked:return False
+            if self.blocked or (self.stopping and self.stopping()):return False
             if not background:self.last_request_at=self.clock()
             self.active+=1;return True
 

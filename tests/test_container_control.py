@@ -1,0 +1,189 @@
+"""Exercise the NAS controller without exposing a network listener or using real data."""
+from threading import Event, Thread
+from types import SimpleNamespace
+
+import pytest
+
+from stock_analysis import application, runtime
+from stock_analysis.container_control import ContainerControl
+from stock_analysis.infrastructure.process_coordination import process_lock
+from stock_analysis.infrastructure.runtime_settings import RuntimeSettings
+from stock_analysis.infrastructure.storage import Database, instance_lock
+from stock_analysis.maintenance.database_restore import RequestGate, RestoreManager
+from stock_analysis.maintenance.runtime_activity import cancel_collections, release_blocker
+
+
+def listener(tmp_path, activity=lambda: '', cancel=lambda: None):
+    db = tmp_path / 'test.sqlite3'
+    db.touch()
+    control = ContainerControl(lambda: None, cancel)
+    gate = RequestGate(stopping=lambda: control.terminating)
+    stopped = Event()
+    server = SimpleNamespace(database_path=db, request_gate=gate, service_actions=lambda: None,
+                             source_archive=SimpleNamespace(worker=None), shutdown=stopped.set,
+                             scheduler=None, expect_scheduler=False,
+                             restore_manager=SimpleNamespace(pending=None, state={}))
+    control.bind(server, activity)
+    assert control.command('live') == 'ok' and control.command('ready') == 'unavailable'
+    server.service_actions()
+    return control, server, stopped
+
+
+def test_concurrent_admission_denied_through_release(tmp_path):
+    checking, proceed = Event(), Event()
+    def check():
+        checking.set()
+        assert proceed.wait(3)
+        return ''
+    control, server, stopped = listener(tmp_path, check)
+    results = []
+    worker = Thread(target=lambda: results.append(control.command('freeze')))
+    worker.start()
+    gate = server.request_gate
+    try:
+        assert checking.wait(3)
+        assert not gate.enter() and not gate.enter(background=True)
+    finally:
+        proceed.set()
+        worker.join(4)
+    assert results == ['ok'] and not gate.enter()
+    assert control.command('ready') == 'unavailable'
+    assert control.command('resume') == 'ok'
+    assert gate.enter() and control.command('freeze') == 'request'
+    gate.leave()
+    assert control.command('freeze') == 'ok'
+    control.terminate()
+    assert control.command('resume') == 'not-frozen'
+    server.service_actions()
+    assert stopped.wait(2) and not gate.enter()
+
+
+def test_mount_scheduler_and_maintenance_states(tmp_path, capsys):
+    control, server, _ = listener(tmp_path)
+    assert control.command('ready') == 'ok'
+    server.expect_scheduler = True
+    server.scheduler = SimpleNamespace(thread=SimpleNamespace(is_alive=lambda: False), stop_event=Event())
+    assert control.command('ready') == 'unavailable'
+    server.scheduler.thread.is_alive = lambda: True
+    assert control.command('ready') == 'ok'
+    server.scheduler.stop_event.set()
+    assert control.command('ready') == 'unavailable'
+    server.scheduler, server.expect_scheduler = None, False
+    server.restore_manager.pending = {'token': 'private'}
+    assert control.command('freeze') == 'restore'
+    server.restore_manager.pending = None
+    server.request_gate.blocked = True
+    assert control.command('freeze') == 'maintenance'
+    server.request_gate.blocked = False
+    server.source_archive.worker = SimpleNamespace(is_alive=lambda: True)
+    assert control.command('freeze') == 'archive'
+    server.source_archive.worker = None
+    control.activity_check = lambda: (_ for _ in ()).throw(OSError('private path'))
+    assert control.command('freeze') == 'unavailable'
+    assert not server.request_gate.blocked
+    server.database_path.rename(tmp_path / 'previous')
+    server.database_path.touch()
+    for _ in range(4):
+        assert control.command('ready') == 'unavailable'
+    output = capsys.readouterr().out
+    assert 'private' not in output and output.count('连续三次') == 1
+
+
+def test_repeated_term_drains_requests_before_shutdown(tmp_path):
+    cancelled = []
+    control, server, stopped = listener(tmp_path, cancel=lambda: cancelled.append(1))
+    gate = server.request_gate
+    assert gate.enter()
+    control.terminate()
+    control.terminate()
+    assert not gate.enter()
+    server.service_actions()
+    server.service_actions()
+    assert cancelled == [1] and not stopped.is_set()
+    gate.leave()
+    server.service_actions()
+    assert stopped.wait(2)
+    assert len(cancelled) == 2 and gate.blocked
+
+
+def test_worker_and_backup_locks_and_cancel(tmp_path):
+    db = Database(tmp_path / 'data.sqlite3')
+    db.initialize()
+    for name, expected in [('stock-workers', 'worker'), ('automatic-backup', 'backup')]:
+        with process_lock(db.path, name):
+            assert release_blocker(db) == expected
+    assert not release_blocker(db)
+    with db.connection(write=True) as conn:
+        for status in ('complete', 'running'):
+            conn.execute("INSERT INTO collection_operations(operation_id,status,started_at) VALUES (?,?,?)",
+                         (status, status, '2026-01-01'))
+    assert release_blocker(db) == 'collection'
+    cancel_collections(db)
+    with db.connection() as conn:
+        assert dict(conn.execute('SELECT status,cancel_requested FROM collection_operations')) == {
+            'complete': 0, 'running': 1}
+
+
+@pytest.mark.parametrize('stop_when', ['startup', 'restore', 'rebound'])
+def test_startup_restore_and_rebind(tmp_path, monkeypatch, stop_when):
+    policy = RuntimeSettings('nas', False, False, False, False)
+    monkeypatch.setattr(application, 'runtime_settings', lambda: policy)
+    monkeypatch.setattr(application, 'LOCAL_SESSION_TOKEN', 'previous')
+    monkeypatch.setattr(application, '_PORTFOLIO_SERVICES', {'previous': object()})
+    db = Database(tmp_path / 'test.sqlite3')
+    db.initialize()
+    db.backup(tmp_path / 'backups' / 'empty.sqlite3')
+    db.ensure_instrument('600000', 'sample')
+    seen, closed = [], []
+    control = ContainerControl(lambda: None, lambda: None)
+    original = RestoreManager.execute
+
+    def execute(manager):
+        assert control.command('ready') == 'unavailable'
+        if stop_when == 'restore':
+            control.terminate()
+        return original(manager)
+
+    def initialize(database, skip_legacy):
+        assert skip_legacy
+        database.initialize()
+        if stop_when == 'startup':
+            control.terminate()
+
+    class Listener:
+        def __init__(self, address, handler):
+            assert address == ('0.0.0.0', 8768)
+            seen.append(self)
+
+        def service_actions(self):
+            pass
+
+        def serve_forever(self):
+            self.service_actions()
+            assert self.nas_isolated and not self.scheduler
+            assert control.command('ready') == 'ok'
+            if len(seen) == 1:
+                manager = self.restore_manager
+                preview = manager.prepare({'backup': 'empty.sqlite3'})
+                assert self.request_gate.enter()
+                manager.schedule({'token': preview['token'], 'confirm': '恢复'}, self.request_gate)
+                self.request_gate.leave()
+                assert control.command('freeze') == 'restore'
+            else:
+                assert control.server is self and self is not seen[0]
+                assert self.restore_manager.state['phase'] == 'complete'
+
+        def server_close(self):
+            closed.append(self)
+
+    monkeypatch.setattr(RestoreManager, 'execute', execute)
+    runtime.run_server(8768, False, database_path=db.path, handler=None, server_factory=Listener,
+                       initialize=initialize, activity_check=lambda: False, open_url=pytest.fail,
+                       management_factory=lambda _: SimpleNamespace(recover=lambda: None),
+                       clear_state=application._clear_runtime_services, control=control, policy=policy,
+                       nas_check=lambda path: db.validate_existing())
+    assert seen == closed and len(seen) == (2 if stop_when == 'rebound' else 1)
+    with instance_lock(db.path):
+        assert db.check()['instruments'] == int(stop_when == 'startup')
+    if stop_when != 'startup':
+        assert not application._PORTFOLIO_SERVICES and application.LOCAL_SESSION_TOKEN != 'previous'

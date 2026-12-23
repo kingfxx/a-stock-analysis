@@ -1,0 +1,111 @@
+"""No registry, secrets, GitHub runner or local Docker required."""
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from deploy.nas.tools import ghcr, release
+
+SHA = '1' * 40
+DIGEST = 'sha256:' + '2' * 64
+TAG = 'sha-' + SHA
+EVENT = dict(repository=dict(full_name=release.REPO, fork=False), created=True, deleted=False, forced=False)
+PRIVATE = dict(name=ghcr.NAME, visibility='private', repository=dict(full_name=release.REPO))
+
+
+def test_release_target():
+    assert release.target('workflow_dispatch', 'refs/heads/main', SHA, EVENT) == TAG
+    assert release.target('push', 'refs/tags/v0.12.3', SHA, EVENT) == 'v0.12.3'
+
+
+@pytest.mark.parametrize('event,ref', [
+    ('push', 'refs/heads/main'), ('pull_request', 'refs/tags/v1.0.0'),
+    ('workflow_dispatch', 'refs/heads/test'), ('workflow_dispatch', 'refs/tags/v1.2.3'),
+    *[('push', 'refs/tags/' + name) for name in
+      ('latest', 'v1', 'v1.2.3-rc1', 'v1.01.0', 'v1.0.0+dev', 'v1.0.0\nbad', TAG)]])
+def test_untrusted_triggers(event, ref):
+    with pytest.raises(ValueError):
+        release.target(event, ref, SHA, EVENT)
+
+
+@pytest.mark.parametrize('override', [dict(forced=True), dict(created=False), dict(deleted=True),
+                                      dict(repository=dict(full_name='other/fork', fork=True))])
+def test_no_retag_or_fork(override):
+    with pytest.raises(ValueError):
+        release.target('push', 'refs/tags/v1.0.0', SHA, {**EVENT, **override})
+
+
+def test_commit_must_be_on_main(tmp_path, monkeypatch):
+    event = tmp_path / 'event.json'
+    event.write_text(json.dumps(EVENT))
+    for key, value in dict(SHA=SHA, EVENT_NAME='workflow_dispatch', EVENT_PATH=str(event), REF='refs/heads/main').items():
+        monkeypatch.setenv('GITHUB_' + key, value)
+    monkeypatch.setattr(release.subprocess, 'check_output', lambda *a, **kw: SHA)
+    def unrelated(cmd, check):
+        assert cmd == ['git','merge-base','--is-ancestor',SHA,'refs/remotes/origin/main'] and check
+        raise release.subprocess.CalledProcessError(1, cmd)
+    monkeypatch.setattr(release.subprocess, 'run', unrelated)
+    with pytest.raises(release.subprocess.CalledProcessError):
+        release.trusted_version()
+
+
+def test_pinned_bundle_and_diff(tmp_path, capsys):
+    current = tmp_path / 'before'
+    current.write_text('network_mode: bridge\n')
+    folder = tmp_path / 'bundle'
+    folder.mkdir()
+    for name, data in release.release_files(TAG, SHA, DIGEST, 66).items():
+        (folder / name).write_bytes(data)
+    release.verify_bundle(folder, SHA, DIGEST, 66, current)
+    assert '-network_mode: bridge' in capsys.readouterr().out
+    assert (folder / '.env.example').read_text().startswith(f'NAS_IMAGE={release.IMAGE}@{DIGEST}\n')
+    for args in [('2'*40, DIGEST, 66), (SHA, 'sha256:' + '3'*64, 66), (SHA, DIGEST, 65)]:
+        with pytest.raises(ValueError):
+            release.verify_bundle(folder, *args)
+    for name in ('compose.yaml', 'manifest.json', '.env.example'):
+        file = folder / name
+        before = file.read_bytes()
+        file.write_bytes(before + b' ')
+        with pytest.raises(ValueError):
+            release.verify_bundle(folder, SHA, DIGEST, 66)
+        file.write_bytes(before)
+    (folder / '.env').touch()
+    with pytest.raises(ValueError):
+        release.verify_bundle(folder, SHA, DIGEST, 66)
+
+
+@pytest.mark.parametrize('package,anonymous,lookup', [
+    ((200, {**PRIVATE, 'visibility': 'public'}),403,404),
+    ((200, {**PRIVATE, 'repository': None}),403,404),
+    ((500, {}),403,404), ((200, PRIVATE),200,404), ((200, PRIVATE),403,200),
+    ((200, PRIVATE),403,403), ((404, {}),403,200), ((404, {}),500,404)])
+def test_publish_refuses_uncertainty_or_duplicate(monkeypatch, package, anonymous, lookup):
+    monkeypatch.setattr(ghcr, 'request', lambda url, *a: package if url == ghcr.PACKAGE else (anonymous, {}))
+    monkeypatch.setattr(ghcr, 'manifest', lambda *a: (lookup, {}))
+    with pytest.raises(ValueError):
+        ghcr.preflight(TAG, 'fake', 'fake')
+
+
+@pytest.mark.parametrize('anon_status', [200,403])
+def test_publish_requires_verified_pull(tmp_path, monkeypatch, anon_status):
+    monkeypatch.setattr(ghcr, 'trusted_version', lambda: TAG)
+    for key,value in dict(GITHUB_SHA=SHA, GH_TOKEN='fake', VERSION=TAG, SCHEMA='66',
+                          RUNNER_TEMP=str(tmp_path), GITHUB_STEP_SUMMARY=str(tmp_path / 'summary')).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(ghcr, 'request', lambda url,*a: (200,PRIVATE) if url==ghcr.PACKAGE else (403,{}))
+    results = iter([(404,{}),(200,{'Docker-Content-Digest':DIGEST}),(anon_status,{})])
+    monkeypatch.setattr(ghcr, 'manifest', lambda *a: next(results))
+    calls = []
+    def record(args, **kw):
+        calls.append(args)
+        return 'digest: ' + DIGEST
+    monkeypatch.setattr(ghcr, 'subprocess', SimpleNamespace(run=record, check_output=record))
+    if anon_status == 200:
+        with pytest.raises(ValueError):
+            ghcr.publish()
+        assert not (tmp_path / 'nas-release').exists()
+    else:
+        ghcr.publish()
+        assert ['docker','pull',release.IMAGE+'@'+DIGEST] in calls
+        assert (tmp_path / 'nas-release/manifest.json').exists()
+    assert calls[-1] == ['docker','logout','ghcr.io']

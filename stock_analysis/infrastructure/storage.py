@@ -230,6 +230,15 @@ class Database:
             raise StorageError("Database needs initialization/migration")
         return len(actual)
 
+    def validate_existing(self):
+        """Check identity and migration history without creating or upgrading a file."""
+        conn = self._open("ro")
+        try:
+            if not self._validate_schema(conn, current=False):
+                raise StorageError("Missing database migrations")
+        finally:
+            conn.close()
+
     def initialize(self):
         """Call under instance_lock before starting workers or a schema migration."""
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from stock_analysis.runtime import run_server
+from stock_analysis.infrastructure.runtime_settings import runtime_settings
 import json
 import secrets
 import webbrowser
@@ -30,6 +31,9 @@ class Handler(ShippingRoutes, AluminumRoutes, NotesRoutes, MaintenanceRoutes, Re
             raise ValueError('拒绝跨站或无本地会话的维护操作，请刷新页面')
 
     def _dispatch(self, method):
+        if getattr(self.server, 'nas_isolated', False):
+            self._ai_reply({'error': 'NAS 隔离验证中'}, 503)
+            return
         gate = getattr(self.server, 'request_gate', None)
         if method == 'GET' and urlparse(self.path).path == '/api/maintenance/restore/status':
             try:
@@ -104,7 +108,10 @@ class Handler(ShippingRoutes, AluminumRoutes, NotesRoutes, MaintenanceRoutes, Re
     def _do_POST(self):
         dispatch.post(self)
 
-def serve(port: int=8765, open_browser: bool=False, *, control=None):
+def serve(port: int=8765, open_browser: bool=False, *, control=None, nas_check=None):
+    policy = runtime_settings()
+    if policy.isolated and (not nas_check or open_browser):
+        raise RuntimeError('NAS 必须使用隔离启动入口')
     return run_server(
         port, open_browser, database_path=app.settings.DATABASE_PATH,
         handler=Handler, server_factory=ThreadingHTTPServer,
@@ -112,5 +119,6 @@ def serve(port: int=8765, open_browser: bool=False, *, control=None):
         management_factory=app.collection_management,
         clear_state=app._clear_runtime_services, open_url=webbrowser.open,
         idle_cleanup=app._expire_idle_caches,
-        control=control, shutdown_activity=app._shutdown_activity,
+        control=control, shutdown_activity=app._release_activity if policy.isolated else app._shutdown_activity,
+        policy=policy, nas_check=nas_check,
     )

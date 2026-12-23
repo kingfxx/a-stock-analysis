@@ -38,23 +38,29 @@ class RuntimeControl:
         with self.lock:
             if self.phase == 'stopping':
                 return ''
-            if self.phase != 'running' or self.server is None:
-                return '后台正在启动、恢复或已停止，请稍候。'
-            gate = self.server.request_gate
+            reason = self._freeze_if_idle()
+            if not reason:
+                self.phase = 'stopping'
+            return reason
+
+    def _freeze_if_idle(self):
+        """Caller holds self.lock. Keep admissions frozen after a successful check."""
+        if self.phase != 'running' or self.server is None:
+            return '后台正在启动、恢复或已停止，请稍候。'
+        gate = self.server.request_gate
+        with gate.lock:
+            if gate.blocked or gate.active:
+                return '页面请求或后台维护正在处理，请稍候再退出。'
+            gate.blocked = True
+        try:
+            busy = self.activity_check()
+            if busy:
+                raise ValueError(busy if isinstance(busy, str) else '采集或分析任务尚未完成，请先在页面完成或停止任务。')
+        except Exception:
             with gate.lock:
-                # All HTTP launches and scheduler launches enter this gate first.
-                if gate.blocked or gate.active:
-                    return '页面请求或后台维护正在处理，请稍候再退出。'
-                gate.blocked = True
-            try:
-                if self.activity_check():
-                    raise ValueError('采集或分析任务尚未完成，请先在页面完成或停止任务。')
-            except Exception:
-                with gate.lock:
-                    gate.blocked = False
-                raise
-            self.phase = 'stopping'
-            return ''
+                gate.blocked = False
+            raise
+        return ''
 
     def detach(self, restoring=False):
         with self.lock:

@@ -1,13 +1,36 @@
-"""Read persisted work that must finish before desktop shutdown."""
+"""Inspect persisted work without launching jobs or changing recovery state."""
+from stock_analysis.infrastructure.process_coordination import process_lock
 
 
 def has_background_work(db):
+    return bool(background_reason(db))
+
+
+def background_reason(db):
     with db.connection() as conn:
-        for table, states in (
-            ('sync_runs', "'running'"),
-            ('collection_operations', "'running'"),
-            ('ai_analysis_runs', "'queued','running','validating'"),
+        for table, states, reason in (
+            ('sync_runs', "'running'", 'sync'),
+            ('collection_operations', "'running'", 'collection'),
+            ('ai_analysis_runs', "'queued','running','validating'", 'analysis'),
         ):
             if conn.execute(f'SELECT 1 FROM {table} WHERE status IN ({states}) LIMIT 1').fetchone():
-                return True
-    return False
+                return reason
+    return ''
+
+
+def release_blocker(db):
+    for name, reason in [('automatic-backup', 'backup'), ('stock-workers', 'worker')]:
+        try:
+            with process_lock(db.path, name, timeout=0):
+                pass
+        except TimeoutError:
+            return reason
+    return background_reason(db)
+
+
+def cancel_collections(db):
+    with db.connection() as conn:
+        if not conn.execute("SELECT 1 FROM collection_operations WHERE status='running'").fetchone():
+            return
+    with db.connection(write=True) as conn:
+        conn.execute("UPDATE collection_operations SET cancel_requested=1 WHERE status='running'")

@@ -19,6 +19,8 @@ from uuid import uuid4
 
 import requests
 
+from stock_analysis.infrastructure.runtime_settings import runtime_settings
+
 AUTH = "https://auth.openai.com"
 RESOURCE = "https://api.openai.com/v1"
 PLAN_SCOPE = "chatgpt.tokens.use.direct"
@@ -120,6 +122,8 @@ def check_http(response):
 
 class ChatGPTProvider:
     def __init__(self, directory, *, session=None, credentials=None):
+        if not runtime_settings().models:
+            raise ProviderError("NAS 隔离阶段禁止连接模型")
         self.directory = Path(directory)
         self.credentials = credentials or WindowsCredentials(self.directory / "credentials.dpapi")
         self.session = session or requests.Session()  # requests performs no automatic retries.

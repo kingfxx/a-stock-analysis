@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from stock_analysis.collection.collection import Cancelled, ProviderBlocked, RequestCollector, encoded
 from stock_analysis.collection.daily_process import TASKS
 from stock_analysis.infrastructure.process_coordination import process_lock
+from stock_analysis.infrastructure.runtime_settings import require_collection
 from stock_analysis.infrastructure.storage import Database, utc_now
 
 
@@ -160,6 +161,7 @@ def watch(pipe):
 
 
 def main():
+    require_collection()
     pipe = sys.stdin.buffer
     command = json.loads(pipe.readline(65536))
     ref = command.pop('ref')
