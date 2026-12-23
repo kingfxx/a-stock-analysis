@@ -146,6 +146,8 @@ python deploy/nas/tools/offline_tests.py --p6 investment-local:p6-rehearsal
 
 ## P7 本机升级、回退与备份
 
+各阶段的当前验收结果见[部署进度](STATUS.md)。
+
 从仓库根目录运行宿主工具。使用已经运行的 NAS Compose 项目、当前挂载根和该项目专用的外置工作目录。启用 P4 代理的项目同时传 `--proxy`，沿用原 HTTPS 和认证卷设置。当前及目标镜像均须提供 P7 生命周期接口。目标使用已在本机缓存的完整镜像 ID 或固定仓库摘要。工具仅连接本机 Docker socket，并核对现有容器的模板、挂载、隔离状态和镜像身份。
 
 ```sh
