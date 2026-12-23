@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -42,23 +41,19 @@ def manifest(ref, auth=''):
     return request(f'https://ghcr.io/v2/{REPO}/manifests/{ref}', 'Bearer ' + token, 'HEAD')
 
 
-def check_private(token, *, initial=False):
+def check_private(token):
     status, package = request(PACKAGE, 'Bearer ' + token)
-    if status == 404 and initial:
-        return False
     require(status == 200 and package.get('visibility') == 'private' and package.get('name') == NAME,
-            f'private package metadata not confirmed (HTTP {status})')
+            f'expected an existing private GHCR package (HTTP {status}); automatic creation is disabled')
     require((package.get('repository') or {}).get('full_name') == REPO, 'package linked to another repository')
-    return True
 
 
 def preflight(version, token, auth):
-    existing = check_private(token, initial=True)
+    check_private(token)
     status, _ = request(TOKEN_URL)
     require(status in (401, 403), 'anonymous access not denied before publish')
     status, _ = manifest(version, auth)
-    require(status == 404 or (not existing and status == 403),
-            f'version exists or lookup failed (HTTP {status})')
+    require(status == 404, f'version exists or lookup failed (HTTP {status})')
 
 
 def publish():
@@ -77,12 +72,7 @@ def publish():
         matches = re.findall(r'digest: (sha256:[0-9a-f]{64})', result)
         require(len(matches) == 1, 'push did not return a unique digest')
         digest = matches[0]
-        for attempt in range(6):
-            if check_private(token, initial=True):
-                break
-            time.sleep(3)
-        else:
-            raise RuntimeError('package metadata unavailable after push')
+        check_private(token)
         status, headers = manifest(version, auth)
         require(status == 200 and headers.get('Docker-Content-Digest') == digest, 'registry digest mismatch')
         require(manifest(digest)[0] in (401, 403), 'anonymous access not denied')

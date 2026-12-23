@@ -86,6 +86,18 @@ def test_publish_refuses_uncertainty_or_duplicate(monkeypatch, package, anonymou
         ghcr.preflight(TAG, 'fake', 'fake')
 
 
+@pytest.mark.parametrize('metadata', [(404, {}), (403, {}), (200, {**PRIVATE, 'visibility':'public'})])
+def test_missing_or_public_package_never_reaches_docker(monkeypatch, metadata):
+    monkeypatch.setenv('GITHUB_SHA', SHA)
+    monkeypatch.setenv('GH_TOKEN', 'fake')
+    monkeypatch.setenv('VERSION', TAG)
+    monkeypatch.setattr(ghcr, 'trusted_version', lambda: TAG)
+    monkeypatch.setattr(ghcr, 'subprocess', SimpleNamespace(run=pytest.fail, check_output=pytest.fail))
+    monkeypatch.setattr(ghcr, 'request', lambda *args: metadata)
+    with pytest.raises(ValueError, match='automatic creation is disabled'):
+        ghcr.publish()
+
+
 @pytest.mark.parametrize('anon_status', [200,403])
 def test_publish_requires_verified_pull(tmp_path, monkeypatch, anon_status):
     monkeypatch.setattr(ghcr, 'trusted_version', lambda: TAG)
