@@ -17,15 +17,17 @@ from stock_analysis.maintenance.runtime_activity import background_reason
 
 if __package__:
     from .migration_evidence import data_path, embedded_references, verify_evidence
-    from .migration_files import (DATABASE, MANIFEST, DATA_DIRS, attributes, checked_file, collision_check,
-                                  file_kind, file_record, portable, signature, tree_files)
+    from .migration_files import (DATABASE, MANIFEST, DATA_DIRS, MINIMAL_DATA_DIRS, attributes, checked_file,
+                                  collision_check, file_kind, file_record, minimal_file, portable, signature, tree_files)
 else:
     from migration_evidence import data_path, embedded_references, verify_evidence
-    from migration_files import (DATABASE, MANIFEST, DATA_DIRS, attributes, checked_file, collision_check,
-                                 file_kind, file_record, portable, signature, tree_files)
+    from migration_files import (DATABASE, MANIFEST, DATA_DIRS, MINIMAL_DATA_DIRS, attributes, checked_file,
+                                 collision_check, file_kind, file_record, minimal_file, portable, signature, tree_files)
 
 
 _FORMAT = 'investment-nas-snapshot-v1'
+_MINIMAL_FORMAT = 'investment-nas-snapshot-minimal-v1'
+_FORMATS = {'full': _FORMAT, 'minimal': _MINIMAL_FORMAT}
 _HASH = re.compile(r'[a-f0-9]{64}')
 _NOTES_CONFIG = '{"directory":"/notes"}\n'
 
@@ -82,7 +84,7 @@ def _legacy_verification_files(connection):
             yield name
 
 
-def _inventory(source, notes, evidence, history, docs):
+def _inventory(source, notes, evidence, history, docs, *, directories=DATA_DIRS.keys()):
     selected = {}
 
     def include(root, relative, name, *, required=True):
@@ -99,7 +101,7 @@ def _inventory(source, notes, evidence, history, docs):
 
     for rel, path in docs.items():
         include(source, path.relative_to(source).as_posix(), 'data/' + rel)
-    for directory in DATA_DIRS.keys() - {'company_reports'}:
+    for directory in directories - {'company_reports'}:
         root = source / directory
         if root.exists() or root.is_symlink():
             for relative, path, info in tree_files(root, skip=('.',)):
@@ -126,8 +128,14 @@ def _disk_space(parent, required):
         raise ValueError('迁移暂存位置可用空间不足')
 
 
-def export_snapshot(source, destination, *, verification=(), history=(), notes_root=None):
+def export_snapshot(source, destination, *, verification=(), history=(), notes_root=None, mode='full'):
     """Hold the source instance lock while capturing a closed application's data."""
+    if mode not in _FORMATS:
+        raise ValueError('迁移模式无效')
+    minimal = mode == 'minimal'
+    if minimal and (verification or history):
+        raise ValueError('精简模式不接受额外验收文件或历史备份')
+    directories = MINIMAL_DATA_DIRS if minimal else DATA_DIRS.keys()
     source, destination = Path(source).absolute(), Path(destination).absolute()
     if not stat.S_ISDIR(attributes(source).st_mode):
         raise ValueError('源数据目录不存在')
@@ -163,21 +171,24 @@ def export_snapshot(source, destination, *, verification=(), history=(), notes_r
         _disk_space(destination.parent, db.path.stat().st_size)
         with _new_directory(destination):
             snapshot = Database(db.backup(destination / 'data' / DATABASE))
-            with snapshot.connection() as conn:
-                discovered = dict.fromkeys(_legacy_verification_files(conn), False)
+            discovered = {}
+            if not minimal:
+                with snapshot.connection() as conn:
+                    discovered = dict.fromkeys(_legacy_verification_files(conn), False)
             discovered.update(dict.fromkeys(('data/' + value for value in verification), True))
             docs = report_files(db, snapshot)
-            inventory = _inventory(source, notes, discovered, history, docs)
+            inventory = _inventory(source, notes, discovered, history, docs, directories=directories)
             _disk_space(destination.parent, sum(stamp[2] for _, stamp in inventory.values()))
             files = {'data/' + DATABASE: file_record(snapshot.path, 'database')}
             for name, (path, stamp) in sorted(inventory.items()):
                 files[name] = file_record(path, file_kind(name), destination / name, expected=stamp)
-            if _inventory(source, current_notes(), discovered, history, report_files(db, snapshot)) != inventory:
+            if _inventory(source, current_notes(), discovered, history, report_files(db, snapshot),
+                          directories=directories) != inventory:
                 raise ValueError('源文件清单在快照期间改变')
             if database_signature() != before:
                 raise ValueError('导出期间源数据库发生变化')
-            summary, legacy = verify_evidence(snapshot, files)
-            manifest = {'format': _FORMAT, 'captured_at': captured_at,
+            summary, legacy = verify_evidence(snapshot, files, minimal=minimal)
+            manifest = {'format': _FORMATS[mode], 'captured_at': captured_at,
                         'files': files, 'database': summary, 'legacy': legacy}
             return _write_manifest(destination / MANIFEST, manifest)
 
@@ -196,13 +207,14 @@ def _load_manifest(path, expected=None):
         raise ValueError('迁移清单 SHA-256 不符')
     manifest = json.loads(raw)
     if (not isinstance(manifest, dict) or set(manifest) != {'format', 'captured_at', 'files', 'database', 'legacy'}
-            or manifest['format'] != _FORMAT or not isinstance(manifest['files'], dict)
+            or manifest['format'] not in _FORMATS.values() or not isinstance(manifest['files'], dict)
             or 'data/' + DATABASE not in manifest['files']):
         raise ValueError('迁移清单结构无效')
     collision_check(manifest['files'])
     for name, record in manifest['files'].items():
         if (not isinstance(record, dict) or set(record) != {'kind', 'size', 'sha256'} or not file_kind(name)
                 or file_kind(name) != record['kind'] or type(record['size']) is not int
+                or (manifest['format'] == _MINIMAL_FORMAT and not minimal_file(name))
                 or record['size'] < 0 or not isinstance(record['sha256'], str) or not _HASH.fullmatch(record['sha256'])):
             raise ValueError(f'迁移文件声明无效：{name}')
     return manifest, digest
@@ -217,7 +229,7 @@ def _verify_files(manifest, files):
 
 
 def _verify_database(path, manifest):
-    summary, legacy = verify_evidence(Database(path), manifest['files'])
+    summary, legacy = verify_evidence(Database(path), manifest['files'], minimal=manifest['format'] == _MINIMAL_FORMAT)
     if summary != manifest['database'] or legacy != manifest['legacy']:
         raise ValueError('数据库与快照验收清单不符')
 
@@ -234,8 +246,18 @@ def verify_snapshot(bundle, expected=None):
 
 
 def _check_legacy(manifest, accepted):
-    if not accepted and any(item['file'] is None for item in manifest['legacy']):
+    if not accepted and any(item['matched_by'] == 'unresolved' for item in manifest['legacy']):
         raise ValueError('存在历史来源缺件，需核对清单后显式确认')
+
+
+def registered_mode(config):
+    """Use the recorded profile when backing up a previously imported instance."""
+    manifest = config / MANIFEST
+    if not (manifest.exists() or manifest.is_symlink()):
+        return 'full'
+    pin = checked_file(config, 'migration.sha256')[0].read_text(encoding='ascii')
+    registered, _ = _load_manifest(checked_file(config, MANIFEST)[0], pin)
+    return 'minimal' if registered['format'] == _MINIMAL_FORMAT else 'full'
 
 
 def stage_snapshot(bundle, destination, expected, *, accept_legacy_gaps=False, instance_id=None):
@@ -302,6 +324,7 @@ def main():
     export = commands.add_parser('export')
     export.add_argument('--data', type=Path, required=True)
     export.add_argument('--output', type=Path, required=True)
+    export.add_argument('--mode', choices=_FORMATS, default='full')
     export.add_argument('--verification-file', action='append', default=[])
     export.add_argument('--history-backup', action='append', default=[])
     verify = commands.add_parser('verify')
@@ -314,7 +337,8 @@ def main():
     stage.add_argument('--accept-legacy-gaps', action='store_true')
     args = parser.parse_args()
     if args.action == 'export':
-        result = export_snapshot(args.data, args.output, verification=args.verification_file, history=args.history_backup)
+        result = export_snapshot(args.data, args.output, verification=args.verification_file,
+                                 history=args.history_backup, mode=args.mode)
     elif args.action == 'verify':
         result = verify_snapshot(args.bundle, args.manifest_sha256)
     else:
@@ -322,7 +346,9 @@ def main():
     manifest = result.pop('manifest', None)
     if manifest is not None:
         result.update(files=len(manifest['files']), schema=manifest['database']['schema'],
-                      unresolved=sum(item['file'] is None for item in manifest['legacy']))
+                      unresolved=sum(item['matched_by'] == 'unresolved' for item in manifest['legacy']))
+        if manifest['format'] == _MINIMAL_FORMAT:
+            result.update(mode='minimal', excluded=sum(item['matched_by'] == 'excluded' for item in manifest['legacy']))
     print(json.dumps(result, ensure_ascii=False))
 
 

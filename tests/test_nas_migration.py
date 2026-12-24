@@ -1,18 +1,26 @@
 """P5 acceptance with synthetic evidence, databases and optional Docker volumes."""
 from datetime import datetime, timezone
+import gzip
 from hashlib import sha256
+from http.client import HTTPSConnection
 import json
 import os
 from pathlib import Path
+import secrets
+import socket
+import ssl
 import subprocess
 import sys
 from time import monotonic, sleep
+from urllib.parse import quote, urlencode
 from uuid import uuid4
 
 import pytest
 
-from deploy.nas.tools import migration, nas
+from deploy.nas.tools import maintenance, migration, nas
+from deploy.nas.tools.maintenance_docker import Compose
 from deploy.nas.tools.migration_files import collision_check
+from deploy.nas.tools.proxy_smoke import ADMIN_CLI
 from stock_analysis.collection.collection import archive_source, begin_batch, finish_batch, read_source
 from stock_analysis.collection.source_archive import build
 from stock_analysis.domains.notes.investment_notes import InvestmentNotes
@@ -214,6 +222,166 @@ def test_historical_gap_needs_confirmation_but_current_archive_never_bypasses(sa
     with pytest.raises(ValueError, match='来源 ZIP 缺失'):
         migration.export_snapshot(db.path.parent, tmp_path / 'missing')
     assert not (tmp_path / 'missing').exists()
+
+
+def test_minimal_keeps_facts_and_selected_evidence_and_records_exclusions(sample, tmp_path):
+    source, _, source_id = sample
+    data = source.path.parent
+    archive_path = '2025-12-31/income/responses/fixture.json.gz'
+    body = b'{"synthetic":"market-financial"}'
+    archive = gzip.compress(body, mtime=0)
+    write(data / 'market_financial_sources' / archive_path, archive)
+    price_path = 'data/verification/samples/quarterly-fixture.json'
+    price = write(data.parent / price_path, b'{"synthetic":"quarterly-price"}')
+    write(data / 'industry_sources' / 'old.json', b'{}')
+    with source.connection(write=True) as conn:
+        conn.execute("INSERT INTO market_financial_batches(report_date,started_at,status,obtained_at) "
+                     "VALUES ('2025-12-31',?,'complete',?)", (STAMP, STAMP))
+        conn.execute("INSERT INTO market_financial_sources(batch_id,dataset,page_number,url,params_json,file_path,"
+                     "content_hash,raw_bytes,stored_bytes,obtained_at,fields_json) "
+                     "VALUES (1,'income',1,'https://example.test','{}',?,?,?,?,?,'[]')",
+                     (archive_path, sha256(body).hexdigest(), len(body), len(archive), STAMP))
+        conn.execute("INSERT INTO sw_imports(obtained_at,content_hash,source_manifest_json,status) "
+                     "VALUES (?,'fixture','{}','complete')", (STAMP,))
+        conn.execute("INSERT INTO market_price_batches(content_hash,member_import_id,start_period,end_period,started_at,status) "
+                     "VALUES ('fixture',1,'2025-12-31','2025-12-31',?,'complete')", (STAMP,))
+        conn.execute("INSERT INTO market_price_sources(batch_id,source,dataset,params_json,file_path,content_hash,obtained_at) "
+                     "VALUES (1,'fixture','cn_stock_real_bar1d','{}',?,?,?)",
+                     (price_path, sha256(price.read_bytes()).hexdigest(), STAMP))
+
+    with pytest.raises(ValueError, match='精简模式不接受'):
+        migration.export_snapshot(data, tmp_path / 'extra', mode='minimal', history=[BACKUP])
+    full = migration.export_snapshot(data, tmp_path / 'full')['manifest']
+    bundle = tmp_path / 'minimal'
+    export = migration.export_snapshot(data, bundle, mode='minimal')
+    manifest, pin = export['manifest'], export['manifest_sha256']
+    assert manifest['format'] != full['format']
+    assert manifest['database'] == full['database']
+    assert {path.split('/')[1] for path in manifest['files'] if path.startswith('data/')} == {
+        migration.DATABASE, 'collection_sources', 'company_reports', 'portfolio_sources', 'research_reports',
+    }
+    assert (bundle / 'notes' / '资料' / '附件.txt').read_bytes() == b'synthetic attachment'
+    assert {row['matched_by'] for row in manifest['legacy']} == {'excluded'}
+    assert {'market_financial_sources', 'market_price_sources'} <= {row['table'] for row in manifest['legacy']}
+    assert migration.verify_snapshot(bundle, pin) == export
+
+    output = tmp_path / 'nas'
+    migration.stage_snapshot(bundle, output, pin)
+    volumes(output).provision('import-snapshot')
+    copied = Database(output / 'data' / migration.DATABASE)
+    assert read_source(copied, source_id)[0] == b'synthetic response'
+    with copied.connection() as conn:
+        assert conn.execute('SELECT file_path FROM market_financial_sources').fetchone()[0] == archive_path
+        assert conn.execute('SELECT file_path FROM market_price_sources').fetchone()[0] == price_path
+    backup = maintenance.capture(output, tmp_path / 'minimal-backup')
+    assert backup['manifest']['format'] == manifest['format']
+    assert backup['manifest']['database'] == manifest['database']
+
+
+def test_minimal_does_not_allow_missing_or_tampered_selected_files(sample, tmp_path):
+    source, _, _ = sample
+    data = source.path.parent
+    bundle = tmp_path / 'minimal'
+    result = migration.export_snapshot(data, bundle, mode='minimal')
+    output = tmp_path / 'nas'
+    migration.stage_snapshot(bundle, output, result['manifest_sha256'])
+    write(output / 'notes' / '资料' / '附件.txt', b'changed')
+    with pytest.raises(ValueError, match='哈希'):
+        volumes(output).provision('import-snapshot')
+    assert not (output / 'data' / '.nas-volume').exists()
+    write(bundle / 'data' / 'valuation' / 'unexpected.json', b'{}')
+    with pytest.raises(ValueError, match='清单外文件'):
+        migration.verify_snapshot(bundle, result['manifest_sha256'])
+    next((data / 'collection_sources').rglob('*.zip')).unlink()
+    with pytest.raises(ValueError, match='来源 ZIP 缺失'):
+        migration.export_snapshot(data, tmp_path / 'missing', mode='minimal')
+
+
+@pytest.mark.skipif(not (os.environ.get('NAS_MINIMAL_IMAGE') and os.environ.get('NAS_MINIMAL_PORT')),
+                    reason='requires an explicit local image and isolated port')
+def test_docker_minimal_https_reads_survive_restart(sample, tmp_path):
+    source, _, source_id = sample
+    bundle, root, tls = tmp_path / 'minimal', tmp_path / 'nas', tmp_path / 'tls'
+    tls.mkdir()
+    exported = migration.export_snapshot(source.path.parent, bundle, mode='minimal')
+    migration.stage_snapshot(bundle, root, exported['manifest_sha256'])
+    host, port = 'investment.test', int(os.environ['NAS_MINIMAL_PORT'])
+    if port in (8765, 8766):
+        pytest.fail('Use an independent test port')
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', port))
+    subprocess.run([os.environ.get('NAS_MINIMAL_OPENSSL', 'openssl'), 'req', '-x509', '-newkey', 'rsa:2048',
+                    '-nodes', '-days', '1', '-subj', f'/CN={host}', '-addext', f'subjectAltName=DNS:{host}',
+                    '-keyout', str(tls / 'privkey.pem'), '-out', str(tls / 'fullchain.pem')],
+                   capture_output=True, check=True, timeout=30)
+    tls_context = ssl.create_default_context(cafile=str(tls / 'fullchain.pem'))
+    origin = f'https://{host}:{port}'
+    compose = Compose('nas-p5-minimal-' + uuid4().hex[:8], proxy=True)
+    compose.env.update(NAS_ORIGIN=origin, NAS_HTTPS_PORT=str(port), NAS_TLS_ROOT=str(tls))
+    image = compose.image(os.environ['NAS_MINIMAL_IMAGE'], require_pin=False)
+    password = secrets.token_urlsafe(24)
+
+    def request(path, *, cookie=None, body=None, expected=200):
+        headers = {'Host': f'{host}:{port}'}
+        if cookie:
+            headers['Cookie'] = cookie
+        if body is not None:
+            headers.update({'Origin': origin, 'Content-Type': 'application/x-www-form-urlencoded'})
+        client = HTTPSConnection(host, port, context=tls_context, timeout=10)
+        client._create_connection = lambda _, *options: socket.create_connection(('127.0.0.1', port), *options)
+        try:
+            client.request('GET' if body is None else 'POST', path, body, headers)
+            response = client.getresponse()
+            assert response.status == expected, (path, response.status)
+            content = response.read()
+            return response.getheader('Set-Cookie'), content
+        finally:
+            client.close()
+
+    def readings():
+        cookie, _ = request('/nas/login', body=urlencode({'password': password}), expected=303)
+        token = cookie.split(';', 1)[0]
+        stock = request('/?code=600000', cookie=token)[1]
+        assert '合成公司'.encode() in stock
+        group = request('/api/stock-groups', cookie=token)[1]
+        assert '合成分组'.encode() in group
+        trades = json.loads(request('/api/portfolio/history', cookie=token)[1])
+        assert float(trades['entries'][0]['quantity']) == 3
+        note = json.loads(request('/api/notes/document?code=600000', cookie=token)[1])
+        assert note['exists'] and '# 原始笔记' in note['content']
+        attachment = request('/api/notes/resource?path='+quote('资料/附件.txt'), cookie=token)[1]
+        assert attachment == b'synthetic attachment'
+        reports = json.loads(request('/api/research-reports?code=600000', cookie=token)[1])
+        saved = request(reports['reports'][0]['url'], cookie=token)[1]
+        assert b'<title>Synthetic</title>' in saved
+        checklist = json.loads(request('/api/analysis?code=600000', cookie=token)[1])
+        assert checklist['read_only'] and checklist['company_reports'][0]['state'] == 'unparsed'
+        return token, (group, trades, note['content'], note['version'], attachment, saved, checklist)
+
+    try:
+        compose.register_restore(root, image)
+        auth = subprocess.run([*compose.base, 'run', '--pull', 'never', '--no-deps', '--rm', '-T',
+                               '--entrypoint', 'python', 'investment', '-c', ADMIN_CLI, 'auth-init'],
+                              env=dict(compose.env, NAS_ROOT=str(root), NAS_IMAGE=image),
+                              input=password.encode(), capture_output=True, timeout=60)
+        assert auth.returncode == 0, auth.stderr
+        compose.compose(root, image, 'up', '--pull', 'never', '-d')
+        compose.wait(root, image, 'ready')
+        assert compose.compose(root, image, 'port', 'proxy', '8443') == f'127.0.0.1:{port}'
+        request('/api/notes', expected=401)
+        token, before = readings()
+        compose.compose(root, image, 'restart', 'investment', timeout=90)
+        compose.wait(root, image, 'ready')
+        request('/api/notes', cookie=token, expected=401)
+        assert readings()[1] == before
+        copied = Database(root / 'data' / migration.DATABASE)
+        assert read_source(copied, source_id)[0] == b'synthetic response'
+        assert not (root / 'data' / 'verification').exists()
+        with copied.connection() as conn:
+            assert conn.execute('SELECT count(*) FROM collection_schedule_slots').fetchone()[0] == 1
+            assert conn.execute('SELECT count(*) FROM ai_analysis_runs').fetchone()[0] == 1
+    finally:
+        compose.compose(root, image, 'down', '--volumes', '--remove-orphans', timeout=80)
 
 
 def restore_point(db, filename):

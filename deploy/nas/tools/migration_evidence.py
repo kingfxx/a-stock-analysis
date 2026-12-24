@@ -10,9 +10,9 @@ from zipfile import ZipFile
 from stock_analysis.domains.research.reports.company_report_service import CompanyReportService
 
 if __package__:
-    from .migration_files import portable
+    from .migration_files import excluded_from_minimal, portable
 else:
-    from migration_files import portable
+    from migration_files import excluded_from_minimal, portable
 
 
 def data_path(value):
@@ -119,7 +119,7 @@ def _collection_evidence(db, files, sources, mappings):
     return {'physical_sources': len(original), 'requests_without_body': metadata, 'source_archives': len(zip_paths)}
 
 
-def _legacy(rows, files):
+def _legacy(rows, files, *, minimal=False):
     by_hash = defaultdict(list)
     for name, entry in files.items():
         if entry['kind'] not in ('database', 'historical-backup', 'note'):
@@ -135,12 +135,15 @@ def _legacy(rows, files):
                            'matched_by': 'path-and-hash' if digest else 'path'})
         else:
             options = by_hash.get(digest, [])
+            matched_by = 'hash' if len(options) == 1 else 'unresolved'
+            if matched_by == 'unresolved' and minimal and candidate and excluded_from_minimal(candidate):
+                matched_by = 'excluded'
             result.append({'table': table, 'original': value, 'file': options[0] if len(options) == 1 else None,
-                           'matched_by': 'hash' if len(options) == 1 else 'unresolved'})
+                           'matched_by': matched_by})
     return result
 
 
-def verify_evidence(db, files):
+def verify_evidence(db, files, *, minimal=False):
     report = db.check()
     if report['journal_mode'] != 'delete':
         raise ValueError('迁移快照必须是独立的 DELETE 模式 SQLite 文件')
@@ -176,11 +179,19 @@ def verify_evidence(db, files):
         relative = 'data/company_reports/' + service._relative(service.resolve(path))
         if relative not in files:
             raise ValueError(f'正式财报解析文件缺失：{path}')
+    excluded = set()
     for path, digest in prices:
-        if files.get(data_path(path), {}).get('sha256') != digest:
+        name = data_path(path)
+        if minimal and excluded_from_minimal(name):
+            excluded.add(('market_price_sources', path))
+            continue
+        if files.get(name, {}).get('sha256') != digest:
             raise ValueError(f'季度价格来源缺失或哈希不符：{path}')
     for path, digest, raw_size, stored_size in market:
         name = market_financial_path(path)
+        if minimal and excluded_from_minimal(name):
+            excluded.add(('market_financial_sources', path))
+            continue
         if files.get(name, {}).get('size') != stored_size:
             raise ValueError(f'市场财务来源缺失或大小不符：{path}')
         target = db.path.parent / name.removeprefix('data/')
@@ -194,8 +205,11 @@ def verify_evidence(db, files):
     if not portfolio <= archived_portfolio:
         raise ValueError('持仓或交易的原始文件缺失或哈希不符')
     collection = _collection_evidence(db, files, sources, mappings)
+    legacy = _legacy(historical, files, minimal=minimal)
+    legacy.extend({'table': table, 'original': path, 'file': None, 'matched_by': 'excluded'}
+                  for table, path in sorted(excluded))
     return {'schema': report['schema_version'], 'journal_mode': report['journal_mode'],
-            'tables': counts, **collection}, _legacy(historical, files)
+            'tables': counts, **collection}, legacy
 
 
 def _embedded_paths(value):

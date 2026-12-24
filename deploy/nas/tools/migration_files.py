@@ -20,6 +20,8 @@ DATA_DIRS = {
     'valuation': 'local-valuation',
     'chips': 'local-chips',
 }
+MINIMAL_DATA_DIRS = frozenset({'collection_sources', 'company_reports', 'portfolio_sources', 'research_reports'})
+OMITTED_DATA_DIRS = (DATA_DIRS.keys() - MINIMAL_DATA_DIRS) | {'verification'}
 VERIFICATION_DIRS = {'samples', 'reports', 'audits'}
 NOTE_FILES = {'.md', '.markdown', '.txt', '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp',
               '.svg', '.csv', '.xlsx', '.xls', '.docx', '.mp3', '.m4a', '.wav', '.mp4'}
@@ -62,6 +64,19 @@ def file_kind(name):
             return 'verification-evidence'
         return DATA_DIRS.get(parts[1])
     return None
+
+
+def excluded_from_minimal(name):
+    """Known data roots intentionally left outside the runtime snapshot."""
+    root, _, tail = name.partition('/')
+    directory = tail.partition('/')[0]
+    return root == 'data' and directory in OMITTED_DATA_DIRS
+
+
+def minimal_file(name):
+    parts = portable(name)
+    return parts[0] == 'notes' or name == 'data/' + DATABASE or (
+        len(parts) >= 3 and parts[0] == 'data' and parts[1] in MINIMAL_DATA_DIRS)
 
 
 def collision_check(names):

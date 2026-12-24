@@ -56,7 +56,8 @@ def volume_layout(root):
 def capture(root, backup):
     volumes = volume_layout(root)
     volumes.check(volumes.data / DATABASE)
-    result = migration.export_snapshot(volumes.data, backup, notes_root=volumes.notes)
+    result = migration.export_snapshot(volumes.data, backup, notes_root=volumes.notes,
+                                       mode=migration.registered_mode(volumes.config))
     return migration.verify_snapshot(backup, result['manifest_sha256'])
 
 
