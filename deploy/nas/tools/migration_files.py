@@ -42,7 +42,13 @@ def portable(relative):
 
 def file_kind(name):
     parts = portable(name)
-    if any(part.startswith('.') or _FORBIDDEN.search(part) or part.casefold() in _SPECIAL_DIRS for part in parts):
+    # The public Legu bootstrap page is archived as an HTTP body. The dataset
+    # label refers to anonymous page initialization, not a browser cookie store.
+    public_legu = (len(parts) == 5 and parts[:4] == ['data', 'collection_sources', 'legu', 'index.legu.cookie']
+                   and (parts[-1].endswith('.zip') or parts[-1].endswith('.raw.gz')))
+    if any(part.startswith('.') or part.casefold() in _SPECIAL_DIRS
+           or (_FORBIDDEN.search(part) and not (public_legu and index == 3))
+           for index, part in enumerate(parts)):
         return None
     suffix = PurePosixPath(name).suffix.casefold()
     if parts == ['data', DATABASE]:

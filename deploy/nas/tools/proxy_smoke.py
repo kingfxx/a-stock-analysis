@@ -155,8 +155,10 @@ def smoke(root, image, port, openssl):
         expect(401, '/api/notes/document', 'PUT', '{}', Origin=origin)
         expect(401, '/api/stock-groups', 'POST', '{}', Origin=origin)
         expect(403, '/nas/login', Host='localhost:8768', **{'X-Forwarded-Host': f'{HOST}:{port}'})
-        expect(200, '/nas/login', **{'X-Forwarded-Proto': 'http', 'Forwarded': 'proto=http'})
+        login_headers, _ = expect(200, '/nas/login', **{'X-Forwarded-Proto': 'http', 'Forwarded': 'proto=http'})
+        assert login_headers['Referrer-Policy'] == 'same-origin'
         expect(403, '/nas/login', 'POST', 'password=synthetic', Origin='https://elsewhere.test')
+        expect(403, '/nas/login', 'POST', 'password=synthetic', Origin='null')
         for _ in range(4):
             login('synthetic-bad-password', 401)
         assert login('synthetic-bad-password', 429)['Retry-After'] == '60'
@@ -165,8 +167,10 @@ def smoke(root, image, port, openssl):
         ready()
         first = login(password)
         second = login(password)
-        assert b'/nas/account' in expect(200, '/', Cookie=first)[1]
-        assert b'name="password"' not in expect(200, '/nas/account', Cookie=second)[1]
+        home_headers, home = expect(200, '/', Cookie=first)
+        assert home_headers['Referrer-Policy'] == 'no-referrer' and b'/nas/account' in home
+        account_headers, account = expect(200, '/nas/account', Cookie=second)
+        assert account_headers['Referrer-Policy'] == 'same-origin' and b'name="password"' not in account
         assert expect(200, '/api/notes/resource?path=evidence.txt', Cookie=second)[1] == b'synthetic-private-note-file'
         expect(400, '/api/notes/resource?path=..%2Fconfig%2Finstance-id', Cookie=first)
         expect(404, '/vendor/notes/anything.js', Cookie=first)

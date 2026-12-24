@@ -24,6 +24,15 @@ def data_path(value):
     return 'data/' + candidate
 
 
+def market_financial_path(value):
+    """Older market financial rows store paths relative to their own source root."""
+    path = data_path(value)
+    first, separator, _ = path.removeprefix('data/').partition('/')
+    if separator and re.fullmatch(r'\d{4}-\d{2}-\d{2}', first):
+        return 'data/market_financial_sources/' + path.removeprefix('data/')
+    return path
+
+
 def _read_hash(stream, expected_bytes=None):
     digest = hashlib.sha256()
     length = 0
@@ -154,7 +163,7 @@ def verify_evidence(db, files):
         for (path,) in conn.execute('SELECT DISTINCT source_path FROM legacy_valuation_snapshots'):
             historical['legacy_valuation_snapshots', path] = import_hashes.get(path)
         for (path,) in conn.execute('SELECT DISTINCT source_path FROM report_overrides WHERE source_path IS NOT NULL'):
-            if '/' in path or '\\' in path:
+            if ('/' in path or '\\' in path) and not re.match(r'^https?://', path, re.IGNORECASE):
                 historical['report_overrides', path] = None
         for field, path in embedded_references(conn):
             historical[field, path] = import_hashes.get(path)
@@ -171,7 +180,7 @@ def verify_evidence(db, files):
         if files.get(data_path(path), {}).get('sha256') != digest:
             raise ValueError(f'季度价格来源缺失或哈希不符：{path}')
     for path, digest, raw_size, stored_size in market:
-        name = data_path(path)
+        name = market_financial_path(path)
         if files.get(name, {}).get('size') != stored_size:
             raise ValueError(f'市场财务来源缺失或大小不符：{path}')
         target = db.path.parent / name.removeprefix('data/')
