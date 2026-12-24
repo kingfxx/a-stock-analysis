@@ -40,17 +40,22 @@ def proxy_enabled():
 
 
 def check_container():
-    if not runtime_settings().isolated or os.geteuid() == 0:
+    policy = runtime_settings()
+    if not policy.isolated or os.geteuid() == 0:
         raise RuntimeError("需要非 root NAS 隔离环境")
+    proxy = proxy_enabled()
     check_isolation({p.name for p in Path("/sys/class/net").iterdir()},
-                    Path("/proc/self/mountinfo").read_text(), proxy=proxy_enabled())
-    if proxy_enabled() and any(AUTH_ROOT.samefile(directory) for directory in
-                               (PROXY_ROOT, Path("/app/data"), Path("/notes"))):
+                    Path("/proc/self/mountinfo").read_text(), proxy=proxy, collection=policy.collection)
+    if proxy and any(AUTH_ROOT.samefile(directory) for directory in
+                     (PROXY_ROOT, Path("/app/data"), Path("/notes"))):
         raise RuntimeError("NAS 认证卷不可与代理、数据库或笔记共享")
 
 
-def check_isolation(interfaces, mountinfo, *, proxy=False):
-    if interfaces != {"lo"}:
+def check_isolation(interfaces, mountinfo, *, proxy=False, collection=False):
+    if collection:
+        if not proxy or not interfaces.difference({"lo"}):
+            raise RuntimeError("NAS 采集需要 HTTPS 代理和可出网的容器网络")
+    elif interfaces != {"lo"}:
         raise RuntimeError("隔离演练需要 network_mode: none")
     mounts = {}
     for line in mountinfo.splitlines():
@@ -153,8 +158,10 @@ def run(volumes):
         from stock_analysis.http.nas_access import NasAccess
         from stock_analysis.infrastructure.nas_auth import NasAuth
 
+        policy = runtime_settings()
         auth = NasAuth(AUTH_ROOT, volumes.identity())
-        auth_options = dict(nas_access=NasAccess(os.environ["INVESTMENT_NAS_ORIGIN"], auth),
+        auth_options = dict(nas_access=NasAccess(os.environ["INVESTMENT_NAS_ORIGIN"], auth,
+                                                collection=policy.collection, schedules=policy.schedules),
                             proxy_socket=PROXY_ROOT / "http.sock", notes_root=volumes.notes)
 
     def check_ready():

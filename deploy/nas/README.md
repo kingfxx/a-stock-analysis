@@ -123,7 +123,13 @@ python -m deploy.nas.tools.migration stage --bundle NEW_BUNDLE --output NEW_NAS_
 
 历史旧绝对路径保留在原数据库。清单 `legacy` 项记录是否通过相对位置或留存哈希找到本地证据。历史缺件须人工核对清单后，在 `stage` 显式带上 `--accept-legacy-gaps`，源发布记录和事实仍保留。源令牌、ACL、运行锁、临时缓存和服务认证卷不随快照迁移。迁移只进行一次，应用版本更新之后不再覆盖 NAS 数据。
 
-把 `NAS_ROOT` 指向新暂存目录，再使用同版本镜像执行一次登记。启动前应用重新验证业务库及笔记文件。该登记命令只用于未登记的卷。
+把 `NAS_ROOT` 指向传输后的暂存目录，再使用同版本镜像完成首次初始化。
+
+- `import-snapshot` 校验目标目录中已复制的 SQLite、笔记和资料。校验通过后写入实例登记标记，应用启动时会检查这些标记。首次登记成功后，沿用同一个实例目录重启或重建容器时可以直接启动。
+- `auth-init` 在登记成功后设置股票系统的 NAS 管理员密码。启用 HTTPS 代理时，沿用登记时的项目名和 Compose 文件，运行 `run --rm --pull never investment auth-init`，再启动项目。在交互终端输入两次，密码至少 15 个字符，密码哈希保存在独立的认证卷里。
+- 两条 `run --rm` 命令各自启动一个临时容器，命令结束后 Docker 会清理该容器。登记标记、迁移数据和认证卷继续保留。
+
+基础模板的首次登记和启动命令如下。
 
 ```sh
 docker compose -f deploy/nas/compose.yaml run --rm --pull never investment import-snapshot
@@ -136,9 +142,11 @@ docker compose -f deploy/nas/compose.yaml up --pull never -d
 
 ## P6 断网专项验收
 
+群晖独立采集使用 `compose.synology.yaml`。把 `nginx.synology.conf` 放到 `NAS_NGINX_CONFIG` 指定的位置，使用本机导入的应用和 Nginx 镜像。设置 `NAS_ORIGIN` 和 `NAS_HTTPS_PORT` 以匹配访问地址，按需设置 `NAS_ROOT` 和 `NAS_TLS_ROOT`。模板启用手动采集，核对迁移库中的计划后可设置 `NAS_SCHEDULES=1`。群晖的实际域名和配置留在本地。
+
 登录后的 NAS 页面可以查看已保存的 Checklist、经营判断历史、本地财报状态和研报 HTML。模型连接、授权回调、生成和联网财报准备暂未开放。Linux 航运 OCR 使用镜像内 RapidOCR，识别有冲突时保留原始证据供人工核验。
 
-[来源与限流作用域](source-scope.md)记录项目实际使用的身份、来源键和待验证的上游额度。NAS 目前关闭联网采集和日程执行。
+[来源与限流作用域](source-scope.md)记录项目使用的身份、来源键和待验证的上游额度。基础模板默认断网并关闭采集和日程。
 
 使用已构建的本地镜像和宿主机已安装的 pytest 运行。容器没有网络，只读取挂载的测试文件及离线样本，业务数据写入容器临时目录。
 

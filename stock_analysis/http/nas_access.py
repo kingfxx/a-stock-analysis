@@ -20,10 +20,12 @@ _LOCAL_WRITES = {
     '/api/shipping-forecast/save', '/api/shipping-forecast/delete',
 }
 _LOCAL_ONLY = {'/auth/callback', '/api/ai/models'}
+_COLLECTION_WRITES = {'/api/maintenance/collections/run', '/api/maintenance/collections/cancel'}
+_SCHEDULE_WRITE = '/api/maintenance/collections/schedule'
 
 
 class NasAccess:
-    def __init__(self, origin, auth):
+    def __init__(self, origin, auth, *, collection=False, schedules=False):
         parts = urlsplit(origin)
         label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
         if (not re.fullmatch(r'https://' + label + r'(?:\.' + label + r')+(?::[1-9][0-9]{0,4})?', origin)
@@ -33,6 +35,11 @@ class NasAccess:
         self.origin = origin
         self.host = parts.netloc
         self.auth = auth
+        self.write_paths = set(_LOCAL_WRITES)
+        if collection:
+            self.write_paths.update(_COLLECTION_WRITES)
+        if schedules:
+            self.write_paths.add(_SCHEDULE_WRITE)
 
     def trusted(self, headers):
         return (headers.get_all('Host') == [self.host]
@@ -87,7 +94,7 @@ class NasAccess:
         if method == 'PUT' and path != '/api/notes/document':
             handler._ai_reply({'error': '不支持此写入方法'}, 405)
             return False
-        if path in _LOCAL_ONLY or (method != 'GET' and not is_auth_path and path not in _LOCAL_WRITES):
+        if path in _LOCAL_ONLY or (method != 'GET' and not is_auth_path and path not in self.write_paths):
             handler._ai_reply({'error': '此操作未在 NAS 开放'}, 403)
             return False
         if method != 'GET' and not is_auth_path and headers.get_content_type() != 'application/json':
