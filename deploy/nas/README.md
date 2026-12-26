@@ -154,6 +154,30 @@ docker compose -f deploy/nas/compose.yaml up --pull never -d
 python deploy/nas/tools/offline_tests.py --p6 investment-local:p6-rehearsal
 ```
 
+## 群晖更新应用镜像
+
+沿用当前 Compose 里的应用镜像标签 `investment-local:nas-collection-verify`。在 Windows 仓库根目录构建并导出新版应用镜像。
+
+```powershell
+docker build --platform linux/amd64 -f deploy/nas/Dockerfile -t investment-local:nas-collection-verify .
+docker image save --platform linux/amd64 -o investment-nas-app.tar investment-local:nas-collection-verify
+```
+
+把 `investment-nas-app.tar` 上传到群晖的 `/volume1/docker/investment`。确认没有正在运行的采集、备份、恢复或导入任务后，在群晖终端执行以下命令。第一条 Docker 命令给旧镜像保留回退标签。
+
+```sh
+cd /volume1/docker/investment
+docker image tag "$(docker inspect -f '{{.Image}}' investment-app)" investment-local:nas-previous
+docker image load -i investment-nas-app.tar
+docker compose -p investment stop investment
+docker compose -p investment up -d --no-deps --force-recreate --pull never investment
+docker compose -p investment ps investment
+```
+
+同标签导入后，重建会让应用容器使用新镜像。Compose、Nginx、`instance` 和认证卷继续沿用，首次迁移登记和管理员初始化无需重做。启动后检查登录、查询、笔记和采集状态。
+
+可以直接重建。若新版会升级 SQLite 结构，旧镜像只保留旧版程序。数据库回退需要升级前备份。新版已写入数据时，恢复前先确认如何保留这些新写入。
+
 ## P7 本机升级、回退与备份
 
 各阶段的当前验收结果见[部署进度](STATUS.md)。
