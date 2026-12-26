@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a private SHA image after verification
+        description: Publish a public SHA image after verification
         type: boolean
         required: true
         default: false
@@ -133,7 +133,7 @@ jobs:
             python3 deploy/nas/tools/offline_tests.py "$IMAGE:$VERSION"
             python3 deploy/nas/tools/smoke.py --image "$IMAGE:$VERSION"
           fi
-      - name: Publish once and verify private access
+      - name: Publish once and verify anonymous pulls
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

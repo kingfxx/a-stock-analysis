@@ -71,9 +71,9 @@ docker compose exec -T investment python /app/nas.py freeze
 
 本阶段未开放认证、真实快照、双端采集或生产发布。不得改为桥接网络或开放端口。
 
-## P3 构建与私有镜像
+## P3 构建与公开镜像
 
-[工作流](../../.github/workflows/nas-image.yml) 面向公开源码仓库和私有 GHCR 包。仅允许仓库所有者在原仓库运行。main 普通推送自动构建，跳过仅涉及 docs、根目录 Markdown 和 deploy/nas 下 Markdown 的提交。其他分支与 PR 不发布。工作流日志、缓存及制品应按公开内容处理，禁止放入真实配置、数据、账号及 NAS 登录信息。
+[工作流](../../.github/workflows/nas-image.yml) 面向公开源码仓库和公开 GHCR 包。仅允许仓库所有者在原仓库运行。main 普通推送自动构建，跳过仅涉及 docs、根目录 Markdown 和 deploy/nas 下 Markdown 的提交。其他分支与 PR 不发布。工作流日志、缓存及制品应按公开内容处理，禁止放入真实配置、数据、账号及 NAS 登录信息。
 
 main 校验通过后发布固定 sha-提交号，复查远端摘要并回拉。已有 SHA 只有与验证镜像 ID 一致才可复用。main 有更新的非文档差异时跳过 nas-stable 晋级。发布标签和手动构建不修改通道。验证任务另生成独立的 nas-updater 安装包。
 
@@ -81,7 +81,7 @@ main 校验通过后发布固定 sha-提交号，复查远端摘要并回拉。�
 
 1. 在 GitHub Actions 的 NAS image 选择 Run workflow 和 main。默认只验证。显式勾选 publish 后，验证通过才会发布 sha-加完整提交号的测试镜像。正式版仅由新建的 vX.Y.Z 标签触发，目标提交必须在 main 历史内。不要移动已发布标签。
 2. 验证任务不授予写包权限。BuildKit 从仓库根构建 linux/amd64，校验 OCI 标签、运行资源、镜像历史和非 root 用户，容器内断网运行专项测试并执行临时卷演练。发布任务从缓存加载，镜像 ID 不匹配时重新验证。构建令牌由 GitHub 颁发，无需把 NAS 凭据保存到 GitHub。
-3. 只允许向已存在且关联本仓库的私有包写入。包不存在、无法读取权限、包为公开、匿名访问未被拒绝或无法排除版本冲突时，均在登录 Docker 前停止。工作流不负责首次建包。请勿重跑旧版发布任务。发布后复查包关联与 private 状态，核对远端摘要，验证匿名拒绝和授权按摘要拉取。若写入后验收失败，先检查已有版本及访问权限，不要盲目重推或删除。工作流按引用串行，不防范有独立写权限的外部客户端并发覆盖，请限制其他写包凭据。
+3. 只允许向已存在且关联本仓库的公开包写入。包不存在、无法读取权限、包未公开、无法取得匿名拉取令牌或无法排除版本冲突时，均在登录 Docker 前停止。工作流不负责首次建包。请勿重跑旧版发布任务。发布后复查包关联与 public 状态，核对远端摘要，使用独立的空 Docker 配置验证匿名按摘要拉取。若写入后验收失败，先检查已有版本及访问权限，不要盲目重推或删除。工作流按引用串行，不防范有独立写权限的外部客户端并发覆盖，请限制其他写包凭据。
 4. 成功后下载配套制品，保留期 7 天，仅含 manifest.json、compose.yaml 和 .env.example。镜像不进入制品。清单保守限定为本次验证的数据库结构版本。独立保存当前及上个可用版本的摘要、清单与模板，在回退依赖解除前禁止清理。缓存可丢弃。用量与预算在 GitHub Billing 中核对，不保证长期零费用。
 5. 在与发布提交匹配的可信源码目录中运行下列只读核验，用工作流摘要中单独核对的值替换参数。当前 Compose 文件应不含明文秘密。命令逐字节校验仓库、提交、版本、镜像摘要、数据库范围及文件哈希，并输出模板差异，不会读取、覆盖实际 .env 或自动替换容器。
 
@@ -89,7 +89,7 @@ main 校验通过后发布固定 sha-提交号，复查远端摘要并回拉。�
 python deploy/nas/tools/release.py verify BUNDLE_DIR --revision GIT_SHA --digest sha256:HEX --schema 66 --current-compose CURRENT_COMPOSE
 ```
 
-NAS 未来拉取时单独使用仅获该包读取权的账号与 read:packages 范围的经典 PAT，遵循 [GHCR 认证说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。凭据只交给宿主机凭据管理器，轮换后验证新凭据再撤销旧凭据。正式上线另行确认版本和部署权限，禁止使用 latest。P3 不连接 NAS，不执行升级和回退。
+NAS 可匿名读取公开镜像，无需 GitHub 令牌。更新器解析 nas-stable 后按固定摘要安装。Actions 不连接 NAS，不执行升级和回退。
 
 ## P4 本机 HTTPS 演练
 

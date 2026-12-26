@@ -1,10 +1,11 @@
-"""Publish only an audited local image, then verify private registry access and package metadata."""
+"""Publish only an audited local image, then verify public registry access and package metadata."""
 import base64
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -41,17 +42,23 @@ def manifest(ref, auth=''):
     return request(f'https://ghcr.io/v2/{REPO}/manifests/{ref}', 'Bearer ' + token, 'HEAD')
 
 
-def check_private(token):
+def check_public(token):
     status, package = request(PACKAGE, 'Bearer ' + token)
-    require(status == 200 and package.get('visibility') == 'private' and package.get('name') == NAME,
-            f'expected an existing private GHCR package (HTTP {status}); automatic creation is disabled')
+    require(status == 200 and package.get('visibility') == 'public' and package.get('name') == NAME,
+            f'expected an existing public GHCR package (HTTP {status}); automatic creation is disabled')
     require((package.get('repository') or {}).get('full_name') == REPO, 'package linked to another repository')
 
 
+def verify_public_digest(ref, digest):
+    status, headers = manifest(ref)
+    require(status == 200 and headers.get('Docker-Content-Digest') == digest,
+            f'anonymous manifest mismatch for {ref} (HTTP {status})')
+
+
 def preflight(version, token, auth):
-    check_private(token)
-    status, _ = request(TOKEN_URL)
-    require(status in (401, 403), 'anonymous access not denied before publish')
+    check_public(token)
+    status, body = request(TOKEN_URL)
+    require(status == 200 and body.get('token'), 'anonymous pull token unavailable')
     status, headers = manifest(version, auth)
     if status == 200 and version.startswith('sha-'):
         digest = headers.get('Docker-Content-Digest', '')
@@ -72,7 +79,7 @@ def promote(sha, digest, token, auth):
         print('Newer main changes detected. Skipping nas-stable.')
         return
     channel = 'nas-stable'
-    check_private(token)
+    check_public(token)
     status, headers = manifest(channel, auth)
     require(status in (200, 404), 'cannot inspect nas-stable')
     previous = headers.get('Docker-Content-Digest')
@@ -84,8 +91,8 @@ def promote(sha, digest, token, auth):
         require(push(tag) == digest, 'channel digest changed, reconcile before deployment')
     status, headers = manifest(channel, auth)
     require(status == 200 and headers.get('Docker-Content-Digest') == digest, 'channel verification failed')
-    check_private(token)
-    require(manifest(channel)[0] in (401, 403), 'channel unexpectedly public')
+    check_public(token)
+    verify_public_digest(channel, digest)
 
 
 def publish():
@@ -101,11 +108,13 @@ def publish():
                    input=token.encode(), check=True)
     try:
         digest = existing or push(tag)
-        check_private(token)
+        check_public(token)
         status, headers = manifest(version, auth)
         require(status == 200 and headers.get('Docker-Content-Digest') == digest, 'registry digest mismatch')
-        require(manifest(digest)[0] in (401, 403), 'anonymous access not denied')
-        subprocess.run(['docker', 'pull', f'{IMAGE}@{digest}'], check=True)
+        verify_public_digest(digest, digest)
+        with TemporaryDirectory() as anonymous:
+            subprocess.run(['docker', 'pull', f'{IMAGE}@{digest}'], check=True,
+                           env=dict(os.environ, DOCKER_CONFIG=anonymous))
         if existing:
             ids = subprocess.check_output(['docker', 'image', 'inspect', '--format', '{{.Id}}',
                                            tag, f'{IMAGE}@{digest}'], text=True).splitlines()
@@ -120,9 +129,9 @@ def publish():
     finally:
         subprocess.run(['docker', 'logout', 'ghcr.io'], check=True)
     with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as summary:
-        print(f'Private SHA or release tag: `{version}`  \nCommit: `{sha}`  \n'
+        print(f'Public SHA or release tag: `{version}`  \nCommit: `{sha}`  \n'
               f'Image: `{IMAGE}@{digest}`  \nSQLite: {schema} · Compose: 1 · linux/amd64  \n'
-              'Anonymous access denied. Authenticated digest pull passed. No NAS deployment.', file=summary)
+              'Anonymous digest pull passed. No NAS deployment.', file=summary)
 
 
 if __name__ == '__main__':

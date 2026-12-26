@@ -4,9 +4,9 @@
 
 ## 一次性准备
 
-1. GitHub 需已有与本仓库关联、允许该工作流写入的私有包 ghcr.io/kingfxx/a-stock-analysis。包公开、缺失或无法验证时发布会失败。确认 main 的 NAS image 已成功更新 nas-stable，记下摘要。手动构建或 vX.Y.Z 发布不会更新这个通道。
+1. GitHub 需已有与本仓库关联、允许该工作流写入的公开包 ghcr.io/kingfxx/a-stock-analysis。包未公开、缺失或无法验证时发布会失败。确认 main 的 NAS image 已成功更新 nas-stable，记下摘要。手动构建或 vX.Y.Z 发布不会更新这个通道。
 2. DSM 任务账号需能访问本地 Docker、部署目录、只读配置卷在宿主的源目录和升级备份。建议限制该账号、脚本、任务和目录的写权限。能管理 Docker 的账号权限很高。确保任务环境的 PATH 能找到 python3（3.9 以上）、docker 及 Compose v2，并支持 config --format json、config --hash、--pull never 和 --no-deps。数据卷需支持硬链接，NAS 需能访问 GHCR 和受信任的 NAS_ORIGIN HTTPS 地址。不要关闭证书验证。
-3. 用同一任务账号、相同 HOME 和 Docker 配置目录在终端执行 docker login ghcr.io -u 读取账号，按提示输入仅获目标包读取权的经典 PAT（read:packages）。优先使用系统凭据助手，禁止写入任务参数、项目 .env、日志或业务容器。轮换时验证新凭据后再撤销旧凭据。
+3. 群晖可匿名拉取公开镜像，无需登录 GHCR 或配置 GitHub 令牌。用 DSM 任务账号执行下方 check 验证拉取权限和连通性。
 4. 从可信提交生成安装包，或下载对应 Actions 的 nas-updater 制品，解开外层制品后核对内层 nas-updater.zip 与构建日志的 SHA256。解压到部署目录，例如 /volume1/docker/investment，保留 update.sh 和 tools 的相对位置。更新器不从互联网自行安装脚本。
 5. 保留原 .env、实例目录、证书、Nginx 配置和卷。比对 compose.synology.yaml 与现有 compose.yaml，仅将 investment 服务的 image 改为下行，保留 pull_policy: never 和代理本地镜像。脚本读取同目录下的 compose.yaml 和 .env。若实际标签与默认值不同，先在 .env 单独一行设置 NAS_IMAGE=当前运行镜像引用，不能带引号或重复定义。
 

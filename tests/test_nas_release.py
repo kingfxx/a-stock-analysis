@@ -10,7 +10,7 @@ SHA = '1' * 40
 DIGEST = 'sha256:' + '2' * 64
 TAG = 'sha-' + SHA
 EVENT = dict(repository=dict(full_name=release.REPO, fork=False), created=True, deleted=False, forced=False)
-PRIVATE = dict(name=ghcr.NAME, visibility='private', repository=dict(full_name=release.REPO))
+PUBLIC = dict(name=ghcr.NAME, visibility='public', repository=dict(full_name=release.REPO))
 
 
 def test_release_target():
@@ -43,9 +43,9 @@ def test_review_blocks_edited_migrations_and_undeclared_startup(monkeypatch):
 
 def test_channel_promotion_checks_exact_digest(monkeypatch):
     monkeypatch.setattr(ghcr, 'current_main', lambda _: True)
-    monkeypatch.setattr(ghcr, 'check_private', lambda _: None)
+    monkeypatch.setattr(ghcr, 'check_public', lambda _: None)
     monkeypatch.setattr(ghcr, 'subprocess', SimpleNamespace(run=lambda *a, **kw: None))
-    results = iter([(404, {}), (200, {'Docker-Content-Digest': DIGEST}), (403, {}), (404, {})])
+    results = iter([(404, {}), (200, {'Docker-Content-Digest': DIGEST}), (200, {'Docker-Content-Digest': DIGEST}), (404, {})])
     monkeypatch.setattr(ghcr, 'manifest', lambda *a: next(results))
     monkeypatch.setattr(ghcr, 'push', lambda _: DIGEST)
     ghcr.promote(SHA, DIGEST, 'fake', 'fake')
@@ -111,19 +111,19 @@ def test_pinned_bundle_and_diff(tmp_path, capsys):
 
 
 @pytest.mark.parametrize('package,anonymous,lookup', [
-    ((200, {**PRIVATE, 'visibility': 'public'}),403,404),
-    ((200, {**PRIVATE, 'repository': None}),403,404),
-    ((500, {}),403,404), ((200, PRIVATE),200,404), ((200, PRIVATE),403,200),
-    ((200, PRIVATE),403,403), ((404, {}),403,200), ((404, {}),500,404)])
+    ((200, {**PUBLIC, 'visibility': 'private'}),200,404),
+    ((200, {**PUBLIC, 'repository': None}),200,404),
+    ((500, {}),200,404), ((200, PUBLIC),403,404), ((200, PUBLIC),200,200),
+    ((200, PUBLIC),200,403), ((404, {}),403,200), ((404, {}),500,404)])
 def test_publish_refuses_uncertainty_or_duplicate(monkeypatch, package, anonymous, lookup):
-    monkeypatch.setattr(ghcr, 'request', lambda url, *a: package if url == ghcr.PACKAGE else (anonymous, {}))
+    monkeypatch.setattr(ghcr, 'request', lambda url, *a: package if url == ghcr.PACKAGE else (anonymous, {'token': 'anonymous'}))
     monkeypatch.setattr(ghcr, 'manifest', lambda *a: (lookup, {}))
     with pytest.raises(ValueError):
         ghcr.preflight(TAG, 'fake', 'fake')
 
 
-@pytest.mark.parametrize('metadata', [(404, {}), (403, {}), (200, {**PRIVATE, 'visibility':'public'})])
-def test_missing_or_public_package_never_reaches_docker(monkeypatch, metadata):
+@pytest.mark.parametrize('metadata', [(404, {}), (403, {}), (200, {**PUBLIC, 'visibility':'private'})])
+def test_missing_or_private_package_never_reaches_docker(monkeypatch, metadata):
     monkeypatch.setenv('GITHUB_SHA', SHA)
     monkeypatch.setenv('GH_TOKEN', 'fake')
     monkeypatch.setenv('VERSION', TAG)
@@ -140,15 +140,17 @@ def test_publish_requires_verified_pull(tmp_path, monkeypatch, anon_status):
     for key,value in dict(GITHUB_SHA=SHA, GH_TOKEN='fake', VERSION=TAG, SCHEMA='66',
                           RUNNER_TEMP=str(tmp_path), GITHUB_STEP_SUMMARY=str(tmp_path / 'summary')).items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(ghcr, 'request', lambda url,*a: (200,PRIVATE) if url==ghcr.PACKAGE else (403,{}))
-    results = iter([(404,{}),(200,{'Docker-Content-Digest':DIGEST}),(anon_status,{})])
+    monkeypatch.setattr(ghcr, 'request', lambda url,*a: (200,PUBLIC) if url==ghcr.PACKAGE else (200,{'token':'anonymous'}))
+    results = iter([(404,{}),(200,{'Docker-Content-Digest':DIGEST}),(anon_status,{'Docker-Content-Digest':DIGEST})])
     monkeypatch.setattr(ghcr, 'manifest', lambda *a: next(results))
     calls = []
     def record(args, **kw):
+        if args[:2] == ['docker', 'pull']:
+            assert kw['env']['DOCKER_CONFIG'] != ghcr.os.environ.get('DOCKER_CONFIG')
         calls.append(args)
         return 'digest: ' + DIGEST
     monkeypatch.setattr(ghcr, 'subprocess', SimpleNamespace(run=record, check_output=record))
-    if anon_status == 200:
+    if anon_status != 200:
         with pytest.raises(ValueError):
             ghcr.publish()
         assert not (tmp_path / 'nas-release').exists()
