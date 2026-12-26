@@ -1,7 +1,7 @@
 /* Explicit generation only. All displayed research is text, never HTML. */
 window.initBusinessJudgment = function(state, actions, openSettings) {
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
-  let token, timer, elapsedTimer, epoch=0, view='report', current=null, busy=false, openedCode=null;
+  let auth, timer, elapsedTimer, epoch=0, view='report', current=null, busy=false, openedCode=null;
   const selectedHistory=new Set();let historyDeleteButton,historyCount,deletingHistory=false;
   const dialog=el('dialog',undefined,'ai-dialog business-dialog');dialog.setAttribute('aria-label','经营判断');document.body.append(dialog);
   dialog.addEventListener('click',event=>{if(event.target!==dialog)return;const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)dialog.close();});
@@ -9,8 +9,10 @@ window.initBusinessJudgment = function(state, actions, openSettings) {
   const button=(text,fn)=>{const n=el('button',text,'ai-button');n.type='button';n.addEventListener('click',()=>Promise.resolve().then(fn).catch(error));return n;};
   const entry=button('经营判断',async()=>{openedCode=state.code;dialog.showModal();await refresh();});actions.insertBefore(entry,actions.children[2] || null);
   async function api(path,body) {
-    if(body && !token)token=(await api('/api/ai/status')).session_token;
-    const response=await fetch(path,body ? {method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':token},body:JSON.stringify(body)} : undefined);
+    if(body && !auth?.session_token && !auth?.nas_authorization)auth=await api('/api/ai/status');
+    const headers={'Content-Type':'application/json'};
+    if(auth?.session_token)headers['X-Local-Session']=auth.session_token;
+    const response=await fetch(path,body ? {method:'POST',headers,body:JSON.stringify(body)} : undefined);
     const data=await response.json();if(!response.ok)throw new Error(data.error || '请求失败');return data;
   }
   const base='/api/business-judgment';
@@ -151,7 +153,7 @@ window.initBusinessJudgment = function(state, actions, openSettings) {
       dialog.append(el('p','NAS 仅供查看本地历史，暂未启用联网检索和生成。','ai-meta'));
     }else{
       dialog.append(el('p','依据宏观环境、行业五力和公司能力形成明确经营判断。生成分为联网检索与分析两阶段，共两次模型请求；查看与历史不会调用模型。','ai-meta'));
-      const generate=button(data.report ? '重新生成':'生成经营判断',()=>generateReport());generate.classList.add('business-generate');generate.disabled=!!data.active || busy || !!data.quality?.updating;dialog.append(generate);
+      const generate=button(data.report ? '重新生成':'生成经营判断',()=>generateReport());generate.classList.add('business-generate');generate.disabled=!!data.active || busy || !!data.quality?.updating || !!data.data_error;dialog.append(generate);
     }
     if(data.quality?.updating)dialog.append(el('p','本地数据更新中，请稍后生成。','ai-message'));
     if(data.active){
@@ -170,11 +172,11 @@ window.initBusinessJudgment = function(state, actions, openSettings) {
     const pending=el('p','正在提交 · 已用 0 秒','ai-message business-progress');pending.setAttribute('aria-live','polite');
     if(generate)generate.after(pending);else dialog.append(pending);
     const submissionTimer=setInterval(()=>{if(!pending.isConnected || !dialog.open){clearInterval(submissionTimer);return;}pending.textContent=`正在提交 · 已用 ${Math.floor((Date.now()-clickedAt)/1000)} 秒`;},1000);
-    try{const status=await api('/api/ai/status');if(!status.connected || !status.plan_authorized || !status.model){dialog.close();await openSettings();return;}
+    try{auth=await api('/api/ai/status');if(!auth.connected || !auth.plan_authorized || !auth.model){dialog.close();await openSettings();return;}
       if(code!==state.code)return;
-      await api(base,{code,model:status.model,request_key:crypto.randomUUID(),force:!!current?.report});
+      await api(base,{code,model:auth.model,request_key:crypto.randomUUID(),force:!!current?.report});
       if(code===state.code && dialog.open)await refresh();
-    }finally{clearInterval(submissionTimer);pending.remove();busy=false;if(dialog.open && view==='report')dialog.querySelectorAll('button').forEach(b=>{if(b.textContent==='生成经营判断' || b.textContent==='重新生成')b.disabled=!!current?.active || !!current?.quality?.updating;});}
+    }finally{clearInterval(submissionTimer);pending.remove();busy=false;if(dialog.open && view==='report')dialog.querySelectorAll('.business-generate').forEach(b=>{b.disabled=!!current?.active || !!current?.quality?.updating || !!current?.data_error;});}
   }
   function updateHistorySelection() {
     if(!historyCount || !historyDeleteButton)return;

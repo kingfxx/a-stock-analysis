@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from stock_analysis.infrastructure.storage import utc_now
+from stock_analysis.infrastructure.runtime_settings import runtime_settings
 
 PAGE = 'https://alphaliner.axsmarine.com/PublicTop100/'
 ENDPOINT = PAGE + 'rooter.php'
@@ -43,7 +44,7 @@ def parse(payload, *, captured_at):
 
 def collect(input_data, cancelled):
     # First explicit adapter; do not apply liner TEU to other shipping businesses.
-    if input_data['instrument']['code'] != '601919' or cancelled.is_set():
+    if input_data['instrument']['code'] != '601919' or cancelled.is_set() or runtime_settings().isolated:
         return None
     with requests.Session() as session:
         response = session.post(ENDPOINT, json=QUERY, timeout=(5, 15))

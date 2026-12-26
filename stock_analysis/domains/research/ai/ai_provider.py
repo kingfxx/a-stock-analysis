@@ -121,11 +121,12 @@ def check_http(response):
 
 
 class ChatGPTProvider:
-    def __init__(self, directory, *, session=None, credentials=None):
+    def __init__(self, directory, *, session=None, credentials=None, retain_on_network_error=False):
         if not runtime_settings().models:
             raise ProviderError("NAS 隔离阶段禁止连接模型")
         self.directory = Path(directory)
         self.credentials = credentials or WindowsCredentials(self.directory / "credentials.dpapi")
+        self.retain_on_network_error = retain_on_network_error
         self.session = session or requests.Session()  # requests performs no automatic retries.
         self.lock = RLock()
         self.pending = None
@@ -254,6 +255,7 @@ class ChatGPTProvider:
             if not record or PLAN_SCOPE not in record.get("scopes", []):
                 raise ProviderError("尚未连接或未授权使用 ChatGPT 额度，请打开 AI 设置")
             if record["expires_at"] < time.time() + 60:
+                response = None
                 try:
                     response = self.session.post(AUTH + "/api/accounts/oauth/token", data={
                         "grant_type": "refresh_token", "client_id": record["client_id"],
@@ -269,7 +271,11 @@ class ChatGPTProvider:
                         refreshed["scopes"] = tokens["scope"].split()
                     self.credentials.save(refreshed)
                     self.record = record = refreshed
-                except Exception:
+                except Exception as exc:
+                    if self.retain_on_network_error and (
+                            isinstance(exc, requests.RequestException) or
+                            response is not None and (response.status_code == 429 or response.status_code >= 500)):
+                        raise ProviderError("暂时无法刷新 ChatGPT 授权，请稍后手动重试") from None
                     self.record = None
                     self.error = "授权刷新失败，需要重新连接"
                     self.credentials.clear()

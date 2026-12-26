@@ -106,7 +106,13 @@ def ai_service():
     with _SERVICE_LOCK:
         if key not in _AI_SERVICES:
             db = Database(settings.DATABASE_PATH)
-            _AI_SERVICES[key] = AnalysisService(db, ChatGPTProvider(db.path.parent / "ai-private"), snapshotter=checklist_capture, prompt_factory=checklist_prompt, validator=validate_checklist, output_version=OUTPUT_VERSION)
+            if runtime_settings().isolated:
+                from stock_analysis.domains.research.ai.nas_credentials import NAS_AI_ROOT, NasCredentials
+                provider = ChatGPTProvider(NAS_AI_ROOT, credentials=NasCredentials(), retain_on_network_error=True)
+            else:
+                provider = ChatGPTProvider(db.path.parent / "ai-private")
+            _AI_SERVICES[key] = AnalysisService(db, provider, snapshotter=checklist_capture, prompt_factory=checklist_prompt,
+                                                validator=validate_checklist, output_version=OUTPUT_VERSION)
         return _AI_SERVICES[key]
 
 def business_service():

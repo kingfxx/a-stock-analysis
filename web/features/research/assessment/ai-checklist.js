@@ -303,9 +303,9 @@ window.initAIChecklist = function(state) {
     const node = el('p', message, 'ai-message ai-operation-error'); node.setAttribute('role','alert'); target.append(node);
   }
   async function api(path, command) {
-    if (command !== undefined && !status.session_token) status = await api('/api/ai/status');
+    if (command !== undefined && !status.session_token && !status.nas_authorization) status = await api('/api/ai/status');
     const response = await fetch(path, command === undefined ? {cache:'no-store'} : {
-      method:'POST', headers:{'Content-Type':'application/json', 'X-Local-Session':status.session_token}, body:JSON.stringify(command)});
+      method:'POST', headers:{'Content-Type':'application/json', ...(status.session_token ? {'X-Local-Session':status.session_token} : {})}, body:JSON.stringify(command)});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '请求未完成');
     return data;
@@ -458,7 +458,8 @@ window.initAIChecklist = function(state) {
       prepare.disabled=update.disabled=preparing || Boolean(overview.active);
       const generateButton=button(overview.report ? '重新生成' : '生成 checklist',()=>generate(Boolean(overview.report)));
       generateButton.disabled=preparing || Boolean(overview.active || updating || overview.quality?.updating || overview.data_error);
-      toolbar.append(prepare,update,generateButton,el('span','生成时使用 ChatGPT 额度','ai-meta'));
+      if (!overview.nas_authorization) toolbar.append(prepare,update);
+      toolbar.append(generateButton,el('span','生成时使用 ChatGPT 额度','ai-meta'));
     }
     dialog.append(toolbar);
     const cached=el('div',undefined,'checklist-report-cache');
@@ -467,7 +468,7 @@ window.initAIChecklist = function(state) {
       const type=doc.report_type==='annual' ? '年报' : '中报';
       const states={ready:'已解析，可复用',unparsed:'已下载，待解析',missing_file:'原件缺失',missing:'尚未下载'};
       const row=el('p',type+'：'+(doc.report_period || '尚未下载')+(doc.version ? ' · '+doc.version : '')+' · '+states[doc.state],'ai-meta');
-      if (doc.outdated) row.append(el('span','；早于本地财务期 '+doc.expected_period+(overview.read_only ? '' : '，请准备或刷新财报'),'ai-message'));
+      if (doc.outdated) row.append(el('span','；早于本地财务期 '+doc.expected_period+(overview.read_only || overview.nas_authorization ? '' : '，请准备或刷新财报'),'ai-message'));
       if (doc.report_period && /^https:\/\//.test(doc.source_url || '')) {const link=el('a',' 来源公告');link.href=doc.source_url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);}
       cached.append(row);
     }
@@ -561,7 +562,7 @@ window.initAIChecklist = function(state) {
     const toolbar=el('div',undefined,'ai-toolbar');
     toolbar.append(button('本次报告',() => {view='report'; currentReport=overview.report; renderReport();}));
     dialog.append(toolbar);
-    if (overview.read_only) {await moreHistory();return;}
+    if (overview.read_only || overview.nas_authorization) {await moreHistory();return;}
     historyCount=el('span','已选 0 条','ai-meta');
     historyDeleteButton=button('删除所选',deleteHistory);
     toolbar.append(button('全选已加载',() => {
@@ -630,18 +631,22 @@ window.initAIChecklist = function(state) {
     settings.append(el('p',status.connected ? '账号：' + status.account : '尚未连接 ChatGPT'));
     settings.append(el('p',status.plan_authorized ? '已授权使用 ChatGPT 额度' : '尚未授权使用 ChatGPT 额度','ai-meta'));
     if (status.error) settings.append(el('p',status.error,'ai-message'));
-    settings.append(el('p','连接会请求使用你的 ChatGPT 计划额度。分析时仅发送当前股票摘要。登录和选择模型不会自动开始分析。'));
-    const connect = button('Continue with ChatGPT',async () => {
-      const popup=window.open('about:blank','stock-chatgpt-auth');
-      try {
-        const result=await api('/api/ai/connect',{});
-        if (popup) popup.location.href=result.authorization_url;
-        else window.location.href=result.authorization_url;
-        waitLogin();
-      } catch(error) {popup?.close(); throw error;}
-    }); settings.append(connect);
+    settings.append(el('p',status.nas_authorization
+      ? '在 Windows 运行 NAS 授权工具，完成 ChatGPT 授权并导入后，回到此处选择模型。'
+      : '连接会请求使用你的 ChatGPT 计划额度。分析时仅发送当前股票摘要。登录和选择模型不会自动开始分析。'));
+    if (!status.nas_authorization) {
+      const connect = button('Continue with ChatGPT',async () => {
+        const popup=window.open('about:blank','stock-chatgpt-auth');
+        try {
+          const result=await api('/api/ai/connect',{});
+          if (popup) popup.location.href=result.authorization_url;
+          else window.location.href=result.authorization_url;
+          waitLogin();
+        } catch(error) {popup?.close(); throw error;}
+      }); settings.append(connect);
+    }
     if (status.connected) {
-      settings.append(button('断开连接',async () => {await api('/api/ai/disconnect',{}); await openSettings(); await refresh();}));
+      if (!status.nas_authorization) settings.append(button('断开连接',async () => {await api('/api/ai/disconnect',{}); await openSettings(); await refresh();}));
       if (status.plan_authorized) {
         settings.append(el('h3','默认模型'));
         const models=await api('/api/ai/models'); const select=el('select'); select.setAttribute('aria-label','选择默认模型');
@@ -653,7 +658,8 @@ window.initAIChecklist = function(state) {
       }
     }
     const link=el('a','ChatGPT 额度与授权管理'); link.href='https://chatgpt.com/#settings/Usage'; link.target='_blank'; link.rel='noopener noreferrer';
-    settings.append(el('p','Checklist 与经营判断共用当前账号、额度授权及模型。经营判断生成需要联网搜索权限。'),link); dataRange(settings);
+    settings.append(el('p','Checklist 与经营判断共用当前账号、额度授权及模型。经营判断生成需要联网搜索权限。'));
+    settings.append(link); dataRange(settings);
   }
   function waitLogin() {
     clearTimeout(loginTimer); const deadline=Date.now()+600000;

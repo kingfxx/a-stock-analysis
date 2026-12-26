@@ -19,7 +19,8 @@ class ResearchRoutes:
             try:
                 self._ai_host()
                 business = parsed.path.startswith('/api/business-judgment')
-                read_only = getattr(self, '_nas_admitted', False)
+                nas = getattr(self.server, 'nas_access', None)
+                read_only = bool(nas and not nas.models)
                 if read_only:
                     service = app.analysis_history(business=business)
                 else:
@@ -28,16 +29,20 @@ class ResearchRoutes:
                 query = parse_qs(parsed.query)
                 if parsed.path == "/api/ai/status":
                     data = service.status()
-                    if not read_only:
+                    if nas and not read_only:
+                        data = {**data, "nas_authorization": True}
+                    elif not read_only:
                         data = {**data, "session_token": app.LOCAL_SESSION_TOKEN}
                 elif parsed.path == "/api/ai/models":
                     data = {"models": service.provider.models()}
                 elif parsed.path == "/api/analysis":
                     data = service.overview(query.get("code", [""])[0])
+                    if nas and not read_only:
+                        data['nas_authorization'] = True
                     data['display_version'] = rendering.CHECKLIST_DISPLAY_VERSION
                 elif parsed.path == "/api/analysis/history":
                     data = service.repository.history(normalize_code(query.get("code", [""])[0]), query.get("cursor", [None])[0])
-                    if read_only:
+                    if nas:
                         data["read_only"] = True
                 elif parsed.path.startswith("/api/analysis/runs/"):
                     data = service.repository.run(parsed.path.rsplit("/", 1)[-1])
@@ -53,8 +58,9 @@ class ResearchRoutes:
     def _ai_post(self, path):
             try:
                 self._ai_host()
-                if self.headers.get("Origin") not in self._allowed_origins() or not secrets.compare_digest(
-                        self.headers.get("X-Local-Session", ""), app.LOCAL_SESSION_TOKEN):
+                nas = getattr(self.server, 'nas_access', None)
+                if not nas and (self.headers.get("Origin") not in self._allowed_origins() or not secrets.compare_digest(
+                        self.headers.get("X-Local-Session", ""), app.LOCAL_SESSION_TOKEN)):
                     self._ai_reply({"error": "拒绝跨站或无本地会话的 AI 操作，请刷新页面"}, 403)
                     return
                 if self.headers.get_content_type() != "application/json":

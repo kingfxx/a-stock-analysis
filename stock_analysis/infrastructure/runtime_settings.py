@@ -25,16 +25,16 @@ def runtime_settings():
         return RuntimeSettings(mode, True, True, True, True)
     if mode != "nas" or not image:
         raise RuntimeError("运行模式与镜像不匹配")
-    for key in ("MODELS", "LEGACY_IMPORT"):
-        if environ.get("INVESTMENT_" + key, "0") != "0":
-            raise RuntimeError(f"NAS 隔离阶段禁止启用 {key}")
+    if environ.get("INVESTMENT_LEGACY_IMPORT", "0") != "0":
+        raise RuntimeError("NAS 隔离阶段禁止启用 LEGACY_IMPORT")
     collection = environ.get("INVESTMENT_COLLECTION", "0")
     schedules = environ.get("INVESTMENT_SCHEDULES", "0")
-    if collection not in ("0", "1") or schedules not in ("0", "1"):
-        raise RuntimeError("NAS 采集和日程开关只能为 0 或 1")
+    models = environ.get("INVESTMENT_MODELS", "0")
+    if any(value not in ("0", "1") for value in (collection, schedules, models)):
+        raise RuntimeError("NAS 采集、日程和模型开关只能为 0 或 1")
     if schedules == "1" and collection != "1":
         raise RuntimeError("NAS 日程需要先启用采集")
-    return RuntimeSettings(mode, schedules == "1", collection == "1", False, False)
+    return RuntimeSettings(mode, schedules == "1", collection == "1", models == "1", False)
 
 
 def require_collection():

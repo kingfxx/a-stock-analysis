@@ -154,7 +154,35 @@ docker compose -f deploy/nas/test/compose.yaml up --pull never -d
 
 群晖独立采集使用 `compose.synology.yaml`。把 `nginx.synology.conf` 放到 `NAS_NGINX_CONFIG` 指定的位置，使用本机导入的应用和 Nginx 镜像。设置 `NAS_ORIGIN` 和 `NAS_HTTPS_PORT` 以匹配访问地址，按需设置 `NAS_ROOT` 和 `NAS_TLS_ROOT`。模板启用手动采集，核对迁移库中的计划后可设置 `NAS_SCHEDULES=1`。群晖的实际域名和配置留在本地。
 
-登录后的 NAS 页面可以查看已保存的 Checklist、经营判断历史、本地财报状态和研报 HTML。模型连接、授权回调、生成和联网财报准备暂未开放。Linux 航运 OCR 使用镜像内 RapidOCR，识别有冲突时保留原始证据供人工核验。
+登录后的 NAS 页面可以查看已保存的 Checklist、经营判断历史、本地财报状态和研报 HTML。Checklist 和经营判断的手动生成可按下节启用。Linux 航运 OCR 使用镜像内 RapidOCR，识别有冲突时保留原始证据供人工核验。
+
+### 启用 ChatGPT 套餐、Checklist 和经营判断
+
+先安装支持 NAS Checklist 的应用镜像，再在群晖实际运行的 `compose.yaml` 中修改 `investment` 服务。将 `INVESTMENT_MODELS` 设为 `"1"`，并新增独立的读写挂载。在宿主创建 `instance/ai-private`，目录所有者为 `65532:65532`，权限 `0700`。原有 `secrets` 挂载为只读，令牌刷新所用的目录单独挂载。更新工具继续使用这份 `compose.yaml`。
+
+```yaml
+      - type: bind
+        source: ${NAS_ROOT:-/volume1/docker/investment/instance}/ai-private
+        target: /var/lib/investment-ai
+        bind:
+          create_host_path: false
+```
+
+待正在运行的任务完成后，在群晖 Compose 目录执行 `docker compose stop investment`。从 Windows 仓库根目录运行下列命令，将示例 SSH 别名和群晖路径替换为实际值。SSH 用户须有运行该 Compose 项目的权限。
+
+```powershell
+python -m deploy.nas.tools.authorize_chatgpt -- ssh -T my-nas "cd /volume1/docker/investment && docker compose run --pull never --rm --no-deps -T investment ai-import"
+```
+
+在 Windows 浏览器确认授予套餐额度。授权工具通过标准输入交接令牌，群晖再用 `docker compose up --pull never -d investment` 启动。登录 NAS 后进入个股的 AI 设置，选择并保存模型，再手动生成 Checklist 或经营判断。两者共用已保存的授权和模型选择。经营判断所选模型需支持联网检索和严格结构化输出，生成历史可在各自入口查看。容器重启后重新登录 NAS 页面即可继续使用已保存的 ChatGPT 授权。若需要重新授权，先停止应用再执行同一导入流程。可在 ChatGPT 的应用授权管理中撤回权限。
+
+本地 Docker 叠加 `test/compose.yaml`、`test/compose.proxy.yaml` 和 `test/compose.ai.yaml`。授权工具的 `--` 后可直接使用这组本机 Compose 参数加 `run --pull never --rm --no-deps -T investment ai-import`。本地使用独立 Docker 命名卷保存令牌，以便 Linux 在 Windows 宿主上仍能执行私有文件权限校验。验收用独立实例、端口和测试库。
+
+可用下列命令模拟套餐刷新和重启前后生成。加上 `--business-judgment` 可验证经营判断的两阶段流程。换成 `--live-checklist` 会打开 Windows 授权页面并使用 ChatGPT 套餐额度。Checklist 真实验收使用合成股票资料执行两次生成，经营判断对验收股票执行一次联网检索和一次结构化分析。验收结束时会清理测试容器和卷。
+
+```powershell
+python -m deploy.nas.tools.proxy_smoke --image investment-local:nas-checklist-verify --port 8771 --openssl openssl --mock-checklist
+```
 
 [来源与限流作用域](source-scope.md)记录项目使用的身份、来源键和待验证的上游额度。基础模板默认断网并关闭采集和日程。
 

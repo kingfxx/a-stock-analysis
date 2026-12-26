@@ -45,16 +45,23 @@ def check_container():
         raise RuntimeError("需要非 root NAS 隔离环境")
     proxy = proxy_enabled()
     check_isolation({p.name for p in Path("/sys/class/net").iterdir()},
-                    Path("/proc/self/mountinfo").read_text(), proxy=proxy, collection=policy.collection)
+                    Path("/proc/self/mountinfo").read_text(), proxy=proxy, collection=policy.collection,
+                    models=policy.models)
     if proxy and any(AUTH_ROOT.samefile(directory) for directory in
                      (PROXY_ROOT, Path("/app/data"), Path("/notes"))):
         raise RuntimeError("NAS 认证卷不可与代理、数据库或笔记共享")
+    if policy.models:
+        from stock_analysis.domains.research.ai.nas_credentials import NAS_AI_ROOT, NasCredentials
+        NasCredentials().check()
+        if any(NAS_AI_ROOT.samefile(directory) for directory in
+               (AUTH_ROOT, PROXY_ROOT, Path('/app/data'), Path('/notes'), Path('/config'), Path('/run/secrets'))):
+            raise RuntimeError('NAS AI 凭据卷必须独立')
 
 
-def check_isolation(interfaces, mountinfo, *, proxy=False, collection=False):
-    if collection:
+def check_isolation(interfaces, mountinfo, *, proxy=False, collection=False, models=False):
+    if collection or models:
         if not proxy or not interfaces.difference({"lo"}):
-            raise RuntimeError("NAS 采集需要 HTTPS 代理和可出网的容器网络")
+            raise RuntimeError("NAS 采集或模型需要 HTTPS 代理和可出网的容器网络")
     elif interfaces != {"lo"}:
         raise RuntimeError("隔离演练需要 network_mode: none")
     mounts = {}
@@ -64,6 +71,9 @@ def check_isolation(interfaces, mountinfo, *, proxy=False, collection=False):
     required = [("/app/data", "rw"), ("/notes", "rw"), ("/config", "ro"), ("/run/secrets", "ro")]
     if proxy:
         required.extend(((str(AUTH_ROOT), "rw"), (str(PROXY_ROOT), "rw")))
+    if models:
+        from stock_analysis.domains.research.ai.nas_credentials import NAS_AI_ROOT
+        required.append((str(NAS_AI_ROOT), 'rw'))
     for target, flag in required:
         if flag not in mounts.get(target, ()):
             raise RuntimeError(f"挂载或读写模式错误：{target}")
@@ -163,7 +173,8 @@ def run(volumes):
         policy = runtime_settings()
         auth = NasAuth(AUTH_ROOT, volumes.identity())
         auth_options = dict(nas_access=NasAccess(os.environ["INVESTMENT_NAS_ORIGIN"], auth,
-                                                collection=policy.collection, schedules=policy.schedules),
+                                                collection=policy.collection, schedules=policy.schedules,
+                                                models=policy.models),
                             proxy_socket=PROXY_ROOT / "http.sock", notes_root=volumes.notes)
 
     def check_ready():
@@ -208,7 +219,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("create", "import-sample", "import-snapshot", "serve", "check", "release-info",
                                            "release-check", "release-plan",
-                                           "auth-init", "auth-reset"))
+                                           "auth-init", "auth-reset", "ai-import"))
     args = parser.parse_args()
     os.umask(0o077)
     if args.action in ("release-info", "release-plan"):
@@ -235,6 +246,20 @@ def main():
         Database().check()
     elif args.action in ("auth-init", "auth-reset"):
         provision_admin(volumes, args.action == "auth-reset")
+    elif args.action == 'ai-import':
+        from stock_analysis.domains.research.ai.nas_credentials import MAX_CREDENTIAL_BYTES, NasCredentials
+        if not runtime_settings().models or sys.stdin.isatty():
+            parser.exit(1, '启用 NAS 模型后，通过授权工具的标准输入导入。\n')
+        with instance_lock(DEFAULT_DATABASE):
+            volumes.check(DEFAULT_DATABASE)
+            payload = sys.stdin.buffer.read(MAX_CREDENTIAL_BYTES + 1)
+            try:
+                if len(payload) > MAX_CREDENTIAL_BYTES:
+                    raise ValueError('size')
+                NasCredentials().import_session(payload)
+            except (ValueError, OSError, OverflowError):
+                parser.exit(1, '授权凭据导入失败，请检查套餐授权和私有挂载权限。\n')
+        print('已导入 NAS ChatGPT 授权。', flush=True)
     else:
         volumes.provision(args.action)
 

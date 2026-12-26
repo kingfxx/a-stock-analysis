@@ -19,13 +19,15 @@ _LOCAL_WRITES = {
     '/api/aluminum-forecast/save', '/api/aluminum-forecast/delete',
     '/api/shipping-forecast/save', '/api/shipping-forecast/delete',
 }
-_LOCAL_ONLY = {'/auth/callback', '/api/ai/models'}
+_LOCAL_ONLY = {'/auth/callback'}
+_MODEL_WRITES = {'/api/analysis', '/api/business-judgment', '/api/ai/preferences'}
+_MODEL_CANCEL = re.compile(r'/api/(?:analysis|business-judgment)/runs/[a-f0-9]{32}/cancel')
 _COLLECTION_WRITES = {'/api/maintenance/collections/run', '/api/maintenance/collections/cancel'}
 _SCHEDULE_WRITE = '/api/maintenance/collections/schedule'
 
 
 class NasAccess:
-    def __init__(self, origin, auth, *, collection=False, schedules=False):
+    def __init__(self, origin, auth, *, collection=False, schedules=False, models=False):
         parts = urlsplit(origin)
         label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
         if (not re.fullmatch(r'https://' + label + r'(?:\.' + label + r')+(?::[1-9][0-9]{0,4})?', origin)
@@ -35,7 +37,10 @@ class NasAccess:
         self.origin = origin
         self.host = parts.netloc
         self.auth = auth
+        self.models = models
         self.write_paths = set(_LOCAL_WRITES)
+        if models:
+            self.write_paths.update(_MODEL_WRITES)
         if collection:
             self.write_paths.update(_COLLECTION_WRITES)
         if schedules:
@@ -94,7 +99,9 @@ class NasAccess:
         if method == 'PUT' and path != '/api/notes/document':
             handler._ai_reply({'error': '不支持此写入方法'}, 405)
             return False
-        if path in _LOCAL_ONLY or (method != 'GET' and not is_auth_path and path not in self.write_paths):
+        if (path in _LOCAL_ONLY or (path == '/api/ai/models' and not self.models)
+                or (method != 'GET' and not is_auth_path and path not in self.write_paths
+                    and not (self.models and method == 'POST' and _MODEL_CANCEL.fullmatch(path)))):
             handler._ai_reply({'error': '此操作未在 NAS 开放'}, 403)
             return False
         if method != 'GET' and not is_auth_path and headers.get_content_type() != 'application/json':

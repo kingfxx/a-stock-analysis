@@ -1,15 +1,20 @@
 """NAS rehearsal uses temporary volumes, no real network, sources or model."""
 from email.message import Message
+import json
+import os
+import time
 from types import SimpleNamespace
+from threading import Event
 from uuid import uuid4
 
 import pytest
+import requests
 
 from deploy.nas.tools import nas
 from stock_analysis import application as app, runtime
 from stock_analysis.collection import daily_worker
 from stock_analysis.collection.collection import RequestCollector
-from stock_analysis.domains.research.ai.ai_provider import ChatGPTProvider, ProviderError
+from stock_analysis.domains.research.ai.ai_provider import ChatGPTProvider, PLAN_SCOPE, ProviderError
 from stock_analysis.domains.stocks import collection_worker
 from stock_analysis.http import server
 from stock_analysis.http.nas_access import COOKIE, NasAccess
@@ -62,7 +67,7 @@ def test_engine_created_empty_mount_is_not_authorized(volumes, role):
 def test_mode_must_match_image(volumes, monkeypatch):
     with pytest.raises(RuntimeError):
         server.serve(8766)
-    for key in ("SCHEDULES", "MODELS", "LEGACY_IMPORT"):
+    for key in ("SCHEDULES", "LEGACY_IMPORT"):
         with monkeypatch.context() as patch:
             patch.setenv("INVESTMENT_" + key, "1")
             with pytest.raises(RuntimeError):
@@ -93,6 +98,106 @@ def test_nas_collection_opt_in(volumes, monkeypatch):
     monkeypatch.setenv("INVESTMENT_COLLECTION", "true")
     with pytest.raises(RuntimeError, match="只能为 0 或 1"):
         settings.runtime_settings()
+
+
+def test_nas_model_opt_in_requires_proxy_network_and_private_mount(volumes, monkeypatch):
+    from stock_analysis.domains.research.ai.nas_credentials import NAS_AI_ROOT
+
+    monkeypatch.setenv('INVESTMENT_MODELS', '1')
+    assert settings.runtime_settings().models and not settings.runtime_settings().collection
+    mounts = '\n'.join(f'22 1 8:0 / {target} {mode},relatime - ext4 /dev/test rw'
+                       for target, mode in (('/app/data', 'rw'), ('/notes', 'rw'), ('/config', 'ro'),
+                                            ('/run/secrets', 'ro'), (nas.AUTH_ROOT, 'rw'), (nas.PROXY_ROOT, 'rw')))
+    with pytest.raises(RuntimeError, match='挂载'):
+        nas.check_isolation({'lo', 'eth0'}, mounts, proxy=True, models=True)
+    mounts += f'\n22 1 8:0 / {NAS_AI_ROOT} rw,relatime - ext4 /dev/test rw'
+    nas.check_isolation({'lo', 'eth0'}, mounts, proxy=True, models=True)
+    with pytest.raises(RuntimeError, match='HTTPS'):
+        nas.check_isolation({'lo'}, mounts, proxy=True, models=True)
+
+
+def test_nas_business_does_not_open_desktop_industry_source(volumes, monkeypatch):
+    from stock_analysis.domains.industries import industry_position
+
+    def unexpected_request():
+        pytest.fail('NAS should use model web search for this industry evidence')
+
+    monkeypatch.setenv('INVESTMENT_MODELS', '1')
+    monkeypatch.setattr(industry_position.requests, 'Session', unexpected_request)
+    assert industry_position.collect({'instrument': {'code': '601919'}}, Event()) is None
+
+
+@pytest.mark.parametrize('models', [False, True])
+def test_research_admission_keeps_nas_cookie_origin_and_endpoint_limits(models):
+    access = NasAccess('https://investment.test:8768', SimpleNamespace(valid=lambda token: token == 'synthetic'),
+                       models=models)
+    headers = Message()
+    for name, value in {'Host': access.host, 'X-Forwarded-Host': access.host, 'X-Forwarded-Proto': 'https',
+                        'Origin': access.origin, 'Content-Length': '2', 'Content-Type': 'application/json'}.items():
+        headers[name] = value
+    replies = []
+    handler = SimpleNamespace(headers=headers, _ai_reply=lambda data, code: replies.append(code))
+
+    def admit(path, method):
+        handler.path = path
+        return access.admit(handler, path, method, False)
+
+    assert not admit('/api/analysis', 'POST') and replies.pop() == 401
+    headers['Cookie'] = f'{COOKIE}=synthetic'
+    assert admit('/api/ai/models', 'GET') == models
+    assert admit('/api/analysis/runs/' + uuid4().hex + '/cancel', 'POST') == models
+    assert admit('/api/analysis', 'POST') == models
+    assert admit('/api/business-judgment', 'POST') == models
+    assert admit('/api/business-judgment/runs/' + uuid4().hex + '/cancel', 'POST') == models
+    assert admit('/api/ai/preferences', 'POST') == models
+    for path in ('/api/analysis/prepare', '/api/analysis/history/delete', '/api/ai/connect',
+                 '/api/ai/disconnect', '/api/business-judgment/history/delete', '/api/business-judgment/prepare'):
+        assert not admit(path, 'POST') and replies.pop() == 403
+    assert not admit('/auth/callback', 'GET') and replies.pop() == 403
+    headers.replace_header('Origin', 'https://other.test')
+    assert not admit('/api/analysis', 'POST') and replies.pop() == 403
+    assert not admit('/api/business-judgment', 'POST') and replies.pop() == 403
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='NAS file permissions require Linux')
+def test_nas_oauth_file_reopens_and_persists_refresh(volumes, monkeypatch, tmp_path):
+    from stock_analysis.domains.research.ai.nas_credentials import NasCredentials
+
+    monkeypatch.setenv('INVESTMENT_MODELS', '1')
+    directory = tmp_path / 'ai-private'
+    directory.mkdir(mode=0o700)
+    record = dict(client_id='oaiapp_test', subject='account', account_ref='test-account',
+                  access_token='first-access', refresh_token='first-refresh', id_token='identity',
+                  scopes=[PLAN_SCOPE], expires_at=time.time() - 1)
+    store = NasCredentials(directory)
+    store.import_session(json.dumps(record).encode())
+    assert store.path.stat().st_mode & 0o777 == 0o600
+    host = (directory / 'host-id').read_text()
+
+    def unavailable(*args, **kwargs):
+        raise requests.ConnectionError('offline')
+
+    provider = ChatGPTProvider(directory, credentials=NasCredentials(directory),
+                               session=SimpleNamespace(post=unavailable), retain_on_network_error=True)
+    with pytest.raises(ProviderError, match='暂时无法刷新'):
+        provider._access()
+    assert store.load() == record
+
+    def refresh(url, *, data, timeout):
+        assert data['refresh_token'] == 'first-refresh'
+        return SimpleNamespace(status_code=200, json=lambda: dict(access_token='next-access',
+                               refresh_token='next-refresh', expires_in=3600))
+
+    provider.session.post = refresh
+    assert provider._access() == 'next-access'
+    restarted = ChatGPTProvider(directory, credentials=NasCredentials(directory), session=SimpleNamespace(post=unavailable))
+    assert restarted.status()['plan_authorized']
+    assert restarted._access() == 'next-access'
+    assert store.load()['refresh_token'] == 'next-refresh'
+    assert (directory / 'host-id').read_text() == host
+    store.path.chmod(0o644)
+    with pytest.raises(ValueError, match='文件权限'):
+        store.load()
 
 
 @pytest.mark.parametrize(("collection", "schedules"), [(False, False), (True, False), (True, True)])

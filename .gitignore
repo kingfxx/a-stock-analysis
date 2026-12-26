@@ -30,6 +30,7 @@ data/
 *.sqlite3.automatic-backup.lock
 data/backups/
 data/ai-private/
+ai-private/
 
 # Reusable official company reports and parsed artifacts.
 data/company_reports/

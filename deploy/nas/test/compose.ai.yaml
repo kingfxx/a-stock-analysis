@@ -1,0 +1,10 @@
+# Use with compose.yaml and compose.proxy.yaml for local Checklist acceptance.
+services:
+  investment:
+    network_mode: bridge
+    environment:
+      INVESTMENT_MODELS: "1"
+    volumes:
+      - ai-private:/var/lib/investment-ai
+volumes:
+  ai-private:

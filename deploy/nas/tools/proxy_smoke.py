@@ -27,7 +27,7 @@ with patch('getpass.getpass', return_value=password), patch.object(sys.stdin, 'i
 """
 
 
-def smoke(root, image, port, openssl):
+def smoke(root, image, port, openssl, *, checklist=None, generation_attempts=1, business=False):
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', port))
     origin = f'https://{HOST}:{port}'
@@ -52,6 +52,32 @@ def smoke(root, image, port, openssl):
                COMPOSE_DISABLE_ENV_FILE='1', COMPOSE_ANSI='never')
     command = ['docker', 'compose', '-p', project, '-f', str(NAS / 'test' / 'compose.yaml'),
                '-f', str(NAS / 'test' / 'compose.proxy.yaml')]
+    if checklist:
+        command.extend(('-f', str(NAS / 'test' / 'compose.ai.yaml')))
+    if checklist == 'mock':
+        import shutil
+
+        mock = root / 'model-mock'
+        mock.mkdir()
+        shutil.copyfile(NAS.parents[1] / 'tests/fixtures/nas_checklist_model.py', mock / 'sitecustomize.py')
+        env['NAS_MODEL_MOCK'] = str(mock)
+        override = root / 'compose.mock.yaml'
+        override.write_text('''services:
+  investment:
+    network_mode: !reset null
+    networks: [checklist-mock]
+    environment:
+      PYTHONPATH: /model-mock:/app
+    volumes:
+      - type: bind
+        source: ${NAS_MODEL_MOCK:?}
+        target: /model-mock
+        read_only: true
+networks:
+  checklist-mock:
+    internal: true
+''', encoding='utf-8')
+        command.extend(('-f', str(override)))
 
     def compose(*args, input=None, reject=None):
         result = subprocess.run([*command, *args], env=env, input=input, capture_output=True, timeout=120)
@@ -124,10 +150,103 @@ def smoke(root, image, port, openssl):
             for connection in active:
                 connection.close()
 
+    def check_analysis():
+        endpoint = '/api/business-judgment' if business else '/api/analysis'
+        other_endpoint = '/api/analysis' if business else '/api/business-judgment'
+        feature = 'Business judgment' if business else 'Checklist'
+        seed = '''
+from stock_analysis.infrastructure.storage import Database, SyncKey, SyncResult
+db = Database()
+identity = db.ensure_instrument('600900', 'Checklist test company')
+key = SyncKey(identity, 'financial:merged', 'legacy')
+run = db.start_sync(key, parser_version='test', methodology_version='test')
+period = '2025-12-31'
+row = {'period': period, 'raw_json': {'period': period, 'publish_date': '2026-04-01',
+       'revenue_ytd': 400, 'profit_ytd': 80, 'equity': 200}}
+db.complete_sync(run, SyncResult(1, period, period, period),
+                 lambda conn: db.upsert_financial_reports(conn, key, run, [row]))
+'''
+        if business:
+            seed = "from stock_analysis.infrastructure.storage import Database; Database().ensure_instrument('600900', '华能水电')"
+        compose('run', '--pull', 'never', '--rm', '--no-deps', '-T', '--entrypoint', 'python', 'investment', '-c', seed)
+        import_args = ('run', '--pull', 'never', '--rm', '--no-deps', '-T', 'investment', 'ai-import')
+        if checklist == 'live':
+            from deploy.nas.tools.authorize_chatgpt import authorize
+
+            os.environ.update({key: value for key, value in env.items() if key.startswith(('NAS_', 'COMPOSE_'))})
+            authorize([*command, *import_args], 0)
+        else:
+            record = dict(client_id='oaiapp_test', subject='account', account_ref='test-account',
+                          access_token='expired', refresh_token='first-refresh', id_token='identity',
+                          scopes=['chatgpt.tokens.use.direct'], expires_at=0)
+            compose(*import_args, input=json.dumps(record).encode())
+        compose('up', '--pull', 'never', '-d')
+        ready()
+
+        def generate(headers, model):
+            _, result = expect(202, endpoint, 'POST', json.dumps({'code': '600900', 'model': model,
+                               'request_key': uuid4().hex, 'force': True}), **headers, Origin=origin,
+                               **{'Content-Type': 'application/json'})
+            run_id = json.loads(result)['id']
+            deadline = monotonic() + (990 if business else 210)
+            while monotonic() < deadline:
+                saved = json.loads(expect(200, f'{endpoint}/runs/{run_id}', **headers)[1])
+                if saved['status'] not in {'queued', 'running', 'validating'}:
+                    return saved
+                sleep(1)
+            raise TimeoutError(f'{feature} did not reach a terminal state')
+
+        ids = []
+        generations = 1 if business and checklist == 'live' else 2
+        for attempt in range(generations):
+            cookie = login(password)
+            headers = {'Cookie': cookie}
+            settings = json.loads(expect(200, '/api/ai/status', **headers)[1])
+            assert settings['plan_authorized'] and settings['nas_authorization']
+            assert 'session_token' not in settings
+            if attempt == 0:
+                catalog = json.loads(expect(200, '/api/ai/models', **headers)[1])['models']
+                model = next((item['slug'] for item in catalog if 'mini' in item['slug']), catalog[0]['slug'])
+                expect(200, '/api/ai/preferences', 'POST', json.dumps({'model': model}),
+                       **headers, Origin=origin, **{'Content-Type': 'application/json'})
+            else:
+                assert settings['model'] == model
+            overview = json.loads(expect(200, f'{endpoint}?code=600900', **headers)[1])
+            assert overview['nas_authorization'] and not overview.get('read_only')
+            for route in ('/api/analysis/prepare', '/api/ai/connect', f'{endpoint}/history/delete'):
+                expect(403, route, 'POST', '{}', **headers, Origin=origin, **{'Content-Type': 'application/json'})
+            for retry in range(generation_attempts):
+                saved = generate(headers, model)
+                transient = saved['error'] in ('模型请求中断或网络不可用，请手动重试', '响应流中断，未收到成功终态')
+                if not transient or retry + 1 == generation_attempts:
+                    break
+                print('Model stream interrupted. Retrying in the same authorized container.', flush=True)
+            assert saved['status'] == 'succeeded', saved.get('error') or saved['status']
+            if business:
+                assert saved['result']['retrieval']['pipeline']['model_calls'] == 2
+                assert saved['result']['retrieval']['pipeline']['strict_schema']
+                assert len([source for source in saved['result']['sources'] if source['origin'] == 'web_search']) >= 3
+            else:
+                assert len(saved['result']['items']) == 18
+            ids.append(saved['id'])
+            expect(400, f"{other_endpoint}/runs/{saved['id']}", **headers)
+            print(f'{feature} generation {attempt + 1} passed.', flush=True)
+            if attempt + 1 < generations:
+                compose('restart', 'investment')
+                ready()
+        history = json.loads(expect(200, f'{endpoint}/history?code=600900', Cookie=cookie)[1])
+        assert history['read_only'] and set(ids) <= {row['id'] for row in history['items']}
+        other_history = json.loads(expect(200, f'{other_endpoint}/history?code=600900', Cookie=cookie)[1])
+        assert not other_history['items']
+        print(f'Passed ({checklist}): one authorization import, {generations} saved {feature} run(s).', flush=True)
+
     try:
         compose('run', '--pull', 'never', '--rm', '-T', 'investment', 'create')
         compose('run', '--pull', 'never', '--rm', '-T', 'investment', 'serve', reject='管理员未配置')
         admin('auth-init', password)
+        if checklist:
+            check_analysis()
+            return
         admin('auth-init', password, reject='管理员已初始化')
         (root / 'notes' / 'evidence.txt').write_text('synthetic-private-note-file', encoding='utf-8')
         (root / 'data' / 'notes-settings.json').write_text('{"directory":"/config"}', encoding='utf-8')
@@ -226,6 +345,18 @@ if __name__ == '__main__':
     parser.add_argument('--image', required=True)
     parser.add_argument('--port', required=True, type=int)
     parser.add_argument('--openssl', default='openssl')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--live-checklist', action='store_const', const='live', dest='checklist',
+                       help='Authorize once and perform two ChatGPT generations')
+    modes.add_argument('--mock-checklist', action='store_const', const='mock', dest='checklist',
+                       help='Verify Docker restart with a simulated OAuth refresh and model responses')
+    parser.add_argument('--business-judgment', action='store_true',
+                        help='Exercise business judgment instead of Checklist in the selected model test mode')
+    parser.add_argument('--generation-attempts', type=int, choices=(1, 2), default=1,
+                        help='Allow one additional generation after a transient stream failure during acceptance')
     args = parser.parse_args()
+    if args.business_judgment and not args.checklist:
+        parser.error('--business-judgment requires --mock-checklist or --live-checklist')
     with TemporaryDirectory(prefix='nas-p4-') as root:
-        smoke(Path(root), args.image, args.port, args.openssl)
+        smoke(Path(root), args.image, args.port, args.openssl, checklist=args.checklist,
+              generation_attempts=args.generation_attempts, business=args.business_judgment)
