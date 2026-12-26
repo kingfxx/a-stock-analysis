@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from time import monotonic
 from uuid import uuid4
 
 from .release_state import sync_directory, write_json
@@ -35,7 +36,7 @@ def fingerprint(docker):
 
 
 class Update:
-    def __init__(self, docker, work):
+    def __init__(self, docker, work, *, started=None):
         self.docker = docker
         self.root = docker.root
         self.work = work
@@ -43,12 +44,23 @@ class Update:
         self.instance = (self.root / 'config' / 'instance-id').read_text(encoding='ascii').strip()
         self.latest = work / 'latest.json'
         self.state = json.loads(self.latest.read_bytes()) if self.latest.exists() else {}
+        self.started = self.last = monotonic() if started is None else started
+        self.timings = []
+        docker.progress = self.progress
+
+    def progress(self, label):
+        now = monotonic()
+        seconds = now - self.last
+        self.last = now
+        self.timings.append(dict(stage=label, seconds=round(seconds, 3)))
+        print(f'[{now - self.started:6.1f}s] {label}  +{seconds:.1f}s', flush=True)
 
     def save(self, phase, **changes):
+        self.progress(phase)
+        self.state.update(timings=self.timings, elapsed_seconds=round(self.last - self.started, 3))
         self.state.update(changes, phase=phase)
         write_json(self.latest, self.state)
         write_json(self.work / (self.state['run'] + '.json'), self.state)
-        print(phase, flush=True)
 
     def hold(self, schema):
         request = dict(run=self.state['run'], instance=self.instance, applied=self.state['applied'],
@@ -74,13 +86,19 @@ class Update:
         self.docker.check_template(self.root, item)
         return item
 
-    def start(self, ref, image):
+    def start(self, ref, image, *, light=False):
         self.check_owner()
-        self.docker.start(self.root, ref)
+        if self.state['kind'] == 'restart':
+            self.docker.start_original(image, self.state['container'])
+        else:
+            self.docker.start(self.root, ref)
+        self.progress('容器启动命令完成')
         self.docker.wait(self.root, image, 'prepared')
         self.current(image)
+        self.progress('维护模式就绪')
         self.docker.compose(self.root, ref, 'exec', '-T', 'investment', 'python', '/app/nas.py',
-                            'release-check', timeout=900)
+                            'check' if light else 'release-check', timeout=900)
+        self.progress('挂载和迁移历史校验' if light else '放行前完整校验')
 
     def admit(self, image, ref, final):
         self.check_owner()
@@ -108,6 +126,7 @@ class Update:
             sync_directory(self.marker.parent)
         if docker.control(self.root, image, 'prepared', optional=True) == 'ok':
             docker.control(self.root, image, 'resume')
+        self.progress('解除维护并请求恢复')
         docker.verify(image)
         self.save(state['final'])
 
@@ -134,7 +153,15 @@ class Update:
         self.start(ref, old)
         self.admit(old, ref, 'rolled-back')
 
-    def upgrade(self, *, scheduled=False, bootstrap=False, check=False):
+    def restart_held(self, *, light=False):
+        state = self.state
+        if state['config'] != fingerprint(self.docker) or state['write_intent']:
+            raise RuntimeError('配置或放行状态变化，拒绝重启')
+        self.start(state['old_ref'], state['old'], light=light)
+        self.admit(state['old'], state['old_ref'], 'released')
+        return '原容器安全重启完成'
+
+    def upgrade(self, *, scheduled=False, bootstrap=False, check=False, restart=False):
         docker, root = self.docker, self.root
         if (self.state.get('phase') not in (None, 'released', 'rolled-back', 'aborted')
                 or os.path.lexists(self.marker)):
@@ -143,16 +170,24 @@ class Update:
         item = self.current(old)
         if docker.control(root, old, 'ready') != 'ok':
             raise RuntimeError('应用尚未就绪')
-        ref, image = docker.pull()
-        if old == image:
+        self.progress('当前实例检查')
+        ref, image = (docker.reference, old) if restart else docker.pull()
+        if not restart:
+            self.progress('拉取并核对镜像')
+        if not restart and old == image:
             docker.verify(old)
             return '已是当前版本'
-        old_info, target = docker.info(old), docker.info(image)
+        old_info = docker.info(old)
+        target = old_info if restart else docker.info(image)
         legacy = old_info['protocol'] == 1
         if legacy and not (bootstrap or check):
             raise ValueError('协议 1 需要人工核对后运行 bootstrap')
         plan = docker.plan(image)
         kind = classify(old_info, target, plan)
+        if restart:
+            if kind != 'ordinary' or legacy:
+                raise RuntimeError('安全重启需要协议 2 且无待执行迁移')
+            kind = 'restart'
         print(f'{old} -> {ref} ({kind})', flush=True)
         if legacy and kind != 'ordinary':
             raise ValueError('首次接入需要同结构的过渡版本')
@@ -161,20 +196,23 @@ class Update:
         if not legacy:
             activity = json.loads(docker.control(root, old, 'activity'))
             if activity.get('protocol') != 2 or activity.get('status') != 'idle':
-                return '暂缓升级 ' + str(activity.get('reason', 'unknown'))
+                return ('暂缓重启 ' if restart else '暂缓升级 ') + str(activity.get('reason', 'unknown'))
         if check or (scheduled and kind != 'ordinary'):
             return '仅预检，未冻结。迁移需手动更新' if kind == 'migration' else '预检通过'
         database = root / 'data' / 'stock_analysis.sqlite3'
         required = database.stat().st_size * 2 if kind == 'migration' else 0
         if shutil.disk_usage(database.parent).free < required + 64 * 1024**2:
             raise RuntimeError('数据卷可用空间不足')
-        docker.retain(old)
+        if isinstance(docker, Synology):
+            docker.check_stop(item)
+        if not restart:
+            docker.retain(old)
         if self.current(old)['Id'] != item['Id']:
             raise RuntimeError('预检期间容器已变化')
         self.state = dict(run=uuid4().hex, old=old, old_ref=docker.reference, target=image, target_ref=ref,
                           instance=self.instance, container=item['Id'], config=fingerprint(docker), legacy=legacy,
                           applied=plan['applied'], schema=target['schema'], kind=kind,
-                          backup='skipped' if kind == 'ordinary' else 'pending', write_intent=False)
+                          backup='pending' if kind == 'migration' else 'skipped', write_intent=False)
         self.save('freeze-requested')
         try:
             if docker.control(root, old, 'freeze') != 'ok':
@@ -189,11 +227,13 @@ class Update:
             raise RuntimeError('冻结状态变化')
         docker.stop(root, old)
         self.save('stopped')
+        if restart:
+            return self.restart_held(light=True)
         if docker.plan(image, stopped=True) != plan or fingerprint(docker) != self.state['config']:
             raise RuntimeError('停机复核不一致，保留现场')
         self.save('candidate')
         try:
-            self.start(ref, image)
+            self.start(ref, image, light=kind == 'ordinary' and not legacy)
             if kind == 'migration':
                 self.verify_backup()
         except Exception:
@@ -242,6 +282,21 @@ class Update:
         state, docker = self.state, self.docker
         if state.get('phase') == 'admitting':
             return self.finish()
+        if state.get('phase') == 'stopped' and state['kind'] == 'restart':
+            return self.restart_held()
+        if state.get('phase') in ('frozen', 'stopped') and not state.get('write_intent'):
+            item = docker.inspect_container(self.root, state['old'])
+            if item and item['Id'] == state['container'] and not item['State']['Running']:
+                if state['kind'] == 'restart':
+                    return self.restart_held()
+                if state['phase'] == 'frozen' and not state.get('legacy'):
+                    self.check_owner()
+                    docker.check_exit(item)
+                    request = json.loads(self.marker.read_bytes())
+                    write_json(self.marker, dict(request, schema=state['applied'], target=state['old']))
+                    self.marker.chmod(0o644)
+                    self.save('stopped', kind='restart', backup='skipped')
+                    return self.restart_held()
         if state.get('phase') == 'candidate' and state['kind'] == 'migration':
             self.check_failed_backup()
             if state['kind'] == 'migration':
@@ -275,7 +330,7 @@ def main():
     import fcntl
     parser = argparse.ArgumentParser()
     parser.add_argument('action', nargs='?', default='update',
-                        choices=['update', 'bootstrap', 'check', 'scheduled', 'status', 'finish', 'recover'])
+                        choices=['update', 'restart', 'bootstrap', 'check', 'scheduled', 'status', 'finish', 'recover'])
     action = parser.parse_args().action
     folder = Path.cwd()
     work = folder / '.nas-update'
@@ -288,11 +343,15 @@ def main():
         return
     with (work / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        update = Update(Synology(folder), work)
-        if action == 'finish':
-            update.finish()
-        elif action == 'recover':
-            update.recover()
-        else:
-            print(update.upgrade(check=action == 'check', scheduled=action == 'scheduled',
-                                 bootstrap=action == 'bootstrap'))
+        started = monotonic()
+        update = Update(Synology(folder), work, started=started)
+        try:
+            if action == 'finish':
+                update.finish()
+            elif action == 'recover':
+                update.recover()
+            else:
+                print(update.upgrade(restart=action == 'restart', check=action == 'check', scheduled=action == 'scheduled',
+                                     bootstrap=action == 'bootstrap'))
+        finally:
+            print(f'本次总耗时 {monotonic() - update.started:.1f} 秒', flush=True)

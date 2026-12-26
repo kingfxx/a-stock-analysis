@@ -1,6 +1,7 @@
 """DSM host adapter. Only the investment service is replaced."""
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import ssl
@@ -23,7 +24,48 @@ def set_reference(content, ref):
 
 
 class Synology(Compose):
+    progress = staticmethod(lambda label: None)
     network_mode = 'host'
+    api = '/usr/syno/bin/synowebapi'
+
+    def check_stop(self, item):
+        if not os.access(self.api, os.X_OK) or os.geteuid() != 0:
+            raise RuntimeError('请用 DSM root 任务执行，需可用的 synowebapi')
+        if item['Config'].get('StopTimeout') != 300:
+            raise RuntimeError('应用停机宽限期不是预期的 300 秒')
+
+    def stop(self, root, image):
+        item = self.inspect_container(root, image)
+        if not item or item['Image'] != image:
+            raise RuntimeError('停机目标不匹配')
+        if not item['State']['Running']:
+            return
+        self.check_stop(item)
+        output = self.run([self.api, '--exec', 'api=SYNO.Docker.Container', 'version=1',
+                           'method=stop', 'name="investment-app"'], timeout=330)
+        # DSM may prepend a diagnostic line containing a second JSON object.
+        match = re.search(r'(?m)^\s*\{', output)
+        result = json.loads(output[match.start():]) if match else {}
+        if result.get('success') is not True or result.get('data', {}).get('name') != 'investment-app':
+            raise RuntimeError('DSM 未确认停机，请检查 status 和容器状态')
+        stopped = self.inspect_container(root, image)
+        if not stopped or stopped['Id'] != item['Id'] or stopped['Image'] != image:
+            raise RuntimeError('停机期间应用实例变化')
+        self.check_exit(stopped)
+
+    @staticmethod
+    def check_exit(item):
+        state = item['State']
+        if state['Status'] != 'exited' or state['ExitCode'] != 0 or state.get('OOMKilled'):
+            raise RuntimeError('应用未正常退出，暂停维护并保留现场')
+
+    def start_original(self, image, identity):
+        item = self.inspect_container(self.root, image)
+        if not item or item['Id'] != identity or item['Image'] != image:
+            raise RuntimeError('原容器已改变，拒绝重启')
+        if not item['State']['Running']:
+            self.check_exit(item)
+            self.run([*self.docker, 'start', identity], timeout=120)
 
     def __init__(self, folder):
         super().__init__('investment', timeout=600)
@@ -103,6 +145,7 @@ class Synology(Compose):
 
     def verify(self, image):
         self.wait(self.root, image, 'ready')
+        self.progress('业务初始化及启动校验完成')
         until = monotonic() + 60
         while monotonic() < until:
             item = self.inspect_container(self.root, image)
@@ -113,6 +156,7 @@ class Synology(Compose):
             sleep(2)
         else:
             raise RuntimeError('应用健康检查超时')
+        self.progress('Docker 健康检查通过')
         conn = http.client.HTTPSConnection(self.origin.hostname, self.origin.port or 443,
                                            timeout=10, context=ssl.create_default_context())
         try:
@@ -121,3 +165,4 @@ class Synology(Compose):
                 raise RuntimeError('HTTPS 入口检查未通过')
         finally:
             conn.close()
+        self.progress('HTTPS 登录页检查通过')

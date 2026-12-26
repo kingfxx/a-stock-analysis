@@ -33,7 +33,15 @@ DSM 控制面板 → 任务计划程序 → 用户定义的脚本。创建“更
 
 无需手动停止或重启容器。下载与预检期间旧应用继续工作。无更新时只核对当前服务。任务忙碌则暂缓，最终以 freeze 成功为准。脚本只重建应用，保留 investment-local:nas-previous 和原卷。切换时短暂不可用。首次验收请核对登录、个股、持仓、笔记、采集计划、应用镜像及代理。实机验证后如需自动检查，可将独立定时任务的参数改成 scheduled，仅处理普通升级，遇迁移提示手动运行。
 
+## 安全重启
+
+DSM 以 root 手动执行 `/bin/sh /volume1/docker/investment/update.sh restart`。需要协议 2。检查任务空闲并冻结后，通过 /usr/syno/bin/synowebapi 调用 SYNO.Docker.Container v1 stop，核对退出码后按原容器 ID 启动，验证数据库、健康状态和 HTTPS。不会拉取新镜像、重建容器或修改 .env。可创建单独的手动任务，不替换 update。
+
+升级和回退使用同一原生停机接口。要求应用配置 300 秒停机宽限期，调用等待上限 330 秒。接口失败不会改用 docker stop。先查 status 和容器实际状态，确认后再用 recover 或 finish。保留 DSM 原有告警设置，直接执行 docker restart 仍可能产生提示。
+
 ## 备份和故障恢复
+
+安全重启与协议 2 的普通升级在放行前使用 check 校验挂载及迁移历史，启动初始化仍执行 SQLite 完整性检查。若此时失败，按已记录放行意图处理，不自动还原。迁移、首次接入及回退保留 release-check。输出左侧为累计秒数，右侧为本阶段耗时。status 的 timings 与 elapsed_seconds 记录最近一次事务保存时的进度，续办从本次命令重新计时。业务初始化耗时包含数据库检查和恢复，不能视为单独的 SQL 耗时。
 
 - 普通升级不生成升级快照。新增迁移（包括纯数据修正）在首次迁移写入前调用 SQLite Backup API 一次。副本在实例数据卷 backups/pre-migration-*.sqlite3，登记为 upgrade-运行号.json。宿主核对 SHA256 后才放行。日常自动备份独立计算，可能因到期产生其他副本。
 - 不复制 Source、PDF、笔记附件、凭据或其他业务目录。涉及外部文件迁移要单独处理。所有存量批量变更必须登记为新增的编号迁移，禁止修改已发布脚本。启动或迁移相关代码变更按 CI 提示更新 upgrade-review.txt，声明不兼容或外部变更还须同步修改 nas_upgrade.release_info。

@@ -8,7 +8,58 @@ from unittest.mock import Mock
 import pytest
 
 from deploy.nas.tools.synology import Update, classify
-from deploy.nas.tools.synology_docker import set_reference
+from deploy.nas.tools.synology_docker import Synology, set_reference
+
+
+@pytest.mark.parametrize('success,exit_code', [(True, 0), (False, 0), (True, 137)])
+def test_dsm_stop(success, exit_code):
+    adapter = Synology.__new__(Synology)
+    adapter.check_stop = Mock()
+    item = dict(Id='app', Image='old', State=dict(Running=True))
+    adapter.inspect_container = Mock(side_effect=[item, dict(item, State=dict(Status='exited', ExitCode=exit_code))])
+    adapter.run = Mock(return_value='[Line 295] param={}\n' + json.dumps(
+        dict(success=success, data=dict(name='investment-app'))))
+    if success and not exit_code:
+        adapter.stop(None, 'old')
+    else:
+        with pytest.raises(RuntimeError):
+            adapter.stop(None, 'old')
+    adapter.run.assert_called_once_with([adapter.api, '--exec', 'api=SYNO.Docker.Container',
+                                         'version=1', 'method=stop', 'name="investment-app"'], timeout=330)
+
+
+def test_safe_restart(upgrade):
+    docker = upgrade.docker
+    assert '重启完成' in upgrade.upgrade(restart=True)
+    docker.stop.assert_called_once_with(upgrade.root, 'old')
+    docker.start_original.assert_called_once_with('old', 'app')
+    assert docker.compose.call_args.args[-1] == 'check'
+    saved = json.loads(upgrade.latest.read_bytes())
+    assert saved['timings'][-1]['stage'] == 'released'
+    assert saved['elapsed_seconds'] >= 0
+    assert all(t['seconds'] >= 0 for t in saved['timings'])
+    docker.verify.assert_called_once_with('old')
+    for action in (docker.pull, docker.retain, docker.start, docker.persist):
+        action.assert_not_called()
+    assert upgrade.state['phase'] == 'released' and upgrade.state['backup'] == 'skipped'
+
+
+def test_restart_busy(upgrade):
+    upgrade.docker.control.side_effect = ['ok', '{"protocol":2,"status":"busy","reason":"collection"}']
+    assert '暂缓重启' in upgrade.upgrade(restart=True)
+    upgrade.docker.stop.assert_not_called()
+
+
+def test_restart_interrupted(upgrade):
+    docker = upgrade.docker
+    docker.start_original.side_effect = [RuntimeError('interrupted'), None]
+    with pytest.raises(RuntimeError, match='interrupted'):
+        upgrade.upgrade(restart=True)
+    assert upgrade.marker.exists()
+    upgrade.recover()
+    docker.stop.assert_called_once()
+    assert docker.compose.call_args.args[-1] == 'release-check'
+    assert upgrade.state['phase'] == 'released'
 from stock_analysis.infrastructure import storage
 from stock_analysis.maintenance.nas_upgrade import prepare, release_info, inspect_database
 
@@ -71,6 +122,26 @@ def test_same_version_and_busy_never_stop(upgrade):
     assert 'collection' in upgrade.upgrade()
     docker.stop.assert_not_called()
     assert not upgrade.latest.exists()
+
+
+@pytest.mark.parametrize('kind,expected', [('ordinary', 'check'), ('migration', 'release-check'),
+                                           ('bootstrap', 'release-check')])
+def test_upgrade_validation_policy(upgrade, kind, expected, monkeypatch):
+    docker = upgrade.docker
+    info = release_info()
+    if kind == 'migration':
+        older = dict(info, history=info['history'][:-1], schema=info['schema'] - 1)
+        docker.info.side_effect = [older, info]
+        docker.plan.return_value = dict(applied=older['schema'], pending=info['history'][-1:])
+        monkeypatch.setattr(upgrade, 'verify_backup', Mock())
+    elif kind == 'bootstrap':
+        docker.info.side_effect = [dict(protocol=1, schema=info['schema']), info]
+    docker.image.side_effect = ['old', 'new']
+    docker.inspect_container.side_effect = lambda root, image: dict(
+        Image=image, Id='app', State=dict(Running=True))
+    upgrade.upgrade(bootstrap=kind == 'bootstrap')
+    assert docker.compose.call_args.args[-1] == expected
+    docker.verify.assert_called_once_with('new')
 
 
 def test_lost_freeze_response_never_removes_unowned_hold(upgrade):
