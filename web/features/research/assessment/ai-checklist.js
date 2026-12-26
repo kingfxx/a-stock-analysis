@@ -519,6 +519,14 @@ window.initAIChecklist = function(state) {
         productTable.append(body);wrap.append(productTable);cell.append(wrap);
         if(block.note)cell.append(el('p',block.note,'ai-meta'));
       }
+      if (item.table_warnings?.length) {
+        const review=el('details');
+        review.append(el('summary','查看待核对原因和模型原文'));
+        const reasons=el('ul');
+        for(const reason of item.table_warnings)reasons.append(el('li',reason));
+        review.append(reasons,el('p',item.unverified_conclusion));
+        cell.append(review);
+      }
       cell.append(meta,evidence);
       if(item.id==='products' && report.product_display_corrections?.length) {
         const original=el('details');

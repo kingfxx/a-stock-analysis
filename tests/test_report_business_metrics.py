@@ -74,7 +74,7 @@ def test_region_scope_and_reconciliation_are_required(text):
 
 def test_new_prompt_retains_simple_schema_and_distinguishes_numeric_scope():
     p=prompt()
-    assert p['version']=='stock_checklist_prompt_v11'
+    assert p['version']=='stock_checklist_prompt_v12'
     assert p['output_version']=='stock_checklist_output_v1'
     for phrase in ['分部税前利润','百分点','非同比','生命周期','产能排名','business_metrics']:
         assert phrase in p['instructions']

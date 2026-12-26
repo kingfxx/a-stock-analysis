@@ -12,7 +12,7 @@ from stock_analysis.maintenance.stock_cleanup import StockCleanupService
 from stock_analysis.maintenance.maintenance import MaintenanceService
 from stock_analysis.domains.research.assessment.analysis_service import AnalysisService
 from stock_analysis.domains.research.assessment.checklist_snapshot import capture as checklist_capture
-from stock_analysis.domains.research.assessment.checklist_validation import prompt as checklist_prompt, validate_output as validate_checklist, OUTPUT_VERSION
+from stock_analysis.domains.research.assessment.checklist_validation import prompt as checklist_prompt, validate_for_publication as validate_checklist, OUTPUT_VERSION
 from stock_analysis.domains.research.ai.ai_provider import ChatGPTProvider
 from stock_analysis.domains.stocks.source_parsers import normalize_code
 from stock_analysis.infrastructure.app_settings import AppSettings
