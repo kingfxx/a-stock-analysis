@@ -1,4 +1,8 @@
-# NAS 无网演练（P1–P2）
+# NAS 部署与维护
+
+群晖现有实例日常升级见 [P9 一键更新、首次接入及恢复](UPDATE.md)。下面的断网、资料迁移和完整快照演练有各自独立的适用范围。
+
+## NAS 无网演练（P1–P2）
 
 当前模板仅用于 Linux amd64 临时卷。Windows Docker Desktop 已完成本机演练，群晖挂载和实机启动尚待验证。不要挂载 Windows 工作目录、真实快照或凭据，不要配置反代。Windows 仍用原托盘或 app.py。
 
@@ -69,7 +73,11 @@ docker compose exec -T investment python /app/nas.py freeze
 
 ## P3 构建与私有镜像
 
-[工作流](../../.github/workflows/nas-image.yml) 面向公开源码仓库和私有 GHCR 包。仅允许仓库所有者在原仓库运行，普通分支推送和 PR 不触发。工作流日志、缓存及制品应按公开内容处理，禁止放入真实配置、数据、账号及 NAS 登录信息。若以后允许外部 PR 运行工作流，应重新检查包的 Actions 访问权限和令牌权限。
+[工作流](../../.github/workflows/nas-image.yml) 面向公开源码仓库和私有 GHCR 包。仅允许仓库所有者在原仓库运行。main 普通推送自动构建，跳过仅涉及 docs、根目录 Markdown 和 deploy/nas 下 Markdown 的提交。其他分支与 PR 不发布。工作流日志、缓存及制品应按公开内容处理，禁止放入真实配置、数据、账号及 NAS 登录信息。
+
+main 校验通过后发布固定 sha-提交号，复查远端摘要并回拉。已有 SHA 只有与验证镜像 ID 一致才可复用。main 有更新的非文档差异时跳过 nas-stable 晋级。发布标签和手动构建不修改通道。验证任务另生成独立的 nas-updater 安装包。
+
+本地群晖更新器安装包放在 `deploy/nas/`。从仓库根目录执行 `python deploy/nas/tools/updater_bundle.py deploy/nas/nas-updater-p9.zip` 生成。脚本不会覆盖已有文件，重新打包时请使用新版本文件名。
 
 1. 在 GitHub Actions 的 NAS image 选择 Run workflow 和 main。默认只验证。显式勾选 publish 后，验证通过才会发布 sha-加完整提交号的测试镜像。正式版仅由新建的 vX.Y.Z 标签触发，目标提交必须在 main 历史内。不要移动已发布标签。
 2. 验证任务不授予写包权限。BuildKit 从仓库根构建 linux/amd64，校验 OCI 标签、运行资源、镜像历史和非 root 用户，容器内断网运行专项测试并执行临时卷演练。发布任务从缓存加载，镜像 ID 不匹配时重新验证。构建令牌由 GitHub 颁发，无需把 NAS 凭据保存到 GitHub。
@@ -154,7 +162,9 @@ docker compose -f deploy/nas/compose.yaml up --pull never -d
 python deploy/nas/tools/offline_tests.py --p6 investment-local:p6-rehearsal
 ```
 
-## 群晖更新应用镜像
+## 群晖离线更新应用镜像（原本地标签部署）
+
+已使用 P9 固定摘要的实例不要直接照搬以下命令。必须先核对 .env 中的 NAS_IMAGE、实际镜像、数据库兼容性和未完成事务。离线手工替换不提供自动冻结和回退保护。
 
 沿用当前 Compose 里的应用镜像标签 `investment-local:nas-collection-verify`。在 Windows 仓库根目录构建并导出新版应用镜像。
 

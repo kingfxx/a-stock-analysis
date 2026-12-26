@@ -1,0 +1,298 @@
+"""Manual DSM update. No app dependencies or access to source archives."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+from uuid import uuid4
+
+from .release_state import sync_directory, write_json
+from .synology_docker import Synology
+
+
+def classify(old, target, plan):
+    history = target.get('history')
+    if (target.get('protocol') != 2 or target.get('min_updater') != 2
+            or target.get('external_files') is not False or target.get('compatible_start') is not True
+            or target.get('changes') != 'numbered-migrations'
+            or not history or len(history) != target['schema']):
+        raise ValueError('候选版本未声明兼容性，必须人工核对')
+    for n, (version, name, digest) in enumerate(history, 1):
+        if version != n or not name.endswith('.sql') or not re.fullmatch('[a-f0-9]{64}', digest):
+            raise ValueError('候选迁移清单无效')
+    applied = plan['applied']
+    if (applied != old['schema'] or not 0 < applied <= len(history)
+            or plan['pending'] != history[applied:]
+            or old['protocol'] == 2 and old.get('history') != history[:applied]):
+        raise ValueError('实际迁移历史与镜像不匹配')
+    return 'migration' if applied < len(history) else 'ordinary'
+
+
+def fingerprint(docker):
+    return hashlib.sha256(docker.template.read_bytes() + b'\0' + docker.env_file.read_bytes()).hexdigest()
+
+
+class Update:
+    def __init__(self, docker, work):
+        self.docker = docker
+        self.root = docker.root
+        self.work = work
+        self.marker = self.root / 'config' / '.nas-release-hold'
+        self.instance = (self.root / 'config' / 'instance-id').read_text(encoding='ascii').strip()
+        self.latest = work / 'latest.json'
+        self.state = json.loads(self.latest.read_bytes()) if self.latest.exists() else {}
+
+    def save(self, phase, **changes):
+        self.state.update(changes, phase=phase)
+        write_json(self.latest, self.state)
+        write_json(self.work / (self.state['run'] + '.json'), self.state)
+        print(phase, flush=True)
+
+    def hold(self, schema):
+        request = dict(run=self.state['run'], instance=self.instance, applied=self.state['applied'],
+                       schema=schema, target=self.state['target'])
+        with self.marker.open('x', encoding='ascii') as stream:
+            json.dump(request, stream)
+            stream.flush()
+            # DSM often runs the task as root. The container UID must read this
+            # non-secret request on the read-only /config mount.
+            self.marker.chmod(0o644)
+            os.fsync(stream.fileno())
+        sync_directory(self.marker.parent)
+
+    def check_owner(self):
+        if (self.marker.is_symlink() or json.loads(self.marker.read_bytes())['run'] != self.state['run']
+                or self.instance != self.state['instance']):
+            raise RuntimeError('维护标记或实例不匹配，不自动解除')
+
+    def current(self, expected):
+        item = self.docker.inspect_container(self.root, expected)
+        if not item or item['Image'] != expected or not item['State']['Running']:
+            raise RuntimeError('运行实例已变更')
+        self.docker.check_template(self.root, item)
+        return item
+
+    def start(self, ref, image):
+        self.check_owner()
+        self.docker.start(self.root, ref)
+        self.docker.wait(self.root, image, 'prepared')
+        self.current(image)
+        self.docker.compose(self.root, ref, 'exec', '-T', 'investment', 'python', '/app/nas.py',
+                            'release-check', timeout=900)
+
+    def admit(self, image, ref, final):
+        self.check_owner()
+        if fingerprint(self.docker) != self.state['config']:
+            raise RuntimeError('升级过程中部署配置已改变')
+        self.save('admitting', active=image, reference=ref, final=final, write_intent=True)
+        self.finish()
+
+    def finish(self):
+        state, docker = self.state, self.docker
+        if state.get('phase') != 'admitting' or not state.get('write_intent') or state['instance'] != self.instance:
+            raise ValueError('没有可续办的放行事务')
+        image = state['active']
+        self.current(image)
+        if docker.image(state['reference'], require_pin=False) != image:
+            raise ValueError('镜像引用已变化')
+        if docker.reference != state['reference']:
+            if fingerprint(docker) != state['config']:
+                raise RuntimeError('配置已变更')
+            docker.persist(state['reference'])
+        if os.path.lexists(self.marker):
+            self.check_owner()
+            docker.wait(self.root, image, 'prepared')
+            self.marker.unlink()
+            sync_directory(self.marker.parent)
+        if docker.control(self.root, image, 'prepared', optional=True) == 'ok':
+            docker.control(self.root, image, 'resume')
+        docker.verify(image)
+        self.save(state['final'])
+
+    def rollback(self):
+        """Only a held, compatible ordinary candidate can be replaced automatically."""
+        state, docker = self.state, self.docker
+        if (state.get('write_intent') or state.get('legacy') or state['kind'] != 'ordinary'
+                or state['phase'] not in ('stopped', 'candidate', 'recovering')
+                or state['config'] != fingerprint(docker)):
+            raise RuntimeError('不允许自动回退，保留现场')
+        self.check_owner()
+        old = state['old']
+        ref = 'investment-local:nas-previous'
+        if docker.image(ref, require_pin=False) != old:
+            raise RuntimeError('回退镜像已变更')
+        item = docker.inspect_container(self.root, old)
+        if item and item['Image'] not in (old, state['target']):
+            raise RuntimeError('存在未知容器')
+        self.save('recovering')
+        if item:
+            docker.stop(self.root, item['Image'])
+        if docker.plan(old, stopped=True) != dict(applied=state['applied'], pending=[]):
+            raise RuntimeError('旧镜像无法读取当前数据库')
+        self.start(ref, old)
+        self.admit(old, ref, 'rolled-back')
+
+    def upgrade(self, *, scheduled=False, bootstrap=False, check=False):
+        docker, root = self.docker, self.root
+        if (self.state.get('phase') not in (None, 'released', 'rolled-back', 'aborted')
+                or os.path.lexists(self.marker)):
+            raise RuntimeError('存在未完成事务，请先查看 status')
+        old = docker.image(docker.reference, require_pin=False)
+        item = self.current(old)
+        if docker.control(root, old, 'ready') != 'ok':
+            raise RuntimeError('应用尚未就绪')
+        ref, image = docker.pull()
+        if old == image:
+            docker.verify(old)
+            return '已是当前版本'
+        old_info, target = docker.info(old), docker.info(image)
+        legacy = old_info['protocol'] == 1
+        if legacy and not (bootstrap or check):
+            raise ValueError('协议 1 需要人工核对后运行 bootstrap')
+        plan = docker.plan(image)
+        kind = classify(old_info, target, plan)
+        print(f'{old} -> {ref} ({kind})', flush=True)
+        if legacy and kind != 'ordinary':
+            raise ValueError('首次接入需要同结构的过渡版本')
+        if legacy and check:
+            return '协议 1，需人工确认无业务活动后使用 bootstrap'
+        if not legacy:
+            activity = json.loads(docker.control(root, old, 'activity'))
+            if activity.get('protocol') != 2 or activity.get('status') != 'idle':
+                return '暂缓升级 ' + str(activity.get('reason', 'unknown'))
+        if check or (scheduled and kind != 'ordinary'):
+            return '仅预检，未冻结。迁移需手动更新' if kind == 'migration' else '预检通过'
+        database = root / 'data' / 'stock_analysis.sqlite3'
+        required = database.stat().st_size * 2 if kind == 'migration' else 0
+        if shutil.disk_usage(database.parent).free < required + 64 * 1024**2:
+            raise RuntimeError('数据卷可用空间不足')
+        docker.retain(old)
+        if self.current(old)['Id'] != item['Id']:
+            raise RuntimeError('预检期间容器已变化')
+        self.state = dict(run=uuid4().hex, old=old, old_ref=docker.reference, target=image, target_ref=ref,
+                          instance=self.instance, container=item['Id'], config=fingerprint(docker), legacy=legacy,
+                          applied=plan['applied'], schema=target['schema'], kind=kind,
+                          backup='skipped' if kind == 'ordinary' else 'pending', write_intent=False)
+        self.save('freeze-requested')
+        try:
+            if docker.control(root, old, 'freeze') != 'ok':
+                raise RuntimeError('冻结未确认')
+        except Exception:
+            if docker.control(root, old, 'ready', optional=True) == 'ok':
+                self.save('aborted')
+            raise
+        self.save('frozen')
+        self.hold(target['schema'])
+        if self.current(old)['Id'] != item['Id'] or docker.control(root, old, 'prepared') != 'ok':
+            raise RuntimeError('冻结状态变化')
+        docker.stop(root, old)
+        self.save('stopped')
+        if docker.plan(image, stopped=True) != plan or fingerprint(docker) != self.state['config']:
+            raise RuntimeError('停机复核不一致，保留现场')
+        self.save('candidate')
+        try:
+            self.start(ref, image)
+            if kind == 'migration':
+                self.verify_backup()
+        except Exception:
+            if kind == 'migration':
+                self.check_failed_backup()
+            if self.state['kind'] == 'ordinary' and not legacy:
+                self.rollback()
+            raise
+        self.admit(image, ref, 'released')
+        return '升级完成'
+
+    def check_failed_backup(self):
+        """Accept only an explicit failure before the first migration write."""
+        record = self.state
+        aborted = self.root / 'data' / 'backups' / ('upgrade-' + record['run'] + '.aborted')
+        self.check_owner()
+        if (aborted.is_file() and not aborted.is_symlink() and not aborted.parent.is_symlink()
+                and json.loads(aborted.read_bytes()) == json.loads(self.marker.read_bytes())):
+            self.docker.stop(self.root, record['target'])
+            if self.docker.plan(record['old'], stopped=True) != dict(applied=record['applied'], pending=[]):
+                raise RuntimeError('旧库校验失败')
+            request = json.loads(self.marker.read_bytes())
+            write_json(self.marker, dict(request, schema=record['applied'], target=record['old']))
+            self.marker.chmod(0o644)
+            self.save('recovering', kind='ordinary', backup='failed-before-migration')
+
+    def verify_backup(self):
+        directory = self.root / 'data' / 'backups'
+        receipt = directory / ('upgrade-' + self.state['run'] + '.json')
+        data = json.loads(receipt.read_bytes())
+        if (any(data[key] != self.state[key] for key in ('instance', 'run', 'applied', 'schema', 'target'))
+                or not re.fullmatch(r'pre-migration-[0-9TZ]+\.sqlite3', data['backup'])):
+            raise RuntimeError('升级备份登记不符')
+        path = directory / data['backup']
+        if path.is_symlink() or receipt.is_symlink() or directory.is_symlink():
+            raise RuntimeError('升级备份路径不可信')
+        digest = hashlib.sha256()
+        with path.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+        if digest.hexdigest() != data['sha256']:
+            raise RuntimeError('升级备份摘要不一致')
+        self.save('candidate', backup=data['backup'], sha256=data['sha256'])
+
+    def recover(self):
+        state, docker = self.state, self.docker
+        if state.get('phase') == 'admitting':
+            return self.finish()
+        if state.get('phase') == 'candidate' and state['kind'] == 'migration':
+            self.check_failed_backup()
+            if state['kind'] == 'migration':
+                self.check_owner()
+                self.current(state['target'])
+                if docker.control(self.root, state['target'], 'prepared') != 'ok':
+                    raise RuntimeError('迁移未完成，需要人工核对')
+                self.verify_backup()
+                docker.compose(self.root, state['target'], 'exec', '-T', 'investment', 'python',
+                               '/app/nas.py', 'release-check', timeout=900)
+                return self.admit(state['target'], state['target_ref'], 'released')
+        if state.get('phase') in ('freeze-requested', 'frozen'):
+            item = self.current(state['old'])
+            if item['Id'] != state['container'] or self.instance != state['instance']:
+                raise RuntimeError('不能确认冻结归属')
+            if os.path.lexists(self.marker):
+                self.check_owner()
+                self.marker.unlink()
+                sync_directory(self.marker.parent)
+            if docker.control(self.root, state['old'], 'prepared', optional=True) == 'ok':
+                if state['phase'] != 'frozen':
+                    raise RuntimeError('冻结响应未知，需人工确认')
+                docker.control(self.root, state['old'], 'resume')
+            docker.verify(state['old'])
+            self.save('aborted')
+            return
+        self.rollback()
+
+
+def main():
+    import fcntl
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', nargs='?', default='update',
+                        choices=['update', 'bootstrap', 'check', 'scheduled', 'status', 'finish', 'recover'])
+    action = parser.parse_args().action
+    folder = Path.cwd()
+    work = folder / '.nas-update'
+    work.mkdir(mode=0o700, exist_ok=True)
+    if work.is_symlink():
+        raise RuntimeError('升级目录不允许软链接')
+    if action == 'status':
+        path = work / 'latest.json'
+        print(path.read_text(encoding='utf8') if path.exists() else '没有升级记录')
+        return
+    with (work / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        update = Update(Synology(folder), work)
+        if action == 'finish':
+            update.finish()
+        elif action == 'recover':
+            update.recover()
+        else:
+            print(update.upgrade(check=action == 'check', scheduled=action == 'scheduled',
+                                 bootstrap=action == 'bootstrap'))

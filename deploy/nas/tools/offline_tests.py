@@ -18,7 +18,8 @@ def run(image, *, p6=False):
         tools.mkdir(parents=True)
         tests = root / 'tests'
         tests.mkdir()
-        for name in ('release.py', 'ghcr.py', 'nas.py'):
+        for name in ('release.py', 'ghcr.py', 'nas.py', 'release_state.py', 'maintenance_docker.py',
+                     'synology.py', 'synology_docker.py'):
             shutil.copyfile(NAS / 'tools' / name, tools / name)
         for name in ('compose.yaml', '.env.example'):
             shutil.copyfile(NAS / name, tools.parent / name)
@@ -40,7 +41,7 @@ def run(image, *, p6=False):
                 else:
                     shutil.copyfile(spec.origin, root / Path(spec.origin).name)
         else:
-            names += ['test_container_control.py', 'test_nas_release.py']
+            names += ['test_container_control.py', 'test_nas_release.py', 'test_nas_upgrade.py']
             subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
                             '--only-binary=:all:', '--no-compile', '--target', str(root), 'pytest==8.4.2'], check=True)
         for name in names:

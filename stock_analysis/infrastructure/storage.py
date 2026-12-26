@@ -128,6 +128,10 @@ def _migration_files():
         yield version, name, hashlib.sha256(sql.encode("utf-8")).hexdigest(), sql
 
 
+def migration_history():
+    return [(version, name, checksum) for version, name, checksum, _ in _migration_files()]
+
+
 def _day(value: str | None):
     if value is not None and date.fromisoformat(value).isoformat() != value:
         raise ValueError("Dates must be YYYY-MM-DD")
@@ -220,7 +224,7 @@ class Database:
             history = conn.execute("SELECT version, name, checksum FROM schema_migrations ORDER BY version").fetchall()
         except sqlite3.DatabaseError as exc:
             raise StorageError("Missing migration history") from exc
-        expected = [(v, n, h) for v, n, h, _ in _migration_files()]
+        expected = migration_history()
         actual = [tuple(row) for row in history]
         if actual != expected[:len(actual)] or len(actual) > len(expected):
             raise StorageError("Unknown or changed database migration; use the matching application version")
@@ -230,16 +234,21 @@ class Database:
             raise StorageError("Database needs initialization/migration")
         return len(actual)
 
-    def validate_existing(self):
+    def applied_migrations(self):
         """Check identity and migration history without creating or upgrading a file."""
         conn = self._open("ro")
         try:
-            if not self._validate_schema(conn, current=False):
+            count = self._validate_schema(conn, current=False)
+            if not count:
                 raise StorageError("Missing database migrations")
+            return count
         finally:
             conn.close()
 
-    def initialize(self):
+    def validate_existing(self):
+        self.applied_migrations()
+
+    def initialize(self, *, before_migration=None):
         """Call under instance_lock before starting workers or a schema migration."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         conn = self._open("rwc")
@@ -252,8 +261,10 @@ class Database:
                 applied = 0
             migrations = list(_migration_files())
             if applied and applied < len(migrations):
-                self.backup(self.path.parent / "backups" /
-                            f"pre-migration-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.sqlite3")
+                backup = self.backup(self.path.parent / "backups" /
+                                     f"pre-migration-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.sqlite3")
+                if before_migration:
+                    before_migration(backup)
             actual_mode = conn.execute(f"PRAGMA journal_mode={self.journal_mode}").fetchone()[0]
             if actual_mode != self.journal_mode:
                 raise StorageError(f"Could not select journal mode {self.journal_mode}: {actual_mode}")

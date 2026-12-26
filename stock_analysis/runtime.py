@@ -29,6 +29,12 @@ def run_server(port, open_browser, *, database_path, handler, server_factory,
             if policy.isolated:
                 nas_check(database_path)
                 db.validate_existing()
+                held = container and container.release_held()
+                if held:
+                    if manager.state.get('phase') == 'uncertain':
+                        raise RuntimeError('数据库恢复状态不确定')
+                    with process_lock(db.path, 'stock-workers'):
+                        container.prepare_release(db)
             server = server_factory(('0.0.0.0' if policy.isolated else '127.0.0.1', port), handler)
             server.nas_isolated = policy.isolated
             if container:
@@ -44,6 +50,8 @@ def run_server(port, open_browser, *, database_path, handler, server_factory,
                         server.index_reader.close()
                 cleanup.callback(_close_resource, control, close_reader)
                 cleanup.callback(_close_resource, control, server.server_close)
+                if container and held and not container.await_release(server):
+                    return
                 try:
                     _serve_instance(server, db, reloaded, initialize, management_factory,
                                     idle_cleanup, cleanup, control, shutdown_activity or activity_check,

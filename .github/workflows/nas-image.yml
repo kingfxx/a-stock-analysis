@@ -2,7 +2,12 @@ name: NAS image
 
 on:
   push:
+    branches: [main]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - 'deploy/nas/*.md'
   workflow_dispatch:
     inputs:
       publish:
@@ -30,6 +35,8 @@ jobs:
       github.actor == 'kingfxx' && github.triggering_actor == 'kingfxx' &&
       github.event.repository.default_branch == 'main' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        !github.event.created && !github.event.deleted && !github.event.forced) ||
        (github.event_name == 'push' && github.ref_type == 'tag' &&
         github.event.created && !github.event.deleted && !github.event.forced))
     runs-on: ubuntu-24.04
@@ -46,6 +53,8 @@ jobs:
           persist-credentials: false
       - id: target
         run: python3 deploy/nas/tools/release.py target >> "$GITHUB_OUTPUT"
+      - name: Assemble DSM updater without credentials or instance configuration
+        run: python3 deploy/nas/tools/updater_bundle.py "$RUNNER_TEMP/nas-updater.zip"
       - &builder
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -75,6 +84,12 @@ jobs:
           python3 deploy/nas/tools/audit_image.py "$IMAGE:$VERSION" "$GITHUB_SHA" "$VERSION" >> "$GITHUB_OUTPUT"
           python3 deploy/nas/tools/offline_tests.py "$IMAGE:$VERSION"
           python3 deploy/nas/tools/smoke.py --image "$IMAGE:$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nas-updater-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nas-updater.zip
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: verify

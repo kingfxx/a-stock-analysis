@@ -229,6 +229,7 @@ def exercise(root, image):
                 raise RuntimeError('Unexpected restart policy')
             wait_ready()
             control('live')
+            assert json.loads(control('activity'))['status'] == 'idle'
             compose('exec', '-T', 'investment', 'python', '-c', PROBE)
             if cycle == 1:
                 run('investment', 'serve', reject='Another application')

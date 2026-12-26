@@ -7,10 +7,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from stock_analysis.infrastructure.storage import Database, instance_lock
+from .release_state import sync_directory, write_json
 from . import migration
 from .maintenance_docker import Compose
 from .migration_files import DATABASE, attributes
@@ -19,31 +20,6 @@ from .nas import RELEASE_HOLD, Volumes
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
-
-
-def sync_directory(path):
-    if os.name != 'nt':
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-
-
-def write_json(path, value):
-    temporary = None
-    try:
-        with NamedTemporaryFile(dir=path.parent, prefix='.state-', delete=False) as stream:
-            temporary = Path(stream.name)
-            payload = (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        sync_directory(path.parent)
-    finally:
-        if temporary:
-            temporary.unlink(missing_ok=True)
 
 
 def volume_layout(root):

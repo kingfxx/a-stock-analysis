@@ -16,6 +16,42 @@ PRIVATE = dict(name=ghcr.NAME, visibility='private', repository=dict(full_name=r
 def test_release_target():
     assert release.target('workflow_dispatch', 'refs/heads/main', SHA, EVENT) == TAG
     assert release.target('push', 'refs/tags/v0.12.3', SHA, EVENT) == 'v0.12.3'
+    ref = 'refs/heads/main'
+    payload = dict(EVENT, ref=ref, created=False, after=SHA)
+    assert release.target('push', ref, SHA, payload) == TAG
+    for changes in (dict(forced=True), dict(deleted=True), dict(after='2' * 40), dict(ref='refs/heads/test')):
+        with pytest.raises(ValueError):
+            release.target('push', ref, SHA, {**payload, **changes})
+
+
+def test_stale_main_never_promotes(monkeypatch):
+    monkeypatch.setattr(ghcr, 'current_main', lambda _: False)
+    monkeypatch.setattr(ghcr, 'request', pytest.fail)
+    ghcr.promote(SHA, DIGEST, 'fake', 'fake')
+
+
+def test_review_blocks_edited_migrations_and_undeclared_startup(monkeypatch):
+    paths = iter([b'previous.sql', b'', 'stock_analysis/runtime.py', b'',
+                  'stock_analysis/runtime.py\ndeploy/nas/upgrade-review.txt'])
+    monkeypatch.setattr(release.subprocess, 'check_output', lambda *a, **kw: next(paths))
+    with pytest.raises(ValueError, match='published migrations'):
+        release.review_upgrade(SHA, SHA)
+    with pytest.raises(ValueError, match='review startup'):
+        release.review_upgrade(SHA, SHA)
+    release.review_upgrade(SHA, SHA)
+
+
+def test_channel_promotion_checks_exact_digest(monkeypatch):
+    monkeypatch.setattr(ghcr, 'current_main', lambda _: True)
+    monkeypatch.setattr(ghcr, 'check_private', lambda _: None)
+    monkeypatch.setattr(ghcr, 'subprocess', SimpleNamespace(run=lambda *a, **kw: None))
+    results = iter([(404, {}), (200, {'Docker-Content-Digest': DIGEST}), (403, {}), (404, {})])
+    monkeypatch.setattr(ghcr, 'manifest', lambda *a: next(results))
+    monkeypatch.setattr(ghcr, 'push', lambda _: DIGEST)
+    ghcr.promote(SHA, DIGEST, 'fake', 'fake')
+    monkeypatch.setattr(ghcr, 'push', lambda _: 'sha256:' + '4' * 64)
+    with pytest.raises(ValueError, match='channel digest'):
+        ghcr.promote(SHA, DIGEST, 'fake', 'fake')
 
 
 @pytest.mark.parametrize('event,ref', [

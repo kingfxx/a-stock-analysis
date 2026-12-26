@@ -11,6 +11,8 @@
 | `container_control.py` | NAS 复用 RuntimeControl 和 RequestGate，处理发布冻结、就绪检查、停机取消和等待。信号与容器内 Unix 套接字适配在 deploy/nas/tools |
 | `deploy/nas/tools/migration.py` | 一次性离线快照、证据哈希和卷暂存。复用 SQLite 备份及正式财报清单，容器只在通过校验后登记新卷。 |
 | `deploy/nas/tools/maintenance.py` | 宿主 NAS 发布、备份及隔离恢复。Compose 调用单独封装，维护标记跨容器重启生效，放行意图入日志后禁止自动回退。 |
+| `deploy/nas/tools/synology.py` | DSM 升级事务和放行日志。synology_docker 适配宿主 Compose，release_state 持久化记录，安装见 [群晖更新](../deploy/nas/UPDATE.md)。 |
+| `maintenance/nas_upgrade.py` | 容器内迁移历史预检、持锁复核及迁移前 SQLite 备份登记。普通候选不制作升级快照。 |
 | `desktop/` | 可选 Windows 托盘、命名互斥量/激活事件及轮转日志；通过 runtime 控制后台，与 HTTP 共用一个进程 |
 | `desktop/restart.py` | 托盘重启的完整进程交接：同环境 pythonw 启动、等待原进程退出，保留端口且不重复打开浏览器；不导入业务模块 |
 | `maintenance/runtime_activity.py` | 退出前检查持久化采集、同步、分析状态；NAS 发布复查备份与子进程锁，宿主停机按原采集状态请求取消 |

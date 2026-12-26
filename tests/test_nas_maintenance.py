@@ -34,6 +34,10 @@ def images(tmp_path_factory):
         'deploy/nas/tools/control_socket.py': 'control_socket.py',
         'deploy/nas/tools/migration.py': 'migration.py',
         'stock_analysis/container_control.py': 'stock_analysis/container_control.py',
+        'stock_analysis/runtime.py': 'stock_analysis/runtime.py',
+        'stock_analysis/infrastructure/storage.py': 'stock_analysis/infrastructure/storage.py',
+        'stock_analysis/maintenance/nas_upgrade.py': 'stock_analysis/maintenance/nas_upgrade.py',
+        'stock_analysis/maintenance/runtime_activity.py': 'stock_analysis/maintenance/runtime_activity.py',
     }
     instructions = []
     for local, remote in paths.items():
@@ -68,9 +72,13 @@ def images(tmp_path_factory):
         'COPY failed.py /app/nas.py', 'COPY storage.py /app/stock_analysis/infrastructure/storage.py',
         'COPY 067_p7_test.sql /app/stock_analysis/infrastructure/migrations/067_p7_test.sql',
     ])
+    build('migration', 'investment-local:p7-baseline', [
+        'COPY storage.py /app/stock_analysis/infrastructure/storage.py',
+        'COPY 067_p7_test.sql /app/stock_analysis/infrastructure/migrations/067_p7_test.sql',
+    ])
     yield tags
     compose.run([*compose.docker, 'image', 'rm', 'investment-local:p7-failed-start',
-                 'investment-local:p7-failed-migration'], optional=True)
+                 'investment-local:p7-failed-migration', 'investment-local:p7-migration'], optional=True)
 
 
 @pytest.fixture
@@ -103,6 +111,41 @@ def project(sample, tmp_path, images, request):
 def ledger(db):
     with db.connection() as conn:
         return list(row[0] for row in conn.execute('SELECT fingerprint FROM portfolio_ledger_entries ORDER BY id'))
+
+
+@pytest.mark.parametrize('candidate', ['rehearsal', 'migration'])
+def test_p9_update_with_isolated_engine(project, images, candidate, tmp_path):
+    """Real control, SQLite, Compose and journal. Substitute only the DSM/registry edges."""
+    from deploy.nas.tools.synology import Update
+    from deploy.nas.tools.synology_docker import Synology
+
+    operator, _ = project
+    docker = operator.compose
+    docker.root = operator.root
+    docker.template = docker.templates[0]
+    docker.env_file = tmp_path / '.env'
+    docker.env_file.touch()
+    docker.reference = images['baseline']
+    docker.plan = Synology.plan.__get__(docker)
+    docker.persist = Synology.persist.__get__(docker)
+    docker.retain = lambda image: None  # fixture already retains both images
+    docker.pull = lambda: (images[candidate], images[candidate])
+    docker.verify = lambda image: docker.wait(operator.root, image, 'ready')
+    work = tmp_path / 'journal'
+    work.mkdir()
+    update = Update(docker, work)
+    assert update.upgrade() == '升级完成'
+    assert update.state['phase'] == 'released'
+    assert docker.reference == images[candidate]
+    assert not update.marker.exists()
+    backups = list((operator.root / 'data' / 'backups').glob('pre-migration-*.sqlite3'))
+    assert len(backups) == int(candidate == 'migration')
+    if backups:
+        assert Database(backups[0]).check()['schema_version'] == 66
+        assert update.state['backup'] == backups[0].name
+    else:
+        assert update.state['backup'] == 'skipped'
+    assert not list(work.rglob('snapshot'))
 
 
 def test_success_and_published_writes_block_rollback(project, images, tmp_path):

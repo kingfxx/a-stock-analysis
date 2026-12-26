@@ -9,9 +9,9 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 if __package__:
-    from .release import IMAGE, REPO, release_files, require, trusted_version, verify_bundle
+    from .release import IMAGE, REPO, current_main, release_files, require, trusted_version, verify_bundle
 else:
-    from release import IMAGE, REPO, release_files, require, trusted_version, verify_bundle
+    from release import IMAGE, REPO, current_main, release_files, require, trusted_version, verify_bundle
 
 OWNER, NAME = REPO.split('/')
 PACKAGE = f'https://api.github.com/users/{OWNER}/packages/container/{NAME}'
@@ -52,8 +52,40 @@ def preflight(version, token, auth):
     check_private(token)
     status, _ = request(TOKEN_URL)
     require(status in (401, 403), 'anonymous access not denied before publish')
-    status, _ = manifest(version, auth)
+    status, headers = manifest(version, auth)
+    if status == 200 and version.startswith('sha-'):
+        digest = headers.get('Docker-Content-Digest', '')
+        require(re.fullmatch('sha256:[0-9a-f]{64}', digest), 'existing SHA digest unavailable')
+        return digest
     require(status == 404, f'version exists or lookup failed (HTTP {status})')
+
+
+def push(tag):
+    result = subprocess.check_output(['docker', 'push', tag], text=True)
+    matches = re.findall(r'digest: (sha256:[0-9a-f]{64})', result)
+    require(len(matches) == 1, 'push did not return a unique digest')
+    return matches[0]
+
+
+def promote(sha, digest, token, auth):
+    if not current_main(sha):
+        print('Newer main changes detected. Skipping nas-stable.')
+        return
+    channel = 'nas-stable'
+    check_private(token)
+    status, headers = manifest(channel, auth)
+    require(status in (200, 404), 'cannot inspect nas-stable')
+    previous = headers.get('Docker-Content-Digest')
+    require(status == 404 or re.fullmatch('sha256:[0-9a-f]{64}', previous or ''), 'invalid previous digest')
+    print(f'nas-stable: {previous} -> {digest}', flush=True)
+    if previous != digest:
+        tag = f'{IMAGE}:{channel}'
+        subprocess.run(['docker', 'tag', f'{IMAGE}@{digest}', tag], check=True)
+        require(push(tag) == digest, 'channel digest changed, reconcile before deployment')
+    status, headers = manifest(channel, auth)
+    require(status == 200 and headers.get('Docker-Content-Digest') == digest, 'channel verification failed')
+    check_private(token)
+    require(manifest(channel)[0] in (401, 403), 'channel unexpectedly public')
 
 
 def publish():
@@ -61,29 +93,32 @@ def publish():
     version = trusted_version()
     require(version == os.environ['VERSION'], 'target changed')
     auth = 'Basic ' + base64.b64encode(f'{OWNER}:{token}'.encode()).decode()
-    preflight(version, token, auth)
+    existing = preflight(version, token, auth)
     tag = f'{IMAGE}:{version}'
     schema = int(os.environ['SCHEMA'])
     release_files(version, sha, 'sha256:' + '0' * 64, schema)
     subprocess.run(['docker', 'login', 'ghcr.io', '-u', OWNER, '--password-stdin'],
                    input=token.encode(), check=True)
     try:
-        result = subprocess.check_output(['docker', 'push', tag], text=True)
-        matches = re.findall(r'digest: (sha256:[0-9a-f]{64})', result)
-        require(len(matches) == 1, 'push did not return a unique digest')
-        digest = matches[0]
+        digest = existing or push(tag)
         check_private(token)
         status, headers = manifest(version, auth)
         require(status == 200 and headers.get('Docker-Content-Digest') == digest, 'registry digest mismatch')
         require(manifest(digest)[0] in (401, 403), 'anonymous access not denied')
         subprocess.run(['docker', 'pull', f'{IMAGE}@{digest}'], check=True)
+        if existing:
+            ids = subprocess.check_output(['docker', 'image', 'inspect', '--format', '{{.Id}}',
+                                           tag, f'{IMAGE}@{digest}'], text=True).splitlines()
+            require(len(ids) == 2 and ids[0] == ids[1], 'existing SHA differs from tested image')
+        folder = Path(os.environ['RUNNER_TEMP']) / 'nas-release'
+        folder.mkdir()
+        for name, data in release_files(version, sha, digest, schema).items():
+            (folder / name).write_bytes(data)
+        verify_bundle(folder, sha, digest, schema)
+        if os.environ.get('GITHUB_EVENT_NAME') == 'push' and os.environ.get('GITHUB_REF') == 'refs/heads/main':
+            promote(sha, digest, token, auth)
     finally:
         subprocess.run(['docker', 'logout', 'ghcr.io'], check=True)
-    folder = Path(os.environ['RUNNER_TEMP']) / 'nas-release'
-    folder.mkdir()
-    for name, data in release_files(version, sha, digest, schema).items():
-        (folder / name).write_bytes(data)
-    verify_bundle(folder, sha, digest, schema)
     with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as summary:
         print(f'Private SHA or release tag: `{version}`  \nCommit: `{sha}`  \n'
               f'Image: `{IMAGE}@{digest}`  \nSQLite: {schema} · Compose: 1 · linux/amd64  \n'

@@ -13,7 +13,7 @@ services:
       INVESTMENT_NAS_ORIGIN: ${NAS_ORIGIN:?Set the canonical HTTPS origin}
       INVESTMENT_NAS_PROXY: "1"
       INVESTMENT_SCHEDULES: "${NAS_SCHEDULES:-0}"
-    image: investment-local:nas-collection-verify
+    image: ${NAS_IMAGE:-investment-local:nas-collection-verify}
     logging:
       driver: json-file
       options:

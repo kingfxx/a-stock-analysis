@@ -1,19 +1,38 @@
 """Container lifecycle on the same listener, admission gate and scheduler as desktop."""
+import json
 from os.path import samestat
+from threading import Event
 from time import monotonic, sleep
 
 from stock_analysis.runtime_control import RuntimeControl
 
 
 class ContainerControl(RuntimeControl):
-    def __init__(self, check_mounts, cancel, *, release_held=lambda: False):
+    def __init__(self, check_mounts, cancel, *, release_held=lambda: False,
+                 prepare_release=None, activity_counts=None):
         super().__init__()
         self.check_mounts = check_mounts
         self.cancel = cancel
         self.release_held = release_held
+        self.prepare_release = prepare_release
+        self.activity_counts = activity_counts
+        self.admitted = Event()
         self.terminating = False
         self.last_poll = None
         self.failures = 0
+
+    def await_release(self, server):
+        """Keep HTTP in maintenance until admission, before recovery or scheduler startup."""
+        server.request_gate.blocked = True
+        server.timeout = .2
+        with self.lock:
+            self.phase = 'prepared'
+        while not self.terminating and not self.admitted.is_set():
+            server.handle_request()
+        server.timeout = None
+        with server.request_gate.lock:
+            server.request_gate.blocked = False
+        return not self.terminating
 
     def terminate(self, *_):
         # May interrupt startup, SQLite, or a lock holder. Never block here.
@@ -101,7 +120,35 @@ class ContainerControl(RuntimeControl):
                     print('NAS 连续三次未就绪，请检查挂载、维护和任务状态', flush=True)
             return result
 
+    def _activity(self):
+        try:
+            if not self._ready():
+                return 'unavailable'
+            server = self.server
+            with server.request_gate.lock:
+                active = server.request_gate.active
+            worker = server.source_archive.worker
+            reason = self.activity_check() or ('archive' if worker and worker.is_alive()
+                                                else 'request' if active else '')
+            counts = self.activity_counts() if self.activity_counts else {}
+            reason = reason or next((key for key, n in counts.items() if n), '')
+            return json.dumps(dict(protocol=2, status='busy' if reason else 'idle',
+                                   reason=reason, counts=counts))
+        except Exception:
+            return 'unavailable'
+
     def _command(self, action):
+        if action == 'activity':
+            return self._activity()
+        if self.phase == 'prepared' and not self.terminating:
+            if action == 'prepared':
+                return 'ok'
+            if action == 'resume':
+                if self.release_held():
+                    return 'release-held'
+                self.phase = 'starting'
+                self.admitted.set()
+                return 'ok'
         if action == 'live':
             return 'ok' if self.phase not in ('failed', 'stopped') else 'unavailable'
         if action == 'resume':

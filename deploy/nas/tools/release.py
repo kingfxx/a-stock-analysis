@@ -34,6 +34,11 @@ def target(event, ref, sha, payload):
     if event == 'workflow_dispatch':
         require(ref == 'refs/heads/main', 'manual builds require main')
         version = 'sha-' + sha
+    elif event == 'push' and ref == 'refs/heads/main':
+        require(all(payload.get(flag) is False for flag in ('created', 'deleted', 'forced'))
+                and payload.get('after') == sha and payload.get('ref') == ref,
+                'expected a normal main push')
+        version = 'sha-' + sha
     elif event == 'push':
         require(ref.startswith('refs/tags/') and payload.get('created') is True
                 and payload.get('deleted') is False and payload.get('forced') is False,
@@ -46,6 +51,22 @@ def target(event, ref, sha, payload):
     return version
 
 
+def review_upgrade(before, sha):
+    require(re.fullmatch('[0-9a-f]{40}', before), 'missing previous main revision')
+    base = 'stock_analysis/infrastructure/migrations/'
+    edits = subprocess.check_output(['git', 'diff', '--no-renames', '--diff-filter=MDT',
+                                     '--name-only', before, sha, '--', base])
+    require(not edits, 'published migrations must not change; append a new migration')
+    changed = set(subprocess.check_output(['git', 'diff', '--no-renames', '--name-only',
+                                           before, sha], text=True).splitlines())
+    startup = {'stock_analysis/runtime.py', 'stock_analysis/application.py',
+               'stock_analysis/infrastructure/storage.py', 'stock_analysis/maintenance/database_restore.py',
+               'deploy/nas/tools/nas.py'}
+    if changed & startup or any(path.startswith(base) for path in changed):
+        require('stock_analysis/maintenance/nas_upgrade.py' in changed or 'deploy/nas/upgrade-review.txt' in changed,
+                'review startup writes, migration compatibility and external files in deploy/nas/upgrade-review.txt')
+
+
 def trusted_version():
     sha = os.environ['GITHUB_SHA']
     event = os.environ['GITHUB_EVENT_NAME']
@@ -54,10 +75,23 @@ def trusted_version():
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     require(head == sha, 'checkout does not match event')
     subprocess.run(['git', 'merge-base', '--is-ancestor', head, 'refs/remotes/origin/main'], check=True)
-    if event == 'push':
+    if event == 'push' and os.environ['GITHUB_REF'].startswith('refs/tags/'):
         tagged = subprocess.check_output(['git', 'rev-parse', f'refs/tags/{version}^{{commit}}'], text=True)
         require(tagged.strip() == head, 'tag moved')
+    elif event == 'push':
+        review_upgrade(payload.get('before', ''), sha)
     return version
+
+
+def current_main(sha):
+    """Serialize main runs in Actions, then ignore later documentation-only changes."""
+    subprocess.run(['git', 'fetch', '--no-tags', 'origin', 'refs/heads/main'], check=True)
+    subprocess.run(['git', 'merge-base', '--is-ancestor', sha, 'FETCH_HEAD'], check=True)
+    result = subprocess.run(['git', 'diff', '--quiet', sha, 'FETCH_HEAD', '--', '.',
+                             ':(exclude)docs/**', ':(exclude,glob)*.md',
+                             ':(exclude,glob)deploy/nas/*.md'])
+    require(result.returncode in (0, 1), 'failed to inspect main')
+    return result.returncode == 0
 
 
 def release_files(version, sha, digest, schema):

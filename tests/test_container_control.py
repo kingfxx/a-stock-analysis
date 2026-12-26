@@ -1,4 +1,5 @@
 """Exercise the NAS controller without exposing a network listener or using real data."""
+import json
 from threading import Event, Thread
 from types import SimpleNamespace
 
@@ -27,6 +28,19 @@ def listener(tmp_path, activity=lambda: '', cancel=lambda: None):
     assert control.command('live') == 'ok' and control.command('ready') == 'unavailable'
     server.service_actions()
     return control, server, stopped
+
+
+def test_activity_does_not_freeze_or_authorize_a_later_stop(tmp_path):
+    control, server, _ = listener(tmp_path)
+    assert json.loads(control.command('activity'))['status'] == 'idle'
+    assert server.request_gate.enter(background=True)
+    assert json.loads(control.command('activity'))['reason'] == 'request'
+    assert control.command('freeze') == 'request'
+    server.request_gate.leave(background=True)
+    control.activity_check = lambda: 'collection'
+    assert json.loads(control.command('activity'))['reason'] == 'collection'
+    assert control.command('freeze') == 'collection'
+    assert not server.request_gate.blocked
 
 
 def test_concurrent_admission_denied_through_release(tmp_path):

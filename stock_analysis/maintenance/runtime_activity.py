@@ -2,6 +2,15 @@
 from stock_analysis.infrastructure.process_coordination import process_lock
 
 
+def activity_counts(db):
+    with db.connection() as conn:
+        row = conn.execute("""SELECT
+            (SELECT count(*) FROM collection_operations WHERE status='running'),
+            (SELECT count(*) FROM sync_runs WHERE status='running'),
+            (SELECT count(*) FROM ai_analysis_runs WHERE status IN ('queued','running','validating'))""").fetchone()
+        return dict(zip(('collection', 'sync', 'analysis'), row))
+
+
 def has_background_work(db):
     return bool(background_reason(db))
 

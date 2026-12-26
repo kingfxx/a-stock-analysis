@@ -153,6 +153,8 @@ class Volumes:
 def run(volumes):
     from control_socket import listen
     from stock_analysis.container_control import ContainerControl
+    from stock_analysis.maintenance.nas_upgrade import prepare
+    from stock_analysis.maintenance.runtime_activity import activity_counts
     auth_options = {}
     if proxy_enabled():
         from stock_analysis.http.nas_access import NasAccess
@@ -172,8 +174,10 @@ def run(volumes):
         from stock_analysis.application import _cancel_runtime_work
         _cancel_runtime_work()
 
-    control = ContainerControl(check_ready, cancel,
-                               release_held=lambda: os.path.lexists(volumes.config / RELEASE_HOLD))
+    marker = volumes.config / RELEASE_HOLD
+    control = ContainerControl(check_ready, cancel, release_held=lambda: os.path.lexists(marker),
+                               prepare_release=lambda db: prepare(db, marker, volumes.identity()),
+                               activity_counts=lambda: activity_counts(Database()))
     signal.signal(signal.SIGTERM, control.terminate)
     signal.signal(signal.SIGINT, control.terminate)
     if stop_pending:
@@ -203,17 +207,17 @@ def provision_admin(volumes, reset):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("create", "import-sample", "import-snapshot", "serve", "check", "release-info",
-                                           "release-check",
+                                           "release-check", "release-plan",
                                            "auth-init", "auth-reset"))
     args = parser.parse_args()
     os.umask(0o077)
-    if args.action == "release-info":
+    if args.action in ("release-info", "release-plan"):
         import json
-        from stock_analysis.infrastructure.storage import MIGRATIONS
+        from stock_analysis.maintenance.nas_upgrade import inspect_database, release_info
 
         if not runtime_settings().isolated:
             raise RuntimeError("需要 NAS 镜像")
-        print(json.dumps({"protocol": 1, "schema": MIGRATIONS[-1][0]}))
+        print(json.dumps(release_info() if args.action == "release-info" else inspect_database(Database())))
         return
     check_container()
     volumes = Volumes(Path("/app/data"), Path("/notes"), Path("/config"), Path("/run/secrets"))

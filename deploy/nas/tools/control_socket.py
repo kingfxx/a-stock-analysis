@@ -1,11 +1,12 @@
-"""Linux-only control channel, private to the container network namespace."""
+"""Linux-only control channel on the container's private tmpfs."""
 from contextlib import contextmanager
 import socket
+from pathlib import Path
 from threading import Event, Thread
 
 
-ADDRESS = b'\0investment.lifecycle.v1'
-ACTIONS = ('live', 'ready', 'freeze', 'resume', 'prepared')
+ADDRESS = '/tmp/investment-control/lifecycle.sock'
+ACTIONS = ('live', 'ready', 'freeze', 'resume', 'prepared', 'activity')
 
 
 def query(action):
@@ -14,11 +15,12 @@ def query(action):
             client.settimeout(40 if action == 'freeze' else 3)
             client.connect(ADDRESS)
             client.sendall(action.encode('ascii'))
-            result = client.recv(64).decode('ascii') or 'unavailable'
+            payload = client.recv(1025)
+            result = payload.decode('ascii') if 0 < len(payload) <= 1024 else 'unavailable'
     except (OSError, UnicodeError):
         result = 'unavailable'
     print(result)
-    return 0 if result == 'ok' else 1
+    return 0 if result == 'ok' or (action == 'activity' and result.startswith('{')) else 1
 
 
 @contextmanager
@@ -41,6 +43,8 @@ def listen(control):
                     continue
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        directory = Path(ADDRESS).parent
+        directory.mkdir(mode=0o700)
         listener.bind(ADDRESS)
         listener.listen(5)
         listener.settimeout(.2)
@@ -51,3 +55,5 @@ def listen(control):
         finally:
             stop.set()
             thread.join()
+            Path(ADDRESS).unlink(missing_ok=True)
+            directory.rmdir()

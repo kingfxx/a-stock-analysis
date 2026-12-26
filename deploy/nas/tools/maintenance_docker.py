@@ -21,6 +21,8 @@ def engine_path(value):
 
 
 class Compose:
+    network_mode = 'none'
+
     def __init__(self, project, *, proxy=False, timeout=60):
         if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,62}', project):
             raise ValueError('Compose 项目名无效')
@@ -73,8 +75,8 @@ class Compose:
             if (mount.get('Type') != 'bind' or mount.get('RW') != writable
                     or engine_path(mount.get('Source', '')) != engine_path((root / role).as_posix())):
                 raise ValueError(f'运行实例的 {role} 挂载与预期不一致')
-        if inspected['HostConfig']['NetworkMode'] != 'none':
-            raise ValueError('应用实例未隔离网络')
+        if inspected['HostConfig']['NetworkMode'] != self.network_mode:
+            raise ValueError('应用实例网络模式不匹配')
         return inspected
 
     def image(self, ref, *, require_pin=True):
@@ -94,7 +96,7 @@ class Compose:
         info = json.loads(self.run([*self.docker, 'run', '--rm', '--pull', 'never', '--network', 'none',
                                     '--read-only', '--cap-drop', 'ALL', '--entrypoint', 'python', image,
                                     '/app/nas.py', 'release-info']))
-        if info.get('protocol') != 1 or type(info.get('schema')) is not int or info['schema'] < 1:
+        if info.get('protocol') not in (1, 2) or type(info.get('schema')) is not int or info['schema'] < 1:
             raise ValueError('镜像不支持 P7 安全发布协议')
         return info
 
@@ -108,6 +110,8 @@ class Compose:
             container = self.inspect_container(root, image)
             if not container or not container['State']['Running'] or container['Image'] != image:
                 raise RuntimeError('应用容器退出或镜像身份不符')
+            if self.network_mode == 'host' and action == 'prepared' and container['RestartCount']:
+                raise RuntimeError('候选容器意外重启，请核对升级记录')
             if self.control(root, image, action, optional=True) == 'ok':
                 return
             sleep(.4)

@@ -10,6 +10,10 @@ CHECK = """
 import os, json
 from pathlib import Path
 from stock_analysis.infrastructure.storage import MIGRATIONS
+from stock_analysis.maintenance.nas_upgrade import release_info
+info = release_info()
+assert info['schema'] == len(info['history'])
+assert sorted(p.name for p in Path('stock_analysis/infrastructure/migrations').glob('*.sql')) == sorted(n for _, n in MIGRATIONS)
 assert os.geteuid() != 0
 assert Path.cwd() == Path('/app')
 assert not list(Path('data').iterdir())
