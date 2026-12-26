@@ -50,8 +50,8 @@ def smoke(root, image, port, openssl):
     env = dict(os.environ, NAS_IMAGE=image, NAS_ROOT=str(root), NAS_TLS_ROOT=str(tls),
                NAS_UID='65532', NAS_GID='65532', NAS_ORIGIN=origin, NAS_HTTPS_PORT=str(port),
                COMPOSE_DISABLE_ENV_FILE='1', COMPOSE_ANSI='never')
-    command = ['docker', 'compose', '-p', project, '-f', str(NAS / 'compose.yaml'),
-               '-f', str(NAS / 'compose.proxy.yaml')]
+    command = ['docker', 'compose', '-p', project, '-f', str(NAS / 'test' / 'compose.yaml'),
+               '-f', str(NAS / 'test' / 'compose.proxy.yaml')]
 
     def compose(*args, input=None, reject=None):
         result = subprocess.run([*command, *args], env=env, input=input, capture_output=True, timeout=120)

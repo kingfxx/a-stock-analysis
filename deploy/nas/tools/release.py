@@ -99,7 +99,7 @@ def release_files(version, sha, digest, schema):
     require(re.fullmatch('sha256:[a-f0-9]{64}', digest), 'invalid registry digest')
     require(type(schema) is int and schema > 0, 'invalid database version')
     ref = f'{IMAGE}@{digest}'
-    compose = (NAS / 'compose.yaml').read_text(encoding='utf-8')
+    compose = (NAS / 'test' / 'compose.yaml').read_text(encoding='utf-8')
     example = (NAS / '.env.example').read_text(encoding='utf-8')
     require(example.startswith('NAS_IMAGE=investment-local:isolated\n'), 'unexpected example')
     example = 'NAS_IMAGE=' + ref + '\n' + example.split('\n', 1)[1]

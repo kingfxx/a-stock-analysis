@@ -4,6 +4,8 @@
 
 ## NAS 无网演练（P1–P2）
 
+本机及 CI 演练配置统一在 [test/](test/)，代理覆盖文件与 nginx.local.conf 要放在同一目录。群晖模板仍为 [compose.synology.yaml](compose.synology.yaml)，群晖实际运行文件仍叫 compose.yaml。
+
 当前模板仅用于 Linux amd64 临时卷。Windows Docker Desktop 已完成本机演练，群晖挂载和实机启动尚待验证。不要挂载 Windows 工作目录、真实快照或凭据，不要配置反代。Windows 仍用原托盘或 app.py。
 
 ## 构建
@@ -28,7 +30,7 @@ uv pip compile requirements.txt requirements-shipping-ocr.txt --python-version 3
 
 ## 隔离启动
 
-在独立演练目录放置 compose.yaml 和由 .env.example 填写的 .env。NAS_ROOT 须为独立本地绝对路径。在其下事先创建 data、notes、config、secrets 四个不同的目录。使用非 root 账户的数字 UID/GID，授予 data、notes 读写权限，config、secrets 只读。不要放入真实秘密。
+在独立演练目录放置从 test/ 复制的 compose.yaml 和由 .env.example 填写的 .env。NAS_ROOT 须为独立本地绝对路径。在其下事先创建 data、notes、config、secrets 四个不同的目录。使用非 root 账户的数字 UID/GID，授予 data、notes 读写权限，config、secrets 只读。不要放入真实秘密。
 
 管理者为新实例生成一次小写 UUIDv4，可用 `python -c "import uuid; print(uuid.uuid4())"`。首次启动前在宿主机创建以下单行 ASCII 文件，将所有 `<uuid>` 替换为该实例同一个值。标识都不随业务快照复制。即使引擎自动创建了缺失目录，应用也会因缺少标识拒绝启动。
 
@@ -104,9 +106,9 @@ python deploy/nas/tools/proxy_smoke.py --image investment-local:p4 --port 8768 -
 手工演练时，沿用四卷登记步骤，另设 `NAS_ORIGIN=https://investment.test:8768`、`NAS_HTTPS_PORT=8768` 及 `NAS_TLS_ROOT`。TLS 目录需要匹配主机名的 `fullchain.pem`、`privkey.pem`，应由宿主限制读取。应用与代理固定使用 UID/GID 65532。使用 Nginx 镜像中的固定代理配置，应用专用凭据卷仅挂载给应用。凭据卷单独保管，业务数据库备份不含管理员密码散列及会话。
 
 ```sh
-docker compose -f deploy/nas/compose.yaml -f deploy/nas/compose.proxy.yaml run --rm --pull never investment create
-docker compose -f deploy/nas/compose.yaml -f deploy/nas/compose.proxy.yaml run --rm --pull never investment auth-init
-docker compose -f deploy/nas/compose.yaml -f deploy/nas/compose.proxy.yaml up --pull never -d
+docker compose -f deploy/nas/test/compose.yaml -f deploy/nas/test/compose.proxy.yaml run --rm --pull never investment create
+docker compose -f deploy/nas/test/compose.yaml -f deploy/nas/test/compose.proxy.yaml run --rm --pull never investment auth-init
+docker compose -f deploy/nas/test/compose.yaml -f deploy/nas/test/compose.proxy.yaml up --pull never -d
 ```
 
 首次管理员密码由本地终端双次输入，至少 15 字符，无初始默认值。登录后点主页面侧栏的「NAS 会话」可注销本设备。会话闲置 30 分钟或登录满 12 小时失效，重启或恢复重绑撤销全部会话。需更换或找回密码时停止应用，使用相同 Compose 配置运行 `auth-reset`，再启动服务。管理员密码与令牌不写入真实 `.env`、命令参数或镜像。
@@ -140,8 +142,8 @@ python -m deploy.nas.tools.migration stage --bundle NEW_BUNDLE --output NEW_NAS_
 基础模板的首次登记和启动命令如下。
 
 ```sh
-docker compose -f deploy/nas/compose.yaml run --rm --pull never investment import-snapshot
-docker compose -f deploy/nas/compose.yaml up --pull never -d
+docker compose -f deploy/nas/test/compose.yaml run --rm --pull never investment import-snapshot
+docker compose -f deploy/nas/test/compose.yaml up --pull never -d
 ```
 
 基础模板下复制的日程配置保留，服务仍不领取计划槽位，不联网、不导入旧缓存。配合 P4 代理时沿用独立认证卷及其初始化步骤。Windows 的笔记依照原配置读取，NAS 使用 /notes。股息预测参数在当前股票及财年的预测卡片，用「导出参数」生成 JSON，再在新站点同一股票及财年下使用「导入参数」。文件只含该卡片本地参数，已有参数须确认覆盖，主题和页签继续按站点保存。

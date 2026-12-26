@@ -21,7 +21,8 @@ def run(image, *, p6=False):
         for name in ('release.py', 'ghcr.py', 'nas.py', 'release_state.py', 'maintenance_docker.py',
                      'synology.py', 'synology_docker.py'):
             shutil.copyfile(NAS / 'tools' / name, tools / name)
-        for name in ('compose.yaml', '.env.example'):
+        (tools.parent / 'test').mkdir()
+        for name in ('test/compose.yaml', '.env.example'):
             shutil.copyfile(NAS / name, tools.parent / name)
         source_tests = NAS.parents[1] / 'tests'
         names = ['conftest.py', 'test_nas_runtime.py', 'test_nas_auth.py']

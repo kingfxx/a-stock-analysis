@@ -408,7 +408,7 @@ def test_docker_import_restart_and_independent_backups(sample, tmp_path):
     migration.stage_snapshot(bundle, root, result['manifest_sha256'])
     nas_dir = Path(migration.__file__).resolve().parents[1]
     project = 'nas-p5-' + uuid4().hex[:10]
-    command = ['docker', 'compose', '-p', project, '-f', str(nas_dir / 'compose.yaml')]
+    command = ['docker', 'compose', '-p', project, '-f', str(nas_dir / 'test' / 'compose.yaml')]
     env = dict(os.environ, NAS_IMAGE=os.environ['NAS_MIGRATION_IMAGE'], NAS_ROOT=str(root),
                NAS_UID='65532', NAS_GID='65532', COMPOSE_DISABLE_ENV_FILE='1', COMPOSE_ANSI='never')
 

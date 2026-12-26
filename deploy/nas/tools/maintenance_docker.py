@@ -37,9 +37,9 @@ class Compose:
         if not endpoint.startswith(('npipe:', 'unix:')):
             raise ValueError('P7 工具需要本机 Docker socket')
         self.docker = ['docker', '--context', context]
-        self.templates = [NAS / 'compose.yaml']
+        self.templates = [NAS / 'test' / 'compose.yaml']
         if proxy:
-            self.templates.extend([NAS / 'compose.proxy.yaml', NAS / 'nginx.local.conf'])
+            self.templates.extend([NAS / 'test' / 'compose.proxy.yaml', NAS / 'test' / 'nginx.local.conf'])
         self.base = [*self.docker, 'compose', '-p', self.project]
         for path in self.templates:
             if path.suffix == '.yaml':

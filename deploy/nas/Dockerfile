@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 RUN --mount=type=bind,source=.,target=/context \
     test ! -e /context/AGENTS.md && test ! -e /context/data && test ! -e /context/.git \
     && test ! -e /context/stock_analysis/desktop \
-    && test ! -e /context/deploy/nas/compose.yaml && test -f /context/app.py
+    && test ! -e /context/deploy/nas/test/compose.yaml && test -f /context/app.py
 COPY stock_analysis/ stock_analysis/
 COPY web/ web/
 COPY app.py deploy/nas/tools/nas.py deploy/nas/tools/control_socket.py ./
