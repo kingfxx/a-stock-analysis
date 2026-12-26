@@ -91,5 +91,5 @@ collection/daily_process.py 登记三个独立任务及子进程生命周期，c
 
 domains/indices/calendar_refresh.py 负责交易日历增量检查窗口判断，复用指数新浪日历下载及市场日历发布，由统一管理中的 trading_calendar 日历日任务触发。
 
-指数分析的「主动 ETF 持仓追踪」由 http/routes/indices.py 传入采集名单，domains/etfs/holdings_reader.py 只读相邻清单、前交易日份额与本地收盘快照，按清单日从 industries/portfolio_lookup.py 读取申万行业路径。默认使用不晚于清单日的最近收盘价，盘前口径截至上一交易日；缺清单日涨跌幅留空，holdings.py 计算估算持仓及变化拆分。前端位于 web/features/indices/active-etfs.js 和同名样式表。
+指数分析的「主动 ETF 持仓追踪」由 http/routes/indices.py 传入采集名单，domains/etfs/holdings_reader.py 按交易日历只读所选日和前 1、10 或 30 个交易日的清单、前交易日份额与本地收盘快照，按清单日从 industries/portfolio_lookup.py 读取申万行业路径。默认使用不晚于清单日的最近收盘价，盘前口径截至上一交易日；缺清单日涨跌幅留空，holdings.py 计算估算持仓及变化拆分。全部持仓展开行点击趋势才调用 /api/indices/active-etfs/trend，通过交易日、证券及清单索引查询单股，复用 positions 汇总所选清单日截至近 30、60 或 90 个交易日的可估算持股。前端位于 web/features/indices/active-etfs.js 和同名样式表。
 domains/etfs/active_funds.py 维护主动 ETF 代码及简称，供采集名单和持仓穿透共用。基金规模与个股明细来自同一份本地快照。

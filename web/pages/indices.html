@@ -19,6 +19,11 @@ __RESEARCH_SIDEBAR__
 <div id="etf-summary"></div>
 <div class="etf-tools"><div id="etf-modes"><button aria-pressed="true">十大重仓股</button><button aria-pressed="false">十大增持股</button><button aria-pressed="false">全部持仓</button><button aria-pressed="false">ETF 详细</button></div>
 <input id="etf-search" type="search" aria-label="搜索全部持仓" placeholder="搜索股票名、代码或行业"></div>
+<div id="etf-window" hidden>
+  <div role="group" aria-label="持股方向"><button aria-pressed="true">增持</button><button aria-pressed="false">减持</button></div>
+  <div role="group" aria-label="交易日范围"><button aria-pressed="true" data-etf-days="1">近 1 日</button><button aria-pressed="false" data-etf-days="10">近 10 日</button><button aria-pressed="false" data-etf-days="30">近 30 日</button></div>
+  <span class="muted">按交易日计算</span>
+</div>
 <p id="etf-hint" class="muted"></p>
 <div class="etf-scroll" tabindex="0"><table id="etf-table"></table></div>
 <template id="etf-pager">
@@ -29,6 +34,20 @@ __RESEARCH_SIDEBAR__
 </div>
 </template>
 </div>
+<dialog id="etf-trend" aria-labelledby="etf-trend-title">
+<div class="etf-tools"><h2 id="etf-trend-title"></h2><form method="dialog"><button>关闭</button></form></div>
+<div class="etf-tools">
+  <strong>主动 ETF 合计持股（万股）</strong>
+  <div role="group" aria-label="持股趋势范围">
+    <button value="30" aria-pressed="true">近 30 个交易日</button>
+    <button value="60" aria-pressed="false">近 60 个交易日</button>
+    <button value="90" aria-pressed="false">近 90 个交易日</button>
+  </div>
+</div>
+<div id="etf-trend-status" role="status" class="muted"></div>
+<div id="etf-trend-chart" hidden></div>
+<p class="muted">红柱增加，绿柱减少，蓝柱持平或缺少前值。日变化按相邻交易日可估算持股总量之差计算，可能受基金覆盖变化影响。</p>
+</dialog>
 <dialog id="etf-dialog" aria-labelledby="etf-title">
 <div class="etf-tools"><h2 id="etf-title"></h2><form method="dialog"><button>关闭</button></form></div>
 <p id="etf-basis" class="muted"></p>

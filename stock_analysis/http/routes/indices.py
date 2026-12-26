@@ -1,6 +1,7 @@
 """Existing indices HTTP handlers; request contracts are unchanged."""
 from __future__ import annotations
 
+from datetime import date
 import sqlite3
 from threading import Thread
 from urllib.parse import parse_qs
@@ -29,12 +30,30 @@ class IndicesRoutes:
         return False
 
     def _get_indices_catalog(self, parsed):
+        if parsed.path == '/api/indices/active-etfs/trend':
+            try:
+                query = parse_qs(parsed.query, keep_blank_values=True)
+                day = date.fromisoformat(query.get('date', [''])[0]).isoformat()
+                code = query.get('code', [''])[0]
+                days = query.get('days', ['30'])[0]
+                if len(code) != 6 or not code.isascii() or not code.isdigit():
+                    raise ValueError('请输入六位股票代码')
+                if days not in ('30', '60', '90'):
+                    raise ValueError('仅支持 30、60 或 90 个交易日')
+                self._ai_reply(holdings_reader.trend(Database(app.settings.DATABASE_PATH),
+                                                      CODES, day, code, int(days)))
+            except (ValueError, OSError, StorageError, sqlite3.DatabaseError) as exc:
+                self._ai_reply({'error': str(exc)}, 400)
+            return True
         if parsed.path == '/api/indices/active-etfs':
             try:
                 query = parse_qs(parsed.query)
                 day = query.get('date', [None])[0]
                 pricing = query.get('pricing', ['latest'])[0]
-                self._ai_reply(holdings_reader.read(Database(app.settings.DATABASE_PATH), CODES, day, pricing))
+                days = query.get('days', ['1'])[0]
+                if days not in ('1', '10', '30'):
+                    raise ValueError('仅支持 1、10 或 30 个交易日')
+                self._ai_reply(holdings_reader.read(Database(app.settings.DATABASE_PATH), CODES, day, pricing, int(days)))
             except (ValueError, OSError, StorageError, sqlite3.DatabaseError) as exc:
                 self._ai_reply({'error': str(exc)}, 400)
             return True

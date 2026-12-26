@@ -8,7 +8,10 @@ const signed=(x,unit=1)=>x==null?'—':(x>0?'+':'')+number(x,unit);
 const percent=x=>x==null?'—':signed(x)+'%';
 let data, mode=0, page=1, pageSize=50;
 
-const dialog=el('dialog');
+const controls=el('window'), sorts=[];
+let days=1, direction=1;
+const period=()=>mode===1?days:1;
+const dialog=el('dialog'), trend=el('trend');
 dialog.addEventListener('click',event=>{
   if(event.target!==dialog) return;
   const {left,right,top,bottom}=dialog.getBoundingClientRect();
@@ -17,7 +20,7 @@ dialog.addEventListener('click',event=>{
   }
 });
 document.addEventListener('click',event=>{
-  if(dialog.contains(event.target)) return;
+  if(dialog.contains(event.target)||trend.contains(event.target)) return;
   const expanded=table.querySelector('button[aria-expanded="true"]');
   if(!expanded) return;
   const row=expanded.closest('tr'), detail=row.nextElementSibling;
@@ -48,7 +51,7 @@ async function load(day){
   el('data').hidden=true;
   el('status').textContent='正在读取本地清单…';
   try{
-    const response=await fetch('/api/indices/active-etfs?date='+encodeURIComponent(day)+'&pricing='+pricing.value);
+    const response=await fetch('/api/indices/active-etfs?date='+encodeURIComponent(day)+'&pricing='+pricing.value+'&days='+period());
     const d=await response.json();
     if(!response.ok) throw Error(d.error);
     if(!d.dates.length){
@@ -66,7 +69,7 @@ async function load(day){
       ['已估算市值（亿元）',d.rows.some(r=>r.value!=null)?number(total,1e8):'—'],
       ['可估算股票',d.rows.length+' 只'],['清单',d.pcf+'/'+d.count],
       ['份额',d.shares+'/'+d.count],['参考价覆盖',d.priced+'/'+d.securities],
-      ['相邻日可比 ETF',d.paired+'/'+d.count]]){
+      [d.days===1?'相邻日可比 ETF':'区间可比 ETF',d.paired+'/'+d.count]]){
       const item=document.createElement('div'), strong=document.createElement('strong');
       strong.textContent=value;
       item.append(label,strong);
@@ -80,9 +83,53 @@ async function load(day){
 }
 pricing.onchange=date.onchange=()=>load(date.value);
 Array.from(modes).forEach((button,i)=>button.onclick=()=>{
-  mode=i; search.value=''; page=1; render();
+  mode=i; search.value=''; refreshMode();
 });
-search.oninput=()=>{if(mode!==3) mode=2; page=1; render();};
+search.oninput=()=>{if(mode!==3) mode=2; refreshMode();};
+function refreshMode(){
+  page=1;
+  if(data.days!==period()) load(date.value);
+  else render();
+}
+controls.querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{
+  if(button.dataset.etfDays) days=Number(button.dataset.etfDays);
+  else direction=i===0?1:-1;
+  modes[1].textContent=direction===1?'十大增持股':'十大减持股';
+  for(const sibling of button.parentElement.children) sibling.setAttribute('aria-pressed',sibling===button);
+  sorts[1]=null;
+  refreshMode();
+});
+
+const collator=new Intl.Collator('zh-CN',{numeric:true});
+function sortable(rows,labels,fields,defaultColumn,defaultOrder=-1){
+  const {column,order}=sorts[mode]||{column:defaultColumn,order:defaultOrder};
+  const head=table.createTHead().insertRow();
+  labels.forEach((label,index)=>{
+    const th=document.createElement('th'), button=document.createElement('button');
+    th.setAttribute('aria-sort',index!==column?'none':order===1?'ascending':'descending');
+    button.textContent=label;
+    button.onclick=()=>{
+      sorts[mode]={column:index,order:index===column?-order:[0,1,8].includes(index)?1:-1};
+      page=1;
+      render();
+      table.tHead.rows[0].cells[index].firstChild.focus();
+    };
+    th.append(button);
+    head.append(th);
+  });
+  return rows.map((row,i)=>({...row,rank:i+1})).sort((a,b)=>{
+    for(const key of fields[column]){
+      const x=a[key],y=b[key];
+      if(x==null||y==null){
+        if(x==null&&y==null) continue;
+        return x==null?1:-1;
+      }
+      const diff=typeof x==='string'?collator.compare(x,y):x-y;
+      if(diff) return order*diff;
+    }
+    return a.rank-b.rank;
+  });
+}
 const pagers=['before','after'].map(position=>{
   const bar=el('pager').content.firstElementChild.cloneNode(true);
   table.parentElement[position](bar);
@@ -115,7 +162,76 @@ function stockValue(row,q){
 function weight(value,assets){
   return value==null||!assets?'—':number(value/assets*100)+'%';
 }
+function openTrend(stock){
+  const chart=el('trend-chart'), status=el('trend-status');
+  const buttons=trend.querySelectorAll('button[value]');
+  const day=data.day, earliest=data.dates.at(-1);
+  let points=[], request;
+  el('trend-title').textContent=stock.name+' · '+stock.code+' 持仓趋势';
+  chart.hidden=true;
+  trend.showModal();
+  trend.onclose=()=>request?.abort();
+  trend.onclick=event=>{
+    if(event.target!==trend) return;
+    const box=trend.getBoundingClientRect();
+    if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom) trend.close();
+  };
+  buttons.forEach(button=>button.onclick=()=>draw(Number(button.value)));
+  async function draw(days){
+    buttons.forEach(button=>button.setAttribute('aria-pressed',Number(button.value)===days));
+    request?.abort();
+    request=new AbortController();
+    const {signal}=request;
+    chart.hidden=true;
+    status.textContent='正在读取持仓趋势…';
+    try{
+      if(!points.length || (days>points.length && points[0].day>earliest)){
+        const params=new URLSearchParams({code:stock.code,date:day,days});
+        const response=await fetch('/api/indices/active-etfs/trend?'+params,{signal});
+        const result=await response.json();
+        if(signal.aborted) return;
+        if(!response.ok) throw Error(result.error);
+        points=result.points;
+      }
+      const range=points.slice(-days);
+      const count=range.filter(p=>p.quantity!=null).length;
+      status.textContent='截至 '+day+' · 近 '+days+' 个交易日 · '+count+' 日有可估算持股';
+      if(!count) return;
+      const visible=range.slice(range.findIndex(p=>p.quantity!=null));
+      chart.hidden=false;
+      const ticks=visible.filter((_,i)=>i%Math.ceil(visible.length/(chart.clientWidth<600?2:6))===0);
+      await ResearchTheme.plot(chart,[{
+        x:visible.map(p=>p.day),y:visible.map(p=>p.quantity==null?null:p.quantity/1e4),
+        type:'bar',name:'合计持股',width:Math.min(0.7,48*visible.length/chart.clientWidth),
+        marker:{color:visible.map(p=>p.change>0?'#ff897d':p.change<0?'#49cda5':'#68d6e6')},
+        customdata:visible.map(p=>p.change==null?'—':signed(p.change,1e4)+' 万股'),
+        hovertemplate:'合计持股：%{y:.2f} 万股<br>较上一交易日：%{customdata}<extra></extra>'
+      }],{
+        autosize:true,margin:{l:66,r:28,t:18,b:44},hovermode:'x unified',
+        xaxis:{type:'category',tickmode:'array',tickvals:ticks.map(p=>p.day),
+          fixedrange:true},
+        yaxis:{rangemode:'tozero',tickformat:'.2f',automargin:true,fixedrange:true},
+        paper_bgcolor:'rgba(0,0,0,0)',plot_bgcolor:'rgba(0,0,0,0)',font:{color:'#edf4f4'}
+      },{responsive:true,displayModeBar:false},new Map([['#68d6e6','#08728b'],['#ff897d','#c54432'],['#49cda5','#008267']]));
+    }catch(error){
+      if(!signal.aborted){
+        chart.hidden=true;
+        status.textContent='趋势加载失败，请点击时间范围重试。'+error.message;
+      }
+    }
+  }
+  draw(30);
+}
+
 function showFunds(cell,row){
+  if(mode===2){
+    const button=document.createElement('button');
+    button.className='etf-trend-open';
+    button.textContent='趋势';
+    button.setAttribute('aria-haspopup','dialog');
+    button.onclick=()=>openTrend(row);
+    cell.prepend(button);
+  }
   const list=document.createElement('div');
   list.className='fund-list';
   const entries=[...row.funds];
@@ -166,31 +282,32 @@ function renderFunds(query){
     .filter(([code,f])=>(f.name+' '+code).toUpperCase().includes(query))
     .sort(([a,x],[b,y])=>(y.assets??-1)-(x.assets??-1)||a.localeCompare(b));
   el('hint').textContent=entries.length?
-    (query?'匹配 ':'共 ')+entries.length+' 只 · 按基金规模排序 · 点击任意一行查看持仓':
+    (query?'匹配 ':'共 ')+entries.length+' 只 · 排名按基金规模 · 点击任意一行查看持仓':
     (query?'没有匹配的 ETF，请更换关键词。':'当日暂无可用基金清单。');
   if(!entries.length) return;
-  const head=table.createTHead().insertRow();
-  for(const name of ['排名','主动 ETF','规模（亿元）','估算股票市值（亿元）','可估算持股','数量未知','份额（亿份）','单位净值']){
-    const th=document.createElement('th');
-    th.textContent=name;
-    head.append(th);
-  }
+  const maxAssets=entries[0][1].assets||1;
+  const funds=entries.map(([code,fund])=>{
+    const {rows,total}=fundPortfolio(code);
+    return {...fund,code,total,estimated:fund.shares==null?null:rows.length,missing:fund.unknown.length};
+  });
+  const sorted=sortable(funds,['排名','主动 ETF','规模（亿元）','估算股票市值（亿元）','可估算持股','数量未知','份额（亿份）','单位净值'],
+    [['rank'],['name','code'],['assets'],['total'],['estimated'],['missing'],['shares'],['nav']],2);
   const body=table.createTBody();
-  entries.forEach(([code,fund],i)=>{
+  sorted.forEach(fund=>{
+    const {code,total}=fund;
     const tr=body.insertRow(), button=document.createElement('button');
-    tr.insertCell().textContent=String(i+1).padStart(2,'0');
+    tr.insertCell().textContent=String(fund.rank).padStart(2,'0');
     button.textContent=fund.name;
     button.setAttribute('aria-haspopup','dialog');
     const id=document.createElement('small');
     id.textContent=code;
     button.append(id);
     tr.insertCell().append(button);
-    const {rows,total}=fundPortfolio(code);
     const assets=tr.insertCell();
     assets.textContent=number(fund.assets,1e8);
     assets.className='etf-metric';
-    assets.style.setProperty('--width',100*fund.assets/(entries[0][1].assets||1)+'%');
-    for(const value of [number(total,1e8),fund.shares==null?'—':rows.length,fund.unknown.length,
+    assets.style.setProperty('--width',100*fund.assets/maxAssets+'%');
+    for(const value of [number(total,1e8),fund.estimated??'—',fund.unknown.length,
                         number(fund.shares,1e8),fund.nav==null?'—':fund.nav.toFixed(4)]){
       tr.insertCell().textContent=value;
     }
@@ -246,30 +363,34 @@ function render(){
   search.placeholder=mode===3?'搜索 ETF 名称或代码':'搜索股票名、代码或行业';
   search.setAttribute('aria-label',search.placeholder);
   table.classList.toggle('etf-directory',mode===3);
+  controls.hidden=!gain;
   if(mode===3) return renderFunds(query);
   let rows=data.rows;
-  if(gain) rows=rows.filter(r=>r.delta>0).sort((a,b)=>b.delta-a.delta);
+  if(gain) rows=rows.filter(r=>direction*r.delta>0).sort((a,b)=>direction*(b.delta-a.delta));
   else if(mode===0) rows=rows.filter(r=>r.value!=null);
   else rows=rows.filter(r=>[r.name,r.code,...(r.industry_path||[])].join(' ').toUpperCase().includes(query));
+  if(mode!==2) rows=rows.slice(0,10);
   const waiting=!data.paired;
+  const action=direction===1?'增持':'减持';
+  const range=gain&&data.baseline?data.baseline+' → '+data.day+' · ':'';
   const hint=el('hint');
-  hint.textContent=gain && waiting?'暂无相邻交易日清单与份额均齐备的基金。':
-    !rows.length?(query?'没有匹配的股票，请更换关键词。':gain?'暂无可比净增持。':'尚无可排名数据，请检查份额和行情覆盖。'):
-    (mode===2?'共 '+rows.length+' 只':gain?'按净增股数排序':'按估算市值排序')+' · 点击股票查看基金明细 · * 部分数量未知'+
-    (waiting?' · 相邻日数据不足，持股变化暂缺':' · 变化仅汇总两日均有正股数的 ETF');
+  hint.textContent=range+(gain && waiting?(data.baseline?'区间两端暂无清单与份额均齐备的 ETF。':'本地交易日历不足。'):
+    !rows.length?(query?'没有匹配的股票，请更换关键词。':gain?'暂无可比净'+action+'。':'尚无可排名数据，请检查份额和行情覆盖。'):
+    (mode===2?'共 '+rows.length+' 只':gain?'按净'+action+'股数入榜':'按估算市值入榜')+' · 点击股票查看基金明细 · * 部分数量未知'+
+    (waiting?' · 相邻日数据不足，持股变化暂缺':' · 变化仅汇总两日均有正股数的 ETF'));
   table.replaceChildren();
   const start=mode===2?(page-1)*pageSize:0;
   pagers.forEach(update=>update(rows.length,start));
   if(!rows.length) return;
-  const head=table.createTHead().insertRow();
   const columns=['排名','股票','市值（亿元）','持股（万股）','净变化（万股）','变化率','当日涨跌','可比 / 持有','申万二级'];
-  for(const label of columns){
-    const th=document.createElement('th'); th.textContent=label; head.append(th);
-  }
+  const maxMetric=gain?rows[0].delta:rows[0].value||1;
+  const sorted=sortable(rows.map(r=>({...r,paired:Object.keys(r.changes).length,held:r.funds.length})),columns,
+    [['rank'],['name','code'],['value'],['quantity'],['delta'],['rate'],['change'],['paired','held'],['industry']],
+    gain?4:2,gain?-direction:-1);
   const body=table.createTBody();
-  rows.slice(start,mode===2?start+pageSize:10).forEach((r,i)=>{
+  sorted.slice(start,start+pageSize).forEach(r=>{
     const tr=body.insertRow(), btn=document.createElement('button');
-    tr.insertCell().textContent=String(start+i+1).padStart(2,'0');
+    tr.insertCell().textContent=String(r.rank).padStart(2,'0');
     btn.textContent=r.name+(r.partial?' *':'');
     const code=document.createElement('small'); code.textContent=r.code;
     btn.append(code);
@@ -283,13 +404,13 @@ function render(){
     delta.className=r.delta>0?'etf-up':r.delta<0?'etf-down':'';
     const metric=gain?delta:value;
     metric.classList.add('etf-metric');
-    metric.style.setProperty('--width',100*(gain?r.delta/rows[0].delta:r.value/(rows[0].value||1))+'%');
+    metric.style.setProperty('--width',100*(gain?r.delta:r.value)/maxMetric+'%');
     for(const [index,x] of [r.rate,r.change].entries()){
       const cell=tr.insertCell();
       cell.textContent=index===1 && x==null?'':percent(x);
       cell.className=x>0?'etf-up':x<0?'etf-down':'';
     }
-    tr.insertCell().textContent=Object.keys(r.changes).length+' / '+r.funds.length;
+    tr.insertCell().textContent=r.paired+' / '+r.held;
     appendIndustry(tr,r);
     const detail=body.insertRow(); detail.hidden=true;
     const cell=detail.insertCell(); cell.colSpan=columns.length;

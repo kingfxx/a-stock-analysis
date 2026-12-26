@@ -42,3 +42,11 @@ ETF 详细作为第四个视图，由 active-etfs.js 汇总同一响应并复用
 
 ## 周频快照和参考价
 核对采集管理 → 日程领取 → daily_process → daily_worker.work → collect_day 及 ETF 读取路径。采集管理校验三项运行日模式和记录计划时点，worker 按时点选日、不推进连续水位，复用已有归档和季度判断。维护页分开选择手动和定时模式。申万按有效日期批量读取，ETF reader 选择不晚于清单日的参考快照，路由接收参考口径，指数页呈现日期、滞后、行业路径。无新表或调度。隔离验证回退／跳过／无补缺、历史价格、同日涨跌及行业；宿主机重启后核对页面、只更新 daily_snapshot 原规则并比对全部其他日程。
+
+## 2026-12-26 追踪表格交互
+复核 indices 路由 → holdings_reader → holdings.rankings。路由校验交易日数，reader 按本地日历取端点，复用原计算。indices.html 和 active-etfs.js/css 管理切换和各表排序，无新增采集、缓存或常驻状态。验证隔离日历、翻页排序、双主题和宿主机接口。
+
+## 2026-12-26 全部持仓单股趋势
+已复核 indices 路由、holdings_reader、holdings.positions、066 索引和 active-etfs 展开路径。独立只读 GET 在 indices 校验，reader 按交易日窗口、证券和名单筛选最新修订，复用 positions。页面用现有主题图表，点击才加载，弹窗内复用已读范围。无新增服务或采集。验证修订、缺口、索引、首屏请求、窗口切换和双主题。
+
+复核 trend 和 openTrend 后改用柱状图，reader 多取一个基准日计算每日总量差。验证窗口首日、断档、正负提示和双主题。

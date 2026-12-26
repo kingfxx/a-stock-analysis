@@ -3,7 +3,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
-from stock_analysis.domains.etfs.holdings_reader import read
+from stock_analysis.domains.etfs.holdings_reader import read, trend
 
 
 def test_adjacent_baskets_and_revisions():
@@ -38,6 +38,16 @@ def test_adjacent_baskets_and_revisions():
         conn.execute("""INSERT INTO etf_pcf_components VALUES
             (?,1,'101','600519','茅台',0,?,'1',NULL,NULL,NULL,NULL)""", (idx, qty))
     conn.execute("UPDATE etf_pcf_snapshots SET nav='1.25' WHERE id=3")
+    def series(days):
+        points = trend(db, ['158900'], '05', '600519', days)['points']
+        return [point['quantity'] for point in points]
+
+    assert series(30) == [None, 20, 36]
+    assert series(1) == [36]
+    assert trend(db, ['158900'], '05', '600519', 1)['points'][0]['change'] == 16
+    conn.execute("UPDATE etf_pcf_components SET substitution_flag='2' WHERE snapshot_id=3")
+    assert series(60) == [None, 20, None]
+    conn.execute("UPDATE etf_pcf_components SET substitution_flag='1' WHERE snapshot_id=3")
     latest = read(db, ['158900'])
     assert latest['price_day']=='05' and latest['rows'][0]['value']==396
     assert latest['rows'][0]['industry_path']==('食品','白酒','酿酒')
@@ -50,6 +60,22 @@ def test_adjacent_baskets_and_revisions():
     assert (row['quantity'], row['value'], row['change']) == (36, 360, 10)
     assert (row['delta'], row['flow'], row['allocation'], row['rate']) == (16, 4, 12, 80)
     assert read(db, ['158900'], '02')['rows'][0]['delta'] is None
+    assert read(db, ['158900'], days=10)['paired'] == 0
+    with conn:
+        conn.execute("SAVEPOINT window")
+        for days in (10, 30):
+            conn.executemany("INSERT INTO market_trading_calendar VALUES (?)",
+                             [(f'03.{i:02}',) for i in range(1 if days == 10 else 10, days)])
+            conn.execute("UPDATE etf_pcf_snapshots SET previous_date=? WHERE trade_date='05'",
+                         (f'03.{days-1:02}',))
+            conn.execute("UPDATE etf_daily_shares SET trade_date=? WHERE trade_date!='01'",
+                         (f'03.{days-1:02}',))
+            conn.execute("UPDATE etf_pcf_components SET quantity=1 WHERE snapshot_id=3")
+            window = read(db, ['158900'], days=days)
+            assert trend(db, ['158900'], '05', '600519', days)['points'][-1]['change'] is None
+            assert window['baseline'] == '02' and window['rows'][0]['delta'] == -14
+            assert read(db, ['158900'])['paired'] == 0
+        conn.execute("ROLLBACK TO window")
     partial = read(db, ['158900','158901'])
     assert partial['paired'] == 1 and partial['rows'][0]['delta'] == 16
     conn.execute("UPDATE etf_pcf_components SET quantity=0,substitution_flag='2' WHERE snapshot_id=1")
@@ -60,7 +86,9 @@ def test_adjacent_baskets_and_revisions():
     conn.execute("DELETE FROM market_trade_snapshot WHERE trade_date='05'")
     conn.execute("INSERT INTO market_trading_calendar VALUES ('04')")
     conn.execute("UPDATE etf_pcf_snapshots SET previous_date='04' WHERE trade_date='05'")
+    assert series(90)[-1] is None
     conn.execute("UPDATE etf_daily_shares SET trade_date='04' WHERE trade_date='02'")
+    assert series(90) == [None, None, None, 36]
     weekly = read(db, ['158900'])
     assert weekly['price_day']=='02' and weekly['lag']==2
     assert weekly['rows'][0]['change'] is None and weekly['rows'][0]['price']==10
