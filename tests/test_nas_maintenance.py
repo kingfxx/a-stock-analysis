@@ -35,6 +35,7 @@ def images(tmp_path_factory):
         'deploy/nas/tools/migration.py': 'migration.py',
         'stock_analysis/container_control.py': 'stock_analysis/container_control.py',
         'stock_analysis/runtime.py': 'stock_analysis/runtime.py',
+        'stock_analysis/infrastructure/startup_timing.py': 'stock_analysis/infrastructure/startup_timing.py',
         'stock_analysis/infrastructure/storage.py': 'stock_analysis/infrastructure/storage.py',
         'stock_analysis/maintenance/nas_upgrade.py': 'stock_analysis/maintenance/nas_upgrade.py',
         'stock_analysis/maintenance/runtime_activity.py': 'stock_analysis/maintenance/runtime_activity.py',

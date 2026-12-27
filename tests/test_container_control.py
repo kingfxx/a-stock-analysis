@@ -139,7 +139,7 @@ def test_worker_and_backup_locks_and_cancel(tmp_path):
 
 
 @pytest.mark.parametrize('stop_when', ['startup', 'restore', 'rebound'])
-def test_startup_restore_and_rebind(tmp_path, monkeypatch, stop_when):
+def test_startup_restore_and_rebind(tmp_path, monkeypatch, stop_when, capsys):
     policy = RuntimeSettings('nas', False, False, False, False)
     monkeypatch.setattr(application, 'runtime_settings', lambda: policy)
     monkeypatch.setattr(application, 'LOCAL_SESSION_TOKEN', 'previous')
@@ -197,7 +197,35 @@ def test_startup_restore_and_rebind(tmp_path, monkeypatch, stop_when):
                        clear_state=application._clear_runtime_services, control=control, policy=policy,
                        nas_check=lambda path: db.validate_existing())
     assert seen == closed and len(seen) == (2 if stop_when == 'rebound' else 1)
+    logs = capsys.readouterr().out
+    assert logs.count('初始化结束') == len(seen)
+    assert logs.count('个股搜索索引准备') == len(seen)
+    assert '等待个股工作锁' in logs
     with instance_lock(db.path):
         assert db.check()['instruments'] == int(stop_when == 'startup')
     if stop_when != 'startup':
         assert not application._PORTFOLIO_SERVICES and application.LOCAL_SESSION_TOKEN != 'previous'
+
+
+def test_startup_timings_are_scoped_and_separate_database_checks(tmp_path, capsys):
+    from stock_analysis.infrastructure.startup_timing import startup_timing, checkpoint
+    db = Database(tmp_path / 'startup.sqlite3')
+    with startup_timing(True):
+        db.initialize()
+        db.check()
+    logs = capsys.readouterr().out
+    labels = ['初始化 foreign_key_check', '个股搜索索引准备', 'SQLite integrity_check',
+              '完整性校验 foreign_key_check', '复权价格版本及覆盖检查', '财务 JSON 校验',
+              '指数行情存储校验', '初始化结束']
+    positions = [logs.index(label) for label in labels]
+    assert positions == sorted(positions)
+    assert '[NAS启动] +' in logs and '累计' in logs and str(tmp_path) not in logs
+    with startup_timing(False):
+        db.check()
+    assert not capsys.readouterr().out
+    with pytest.raises(ValueError):
+        with startup_timing(True):
+            raise ValueError('original')
+    checkpoint('outside')
+    output = capsys.readouterr().out
+    assert '初始化中断' in output and 'outside' not in output

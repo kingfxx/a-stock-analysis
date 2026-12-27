@@ -2,6 +2,8 @@
 import json
 from contextlib import ExitStack
 
+from stock_analysis.infrastructure.startup_timing import checkpoint, startup_timing
+
 from stock_analysis.infrastructure.storage import Database, instance_lock
 from stock_analysis.maintenance.database_restore import RestoreManager, RequestGate
 from stock_analysis.collection.collection_management import Scheduler
@@ -71,26 +73,32 @@ def run_server(port, open_browser, *, database_path, handler, server_factory,
 def _serve_instance(server, db, reloaded, initialize, management_factory, idle_cleanup,
                     cleanup, control, activity_check, open_browser, open_url, port, policy):
     """Keep cleanup registered before each resource's initialization can fail."""
-    with process_lock(db.path, 'stock-workers'):
-        initialize(db, skip_legacy=reloaded or not policy.legacy_import)
-    if policy.isolated and control and control.terminating:
-        return
-    server.source_archive = SourceArchiveService(db, server.request_gate)
-    management = management_factory(db)
-    if policy.isolated and control:
-        cleanup.callback(_close_resource, control, control.drain)
-    if policy.schedules:
-        _start_scheduler(server, management, idle_cleanup, cleanup, control)
-    else:
-        management.recover()
-        server.source_archive.recover()
-        cleanup.callback(_close_resource, control, server.source_archive.close)
-    print(f'NAS 隔离验证：{port}' if policy.isolated else f'季度分析页面：http://127.0.0.1:{port}/', flush=True)
-    if control:
-        control.bind(server, activity_check)
-        cleanup.callback(lambda: control.detach(bool(server.restore_manager.pending)))
-    if open_browser and not reloaded:
-        open_url(f'http://127.0.0.1:{port}/')
+    with startup_timing(policy.isolated):
+        with process_lock(db.path, 'stock-workers'):
+            checkpoint('等待个股工作锁')
+            initialize(db, skip_legacy=reloaded or not policy.legacy_import)
+        if policy.isolated and control and control.terminating:
+            return
+        checkpoint('初始化收尾及释放工作锁')
+        server.source_archive = SourceArchiveService(db, server.request_gate)
+        management = management_factory(db)
+        checkpoint('来源归档和采集管理服务创建')
+        if policy.isolated and control:
+            cleanup.callback(_close_resource, control, control.drain)
+        if policy.schedules:
+            _start_scheduler(server, management, idle_cleanup, cleanup, control)
+        else:
+            management.recover()
+            checkpoint('采集管理恢复')
+            server.source_archive.recover()
+            checkpoint('来源归档恢复')
+            cleanup.callback(_close_resource, control, server.source_archive.close)
+        print(f'NAS 隔离验证：{port}' if policy.isolated else f'季度分析页面：http://127.0.0.1:{port}/', flush=True)
+        if control:
+            control.bind(server, activity_check)
+            cleanup.callback(lambda: control.detach(bool(server.restore_manager.pending)))
+        if open_browser and not reloaded:
+            open_url(f'http://127.0.0.1:{port}/')
     server.serve_forever()
 
 

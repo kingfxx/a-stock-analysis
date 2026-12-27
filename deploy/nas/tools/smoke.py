@@ -228,6 +228,10 @@ def exercise(root, image):
             if host['RestartPolicy']['Name'] != 'unless-stopped':
                 raise RuntimeError('Unexpected restart policy')
             wait_ready()
+            startup = compose('logs', 'investment')
+            for label in ('[NAS启动]', 'SQLite integrity_check', '个股采集恢复', '初始化结束'):
+                if label not in startup:
+                    raise RuntimeError(f'缺少 NAS 启动耗时日志：{label}')
             control('live')
             assert json.loads(control('activity'))['status'] == 'idle'
             compose('exec', '-T', 'investment', 'python', '-c', PROBE)

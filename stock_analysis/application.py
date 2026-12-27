@@ -6,6 +6,7 @@ import secrets
 from functools import partial
 from pathlib import Path
 from stock_analysis.infrastructure.storage import Database, StorageError
+from stock_analysis.infrastructure.startup_timing import checkpoint
 from stock_analysis.domains.industries.industry_service import IndustryService
 from stock_analysis.domains.indices.index_collection import recover_operations
 from stock_analysis.maintenance.stock_cleanup import StockCleanupService
@@ -134,18 +135,30 @@ def analysis_history(*, business=False):
 
 
 def _initialize_runtime(db, skip_legacy=False):
-    runtime=db.initialize();StockCleanupService(db).recover();db.check();db.automatic_backup()
+    runtime = db.initialize()
+    StockCleanupService(db).recover()
+    checkpoint('清理任务恢复')
+    db.check()
+    checkpoint('数据库检查收尾')
+    db.automatic_backup()
+    checkpoint('自动备份检查及到期执行')
     from stock_analysis.domains.stocks.collection_operations import StockCollections
     StockCollections(db, data).recover_workers()
+    checkpoint('个股采集恢复')
     recover_operations(db)
+    checkpoint('指数采集恢复')
     recovered=db.recover_interrupted_runs()
+    checkpoint('同步任务恢复')
     industry_recovered=IndustryService(db).recover_interrupted_runs()
+    checkpoint('行业任务恢复')
     if runtime_settings().models:
         ai_recovered = ai_service().repository.recover()
     else:
         from stock_analysis.domains.research.assessment.analysis_repository import AnalysisRepository
         ai_recovered = AnalysisRepository(db, output_version=OUTPUT_VERSION).recover()
+    checkpoint('分析任务恢复')
     chips,_=data.services(initialized=True)
+    checkpoint('数据服务初始化')
     # After restoring, do not silently import newer external cache files into the snapshot.
     if not skip_legacy:
         for section in ('financing','shareholders'):

@@ -7,6 +7,7 @@ and validation happen before complete_sync's short atomic write transaction.
 from __future__ import annotations
 
 from stock_analysis.paths import PROJECT_ROOT
+from stock_analysis.infrastructure.startup_timing import checkpoint
 import argparse
 import hashlib
 import json
@@ -260,6 +261,7 @@ class Database:
             else:
                 applied = 0
             migrations = list(_migration_files())
+            checkpoint('数据库打开及迁移历史核对')
             if applied and applied < len(migrations):
                 backup = self.backup(self.path.parent / "backups" /
                                      f"pre-migration-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.sqlite3")
@@ -300,7 +302,10 @@ class Database:
                     conn.execute("INSERT INTO schema_migrations VALUES (?, ?, ?, ?)",
                                  (version, name, checksum, utc_now()))
                     conn.execute(f"PRAGMA user_version={version}")
-                if conn.execute("PRAGMA foreign_key_check").fetchone():
+                checkpoint('日志模式及迁移事务准备和执行')
+                violation = conn.execute("PRAGMA foreign_key_check").fetchone()
+                checkpoint('初始化 foreign_key_check')
+                if violation:
                     raise StorageError("Migration left invalid foreign keys")
                 conn.execute(f"PRAGMA application_id={APPLICATION_ID}")
                 conn.commit()
@@ -313,7 +318,9 @@ class Database:
         finally:
             conn.close()
         from stock_analysis.domains.stocks.stock_search import prepare_search
+        checkpoint('提交及复核数据库结构')
         prepare_search(self)
+        checkpoint('个股搜索索引准备')
         return runtime
 
     def pending_search_keys(self, limit):
@@ -657,8 +664,11 @@ class Database:
         try:
             conn.execute("BEGIN")
             schema_count = self._validate_schema(conn, current=current)
+            checkpoint('只读检查连接及迁移历史核对')
             integrity = [row[0] for row in conn.execute("PRAGMA integrity_check")]
+            checkpoint('SQLite integrity_check')
             foreign_keys = conn.execute("PRAGMA foreign_key_check").fetchall()
+            checkpoint('完整性校验 foreign_key_check')
             if integrity != ["ok"] or foreign_keys:
                 raise StorageError(f"Database integrity failed: {integrity}; foreign keys: {len(foreign_keys)}")
             invalid_runs = conn.execute(
@@ -668,6 +678,7 @@ class Database:
                 "r.status NOT IN ('success','no_data') OR "
                 "(s.data_status='data' AND r.status<>'success') OR "
                 "(s.data_status='no_data' AND r.status<>'no_data')").fetchone()[0]
+            checkpoint('同步状态关联检查')
             invalid_versions = conn.execute(
                 "SELECT count(*) FROM adjusted_price_versions v WHERE v.status='complete' AND "
                 "(v.row_count <> (SELECT count(*) FROM adjusted_daily_prices p WHERE p.version_id=v.id) "
@@ -679,6 +690,7 @@ class Database:
                 "WHERE v.status<>'complete' OR s.coverage_start IS NULL OR s.coverage_end IS NULL "
                 "OR v.coverage_start<>s.coverage_start OR v.coverage_end<>s.coverage_end "
                 "OR r.status<>'success'").fetchone()[0]
+            checkpoint('复权价格版本及覆盖检查')
             invalid_provenance = 0
             for table, dataset in (("financing_daily", "financing"),
                                    ("shareholder_observations", "shareholders"),
@@ -690,6 +702,7 @@ class Database:
                     + ("OR r.status<>'success' OR r.adjustment<>'raw'" if table != "adjusted_price_versions"
                        else "OR r.adjustment<>f.adjustment"),
                     (dataset,)).fetchone()[0]
+                checkpoint(f'来源检查 {table}')
             if schema_count >= 3:
                 p4_rules = (
                     ("financial_reports", "r.dataset<>'financial:'||f.report_type OR r.source<>f.source"),
@@ -706,12 +719,14 @@ class Database:
                         + ("r.status NOT IN ('success','no_data')" if table == "legacy_imports"
                            else "r.status<>'success'")
                     ).fetchone()[0]
+                    checkpoint(f'来源检查 {table}')
                 invalid_provenance += conn.execute(
                     "SELECT count(*) FROM report_overrides f LEFT JOIN sync_runs r ON r.id=f.run_id "
                     "WHERE (f.origin='manual' AND f.run_id IS NOT NULL) "
                     "OR (f.origin='legacy' AND (r.id IS NULL OR r.instrument_id<>f.instrument_id "
                     "OR r.dataset<>'report_overrides' OR r.status<>'success'))"
                 ).fetchone()[0]
+                checkpoint('财报修订来源检查')
             if schema_count >= 34:
                 invalid_provenance += conn.execute(
                     "SELECT count(*) FROM business_segment_versions v JOIN sync_runs r ON r.id=v.run_id "
@@ -727,23 +742,27 @@ class Database:
                     "OR s.source_system<>CASE v.source WHEN 'stockanalysis:hk-segment-revenue' "
                     "THEN 'stockanalysis' ELSE 'eastmoney' END OR s.dataset<>'stock.business_segments'"
                 ).fetchone()[0]
+                checkpoint('业务分部版本及来源检查')
             if invalid_runs or invalid_versions or invalid_active or invalid_provenance:
                 raise StorageError("Successful synchronization/price version relationships are inconsistent")
             if schema_count >= 4:
                 from stock_analysis.domains.stocks.financing_storage import check_retained_fields
                 try:
                     check_retained_fields(conn)
+                    checkpoint('融资字段校验')
                 except ValueError as exc:
                     raise StorageError(str(exc)) from exc
             if schema_count >= 35:
                 try:
                     check_financial_json(conn)
+                    checkpoint('财务 JSON 校验')
                 except ValueError as exc:
                     raise StorageError(str(exc)) from exc
             if schema_count >= 38:
                 from stock_analysis.domains.indices.index_price_codec import check_storage
                 try:
                     check_storage(conn)
+                    checkpoint('指数行情存储校验')
                 except ValueError as exc:
                     raise StorageError(str(exc)) from exc
             result = {"path": str(self.path), "sqlite_version": sqlite3.sqlite_version,
@@ -776,7 +795,9 @@ class Database:
             target.execute("PRAGMA journal_mode=DELETE")
             target.close()
             target = None
+            checkpoint('SQLite 备份复制完成，开始副本校验')
             Database(temporary, journal_mode="delete").check(current=False)
+            checkpoint('备份副本校验结束')
             # Avoid overwriting a backup created concurrently by another process.
             if os.name == "nt":
                 # Windows rename fails if the destination exists, unlike POSIX.

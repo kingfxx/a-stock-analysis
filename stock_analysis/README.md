@@ -7,6 +7,7 @@
 | `paths.py` | 稳定的项目、数据与前端根路径 |
 | `infrastructure/runtime_settings.py` | 桌面默认模式与 NAS 隔离策略。镜像入口和挂载校验见 [NAS 演练说明](../deploy/nas/README.md)，不改变 AppSettings 的路径字段 |
 | `runtime.py` | HTTP 服务、唯一调度器、退出与恢复重载生命周期 |
+| `infrastructure/startup_timing.py` | NAS 初始化线程的分段计时，进入服务循环前结束。日志查看方式见 [更新说明](../deploy/nas/UPDATE.md)。 |
 | `runtime_control.py` | 可选桌面生命周期控制：事件循环就绪、恢复换绑、关闭准入后检查活动与安全退出；不导入 UI |
 | `container_control.py` | NAS 复用 RuntimeControl 和 RequestGate，处理发布冻结、就绪检查、停机取消和等待。信号与容器内 Unix 套接字适配在 deploy/nas/tools |
 | `deploy/nas/tools/migration.py` | 一次性离线快照、证据哈希和卷暂存。复用 SQLite 备份及正式财报清单，容器只在通过校验后登记新卷。 |

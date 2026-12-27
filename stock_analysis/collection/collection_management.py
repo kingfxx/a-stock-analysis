@@ -13,6 +13,7 @@ from stock_analysis.collection.collection import encoded
 from stock_analysis.collection.collection_schedule import latest_daily_date, latest_financial_season_date
 from stock_analysis.collection.collection_progress import attach_data_counts
 from stock_analysis.infrastructure.storage import utc_now
+from stock_analysis.infrastructure.startup_timing import checkpoint
 from stock_analysis.collection import schedules as schedule_store, daily_process
 from stock_analysis.domains.portfolio import history_collection
 from stock_analysis.domains.etfs import collection as etf_collection
@@ -619,9 +620,12 @@ class Scheduler:
 
     def start(self):
         self.management.recover()
+        checkpoint('采集管理恢复')
         if self.archive:
             self.archive.recover()
+            checkpoint('来源归档恢复')
         self.thread.start()
+        checkpoint('调度线程启动')
 
     def _loop(self):
         while not self.stop_event.is_set():
