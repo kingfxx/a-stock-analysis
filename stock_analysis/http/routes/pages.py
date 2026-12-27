@@ -79,10 +79,11 @@ class PagesRoutes:
             elif query.get('tab')==['shipping-forecast'] and code=='601919':
                 body=(asset_path('shipping-forecast.html')).read_bytes()
             else:
-                if getattr(self, '_nas_admitted', False):
-                    body = rendering.render_page(code, False, nas_account=True).encode('utf-8')
-                else:
-                    body = rendering.render_page(code, query.get("refresh") == ["1"]).encode("utf-8")
+                nas = getattr(self, '_nas_admitted', False)
+                body = rendering.render_page(
+                    code, not nas and query.get("refresh") == ["1"], nas_account=nas,
+                    industry_entry=query.get('tab') == ['industry'],
+                ).encode('utf-8')
             content_type = "text/html; charset=utf-8"
             self._send_body(status, body, content_type)
             return True

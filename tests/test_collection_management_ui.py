@@ -488,6 +488,48 @@ def test_browser_provider_options_not_clipped_by_card_or_viewport(live):
         finally:browser.close()
 
 
+def test_industry_direct_entry_and_return_to_stock(live, monkeypatch):
+    from playwright.sync_api import sync_playwright, expect
+    from industry_financial_fixture import PublishedIndustryService
+    from test_industries import fixture_bundle
+    from stock_analysis.http import rendering
+
+    base, db, _, _ = live
+    PublishedIndustryService(db).import_bundle(fixture_bundle(), capture_local=False)
+    original = app.data.page_payload
+    calls = []
+    def record(code, refresh):
+        calls.append((code, refresh))
+        return original(code, refresh)
+    monkeypatch.setattr(app.data, 'page_payload', record)
+    assert '/nas/account' in rendering.render_page('300750', False, nas_account=True, industry_entry=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel='msedge', headless=True)
+        try:
+            page = browser.new_page()
+            errors, writes = [], []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            def readonly(route):
+                if route.request.method == 'GET':
+                    route.continue_()
+                else:
+                    writes.append(route.request.url)
+                    route.fulfill(status=503, content_type='application/json', body='{}')
+            page.route('**/api/**', readonly)
+            for level, industry in [(1, '630000'), (2, '630700')]:
+                page.goto(f'{base}/?tab=industry&industry={industry}&level={level}&industry_view=companies&code=300750')
+                expect(page.locator('#sw-companies [data-company-preview="300750"]')).to_be_visible()
+                expect(page.locator('#sw-level')).to_have_value(str(level))
+                expect(page.locator('#current-stock-code')).to_have_text('300750')
+            assert not calls and not writes and not errors, (calls, writes, errors)
+            page.locator('#trend-tab').click()
+            expect(page.locator('#trend-panel')).to_be_visible()
+            assert calls == [('300750', False)]
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
 def test_business_pages_have_navigation_only_no_batch_collection_controls(live):
     from playwright.sync_api import sync_playwright,expect
     base,db,state,web=live

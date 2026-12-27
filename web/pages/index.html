@@ -494,9 +494,18 @@
     event.currentTarget.href = '/indices?' + new URLSearchParams({stock:state.code || ''});
   });
   state.valuation = expandValuationPayload(state.valuation);
-  if (state.exchange !== 'hk') {
+  if (state.industry_entry) {
+    // Other research views need the complete stock payload on first activation.
+    document.querySelector('.research-tabs').addEventListener('click', event => {
+      const tab = event.target.closest('[role="tab"]');
+      if (!tab || tab.id === 'industry-tab') return;
+      event.stopImmediatePropagation();
+      window.location.assign('/?' + new URLSearchParams({code:state.code, tab:tab.id.slice(0,-4)}));
+    }, true);
+  }
+  if (state.exchange !== 'hk' && !state.industry_entry) {
     window.initAIChecklist(state);
-  } else {
+  } else if (state.exchange === 'hk') {
     const notesTab = document.getElementById('notes-tab');
     if (notesTab) {
       if (notesTab.getAttribute('aria-selected') === 'true') document.getElementById('trend-tab').click();
@@ -504,10 +513,12 @@
     }
   }
   window.initFinancialStatements(state);
-  window.initBusinessSegments(state);
+  if (!state.industry_entry) window.initBusinessSegments(state);
   window.initIndustry(state);
-  window.initMaintenance();
-  if (state.exchange !== 'hk') window.initInvestmentNotes(state);
+  if (!state.industry_entry) {
+    window.initMaintenance();
+    if (state.exchange !== 'hk') window.initInvestmentNotes(state);
+  }
   const selectionsKey = 'investment-dashboard-selections-v1';
   let savedSelections = {};
   try { savedSelections = JSON.parse(sessionStorage.getItem(selectionsKey)) || {}; }
@@ -561,7 +572,7 @@
     renderFollowState();
   });
   function renderCachedStocks() { stockPicker.setStocks(state.cached_stocks || []); }
-  renderCachedStocks();
+  if (!state.industry_entry) renderCachedStocks();
   const periods = state.views?.quarter || [];
   if (!['business','industry'].includes(document.querySelector('.research-tabs [aria-selected="true"]')?.id?.replace(/-tab$/,''))) stockContext();
   const warnings = document.getElementById('warnings');
@@ -1144,6 +1155,10 @@
     if (!confirm(`全量刷新 ${stock}\n\n将重新获取数据源可提供的财务、分红、估值、股东人数、融资和股价历史，核对并更新本地数据。\n\n仅刷新当前股票，不会刷新其他缓存股票。请求较多，耗时通常比普通刷新更长；获取失败的数据项会保留已有记录。\n\n是否继续？`)) return;
     return loadDashboard(true, true);
   });
+  if (state.industry_entry) {
+    renderFollowState();
+    return;
+  }
   if (typeof Plotly !== 'undefined') { trendAdapter.render(); renderValuation(); }
   if (typeof Plotly !== 'undefined') { renderChips('shareholders'); renderChips('financing'); }
   renderFinancingTable();

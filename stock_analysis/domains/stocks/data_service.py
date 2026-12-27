@@ -685,6 +685,22 @@ class StockDataService:
             warnings.append(f"{path.parent.name} 缓存不可用，原文件保留：{exc}")
             return {}
 
+    def industry_entry_payload(self, code: str) -> tuple[str, dict, str]:
+        """Keep stock navigation available without loading the hidden stock charts."""
+        from stock_analysis.domains.stocks.identity import stock_identity
+        try:
+            exchange, canonical = stock_identity(code)
+        except ValueError:
+            return self.page_payload(code, False)
+        library = StockLibrary(self.services()[0].db)
+        picker = library.read()
+        name = next((s['name'] for s in picker['stocks'] if s['code'] == canonical), None)
+        return canonical, {
+            'industry_entry': True, 'code': canonical, 'exchange': exchange, 'name': name,
+            'stock_library': picker, 'unfollowed': library.is_unfollowed(canonical),
+            'views': {}, 'loading': {}, 'valuation': {'views': {}},
+        }, ''
+
     def page_payload(self, code: str, refresh: bool) -> tuple[str, dict, str]:
         """Return cached charts immediately, without making any external requests."""
         from stock_analysis.domains.stocks.identity import stock_identity

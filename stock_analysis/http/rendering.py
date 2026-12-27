@@ -50,7 +50,10 @@ def render_portfolio(*, nas_account=False) -> str:
     return asset_path('portfolio.html').read_text(encoding='utf-8').replace(
         '__RESEARCH_SIDEBAR__', research_sidebar('portfolio', nas_account=nas_account))
 
-def render_page(code: str, refresh: bool, *, nas_account=False) -> str:
-    code, payload, error = app.data.page_payload(code, refresh)
+def render_page(code: str, refresh: bool, *, nas_account=False, industry_entry=False) -> str:
+    if industry_entry and not refresh:
+        code, payload, error = app.data.industry_entry_payload(code)
+    else:
+        code, payload, error = app.data.page_payload(code, refresh)
     embedded = json.dumps(payload, ensure_ascii=False, allow_nan=False).replace('<', r'\u003c')
     return TEMPLATE.replace('__RESEARCH_SIDEBAR__', research_sidebar('stock', nas_account=nas_account)).replace('__PAYLOAD__', embedded).replace('__CODE__', html.escape(code, quote=True)).replace('__ERROR__', html.escape(error))
