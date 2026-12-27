@@ -298,6 +298,8 @@ def test_restarts_keep_schedule_and_skip_legacy(volumes, monkeypatch, schedules)
         monkeypatch.setenv("INVESTMENT_COLLECTION", "1")
         monkeypatch.setenv("INVESTMENT_SCHEDULES", "1")
     starts = []
+    cleanups = []
+    monkeypatch.setattr(app, "_expire_idle_caches", lambda listener: cleanups.append(listener.request_gate.active))
 
     class FakeScheduler:
         def __init__(self, *args, **kwargs):
@@ -326,6 +328,10 @@ def test_restarts_keep_schedule_and_skip_legacy(volumes, monkeypatch, schedules)
         def serve_forever(self):
             assert self.nas_isolated
             assert bool(self.scheduler) == schedules
+            if not schedules:
+                self.request_gate.clock = lambda: float('inf')
+                self.service_actions()
+                assert self.request_gate.active == 0
             with db.connection() as conn:
                 assert conn.execute("SELECT enabled FROM collection_schedules WHERE schedule_id='nas-test'").fetchone()[0]
                 assert not conn.execute("SELECT 1 FROM collection_schedule_slots").fetchone()
@@ -341,6 +347,7 @@ def test_restarts_keep_schedule_and_skip_legacy(volumes, monkeypatch, schedules)
             app._clear_runtime_services()
         assert len(served) == 2
         assert len(starts) == (2 if schedules else 0)
+        assert cleanups == ([] if schedules else [1, 1])
         with db.connection(write=True) as conn:
             conn.execute("PRAGMA application_id=0")
         with pytest.raises(StorageError, match="Not an A-stock"):

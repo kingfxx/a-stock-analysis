@@ -133,13 +133,14 @@ def _serve_instance(server, db, reloaded, initialize, management_factory, idle_c
 
 def _bind_idle_cleanup(server, cleanup):
     """Keep idle expiry running on NAS without enabling collection schedules."""
-    original = server.service_actions
+    original = getattr(server, 'service_actions', None)
     gate = server.request_gate
     deadline = gate.clock() + 30
 
     def poll():
         nonlocal deadline
-        original()
+        if original is not None:
+            original()
         now = gate.clock()
         if now < deadline:
             return
