@@ -184,9 +184,9 @@ def test_runtime_wires_current_server_and_closes_its_single_scheduler(monkeypatc
     calls = []
     server = SimpleNamespace(serve_forever=lambda: calls.append('serve'),
                              server_close=lambda: calls.append('server_close'))
-    monkeypatch.setattr(runtime, 'Database', lambda path: object())
+    monkeypatch.setattr(runtime, 'Database', lambda path: SimpleNamespace(path=path))
     monkeypatch.setattr(runtime, 'instance_lock', lambda path: nullcontext())
-    monkeypatch.setattr(runtime, 'RestoreManager', lambda *a, **k: SimpleNamespace(pending=False))
+    monkeypatch.setattr(runtime, 'RestoreManager', lambda *a, **k: SimpleNamespace(pending=False, state={}))
     monkeypatch.setattr(runtime, 'SourceArchiveService', lambda *a: object())
     class FakeScheduler:
         def __init__(self, management, *, gate, archive, idle_cleanup): self.cleanup = idle_cleanup
@@ -198,3 +198,19 @@ def test_runtime_wires_current_server_and_closes_its_single_scheduler(monkeypatc
         activity_check=lambda: False, management_factory=lambda db: object(), clear_state=lambda: None,
         open_url=lambda url: None, idle_cleanup=lambda current: calls.append(current))
     assert calls == ['initialize', server, 'serve', 'scheduler_close', 'server_close']
+
+
+def test_idle_cleanup_without_collection_schedules():
+    clock = Clock()
+    gate = RequestGate(clock=clock)
+    calls = []
+    server = SimpleNamespace(request_gate=gate, service_actions=lambda: calls.append('poll'))
+    runtime._bind_idle_cleanup(server, lambda current: calls.append((current, gate.active)))
+    server.service_actions()
+    clock.now = 30
+    server.service_actions()
+    gate.blocked = True
+    clock.now = 60
+    server.service_actions()
+    assert calls == ['poll', 'poll', (server, 1), 'poll']
+    assert gate.active == 0 and gate.last_request_at == 0

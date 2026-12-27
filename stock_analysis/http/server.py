@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from stock_analysis.runtime import run_server
 from stock_analysis.infrastructure.runtime_settings import runtime_settings
+import gzip
 import json
+import re
 import secrets
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -121,8 +123,16 @@ class Handler(AuthRoutes, ShippingRoutes, AluminumRoutes, NotesRoutes, Maintenan
         if self.headers.get('Host') not in {f'127.0.0.1:{port}', f'localhost:{port}'}:
             raise ValueError('不允许此 Host 访问本地 AI 接口')
 
-    def _send_body(self, status, body, content_type, *, cache='no-store'):
+    def _send_body(self, status, body, content_type, *, cache='no-store', compress=False):
         self.send_response(status)
+        if compress and len(body) >= 16384:
+            self.send_header('Vary', 'Accept-Encoding')
+            for item in self.headers.get('Accept-Encoding', '').split(','):
+                match = re.fullmatch(r'gzip(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?', item.strip(), re.I)
+                if match and float(match[1] or '1') > 0:
+                    body = gzip.compress(body, compresslevel=3)
+                    self.send_header('Content-Encoding', 'gzip')
+                    break
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', cache)

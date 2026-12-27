@@ -43,7 +43,7 @@ def test_stock_picker_drag_with_real_browser(tmp_path, monkeypatch, script, expe
             conn,key,run,[{'period':'2025-12-31','raw_json':{'revenue_ytd':100,'profit_ytd':20}}]))
         cache = tmp_path/'fundamentals'/'000001.json';cache.parent.mkdir();cache.write_text('{"cache":1}',encoding='utf-8')
     monkeypatch.setattr(app.settings, 'DATABASE_PATH', db.path)
-    def page(code, refresh):
+    def page(code, refresh, *, nas_account=False, industry_entry=False, defer=False):
         data = library.read()
         payload = {'code':code,'views':{},'warnings':[],'valuation':{'views':{}},'loading':{},
                    'price_version':1,'price_needs_update':False,'stock_library':data,'unfollowed':library.is_unfollowed(code),

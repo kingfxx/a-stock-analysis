@@ -29,6 +29,7 @@ def _p4_valuation_payload(data, *, raw=None, qfq=None, events=None, include_divi
     observation_rows = [dict(row) for row in data.get("observation_rows", [])]
     qfq_by_day = {row["date"]: row["close"] for row in qfq}
     trading_dates = [row["date"] for row in raw]
+    daily_yield_rows = daily_dividend_yield_observations(raw, events) if raw and include_dividend_yield else None
     views = {}
     for years in (3, 5, 10):
         views[str(years)] = {}
@@ -40,7 +41,6 @@ def _p4_valuation_payload(data, *, raw=None, qfq=None, events=None, include_divi
                 views[str(years)][metric] = valuation_summary(rows, metric, years, data.get("industry", {}))
         if not include_dividend_yield:
             continue
-        daily_yield_rows = daily_dividend_yield_observations(raw, events) if raw else None
         yield_summary = valuation_summary(rows, "dividend_yield", years, data.get("industry", {}),
                                           sample_rows=daily_yield_rows or None)
         sample_frequency = "day" if daily_yield_rows else "month"

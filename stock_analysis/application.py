@@ -228,6 +228,7 @@ def _clear_runtime_services():
     with _SERVICE_LOCK:
         if runtime_settings().isolated:
             LOCAL_SESSION_TOKEN = secrets.token_urlsafe(32)
+        data.dashboard_cache.clear()
         data._SERVICES.clear(); _AI_SERVICES.clear(); _INDUSTRY_SERVICES.clear(); _MAINTENANCE_SERVICES.clear()
         data._DATA_LOCKS.clear()
         _ALUMINUM_SERVICES.clear()
@@ -238,7 +239,7 @@ def _clear_runtime_services():
 def _expire_idle_caches(server):
     """Expire existing owners, then reclaim process heaps during verified idle time."""
     with _SERVICE_LOCK:
-        owners = [*_INDUSTRY_SERVICES.values(), *_MAINTENANCE_SERVICES.values(), *_ALUMINUM_SERVICES.values(),
+        owners = [data.dashboard_cache, *_INDUSTRY_SERVICES.values(), *_MAINTENANCE_SERVICES.values(), *_ALUMINUM_SERVICES.values(),
                   *_PORTFOLIO_SERVICES.values()]
         owners.extend(cache for _, cache in _LOCAL_REFERENCE_SERVICES.values())
         index_reader = getattr(server, 'index_reader', None)

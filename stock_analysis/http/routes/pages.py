@@ -83,8 +83,9 @@ class PagesRoutes:
                 body = rendering.render_page(
                     code, not nas and query.get("refresh") == ["1"], nas_account=nas,
                     industry_entry=query.get('tab') == ['industry'],
+                    defer=query.get('tab', ['trend']) == ['trend'],
                 ).encode('utf-8')
             content_type = "text/html; charset=utf-8"
-            self._send_body(status, body, content_type)
+            self._send_body(status, body, content_type, compress=True)
             return True
         return False

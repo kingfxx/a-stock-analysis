@@ -421,7 +421,7 @@
 <link rel="stylesheet" href="/collection-progress.css"><script src="/collection-progress.js"></script><script src="/datetime.js"></script>
 <script src="/plotly.min.js"></script>
 <script src="/stock-picker-valuation.js"></script>
-<script src="/stock-picker.js"></script>
+<script src="/stock-picker.js?v=20261227"></script>
 <link rel="stylesheet" href="/dcf.css?v=20261206-wacc-calibration">
 <script src="/dcf.js?v=20261206-cycle-range"></script>
 <link rel="stylesheet" href="/dividend-forecast.css?v=4-uniform-payout">
@@ -631,6 +631,7 @@
   const formattedValuation = value => value == null ? '—' : Number(value).toFixed(2) + (valuationMetric === 'dividend_yield' ? '%' : ' 倍');
   const automaticValuationFrequency = years => Number(years) <= 3 ? 'day' : Number(years) <= 5 ? 'week' : 'month';
   function renderValuation() {
+    if (state.dashboard_snapshot) return;
     window.dispatchEvent(new CustomEvent('dividend-forecast-context', {detail:{code:state.code, metric:valuationMetric}}));
     const years = valuationRange.value;
     const view = state.valuation?.views?.[years]?.[valuationMetric];
@@ -820,6 +821,7 @@
     return {rows, start, end};
   }
   function renderChips(section) {
+    if (state.dashboard_snapshot) return;
     const financing = section === 'financing';
     const data = state[section] || {};
     let rows = data.rows || [];
@@ -1082,16 +1084,50 @@
     }
     state.valuation = data;
   }
+  const panelNames = ['valuation', 'shareholders', 'financing'];
+  function panelStatus(message) {
+    for (const key of panelNames) sectionStatus(key, message);
+  }
+  function renderPanels() {
+    renderFinancingTable();
+    if (typeof Plotly !== 'undefined') {
+      renderValuation();
+      renderChips('shareholders');
+      renderChips('financing');
+    }
+  }
+  async function loadPanels() {
+    const code = state.code, snapshot = state.dashboard_snapshot;
+    panelStatus('正在读取本地数据…');
+    try {
+      const response = await fetch('/api/stock-panels?' + new URLSearchParams({code, snapshot}), {cache:'no-store'});
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || '读取失败');
+      if (state.code !== code || state.dashboard_snapshot !== snapshot) return;
+      state.valuation = expandValuationPayload(data.valuation);
+      state.shareholders = data.shareholders;
+      state.financing = data.financing;
+      delete state.dashboard_snapshot;
+      panelStatus('');
+      renderPanels();
+    } catch (err) {
+      if (state.code === code && state.dashboard_snapshot === snapshot) {
+        panelStatus(err.message + '，请重新载入页面');
+      }
+    }
+  }
   function applyPriceBundle(data) {
     if (!data) return;
+    delete state.dashboard_snapshot;
+    panelStatus('');
     state.price_version = data.price_version;
     if (data.financial && (state.exchange === 'hk' || Object.keys(data.financial.views || {}).length)) applyFinancial(data.financial, true, false);
     if (Object.keys(data.valuation?.views || {}).length) applyValuation(data.valuation, data.price_version);
     for (const section of ['shareholders','financing']) {
       state[section] = {...data[section], warnings:[...new Set([...(state[section]?.warnings || []), ...(data[section]?.warnings || [])])]};
     }
-    renderFinancingTable();
-    if (typeof Plotly !== 'undefined') { trendAdapter.render(); renderValuation(); renderChips('shareholders'); renderChips('financing'); }
+    if (typeof Plotly !== 'undefined') trendAdapter.render();
+    renderPanels();
   }
   async function loadDashboard(force = false, full = false) {
     if (state.unfollowed) { renderFollowState(); return; }
@@ -1159,9 +1195,11 @@
     renderFollowState();
     return;
   }
-  if (typeof Plotly !== 'undefined') { trendAdapter.render(); renderValuation(); }
-  if (typeof Plotly !== 'undefined') { renderChips('shareholders'); renderChips('financing'); }
-  renderFinancingTable();
+  if (typeof Plotly !== 'undefined') trendAdapter.render();
+  if (state.dashboard_snapshot) requestAnimationFrame(() => {
+    if (state.dashboard_snapshot) loadPanels();
+  });
+  else renderPanels();
   let notesDeferredDashboard = !document.getElementById('notes-panel').hidden;
   if (!notesDeferredDashboard || state.collection?.needs_initial || state.collection?.operation?.status === 'running') loadDashboard(false);
   window.addEventListener('research-tab-changed', event => {

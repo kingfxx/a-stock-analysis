@@ -111,6 +111,8 @@ def _serve_instance(server, db, reloaded, initialize, management_factory, idle_c
         if policy.schedules:
             _start_scheduler(server, management, idle_cleanup, cleanup, control)
         else:
+            if idle_cleanup:
+                _bind_idle_cleanup(server, idle_cleanup)
             management.recover()
             checkpoint('采集管理恢复')
             server.source_archive.recover()
@@ -127,6 +129,31 @@ def _serve_instance(server, db, reloaded, initialize, management_factory, idle_c
             open_url(f'http://127.0.0.1:{port}/')
     server.serve_forever()
     return opened
+
+
+def _bind_idle_cleanup(server, cleanup):
+    """Keep idle expiry running on NAS without enabling collection schedules."""
+    original = server.service_actions
+    gate = server.request_gate
+    deadline = gate.clock() + 30
+
+    def poll():
+        nonlocal deadline
+        original()
+        now = gate.clock()
+        if now < deadline:
+            return
+        deadline = now + 30
+        if gate.enter(background=True):
+            try:
+                cleanup(server)
+            except Exception as exc:
+                # A maintenance failure must not stop the HTTP listener.
+                print(f'空闲缓存回收失败：{exc}', flush=True)
+            finally:
+                gate.leave(background=True)
+
+    server.service_actions = poll
 
 
 def _start_scheduler(server, management, idle_cleanup, cleanup, control):

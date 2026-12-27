@@ -18,11 +18,30 @@ from stock_analysis.domains.stocks.stock_library import StockLibrary
 from stock_analysis.domains.stocks.cached_charts import read as read_cached_chart
 from stock_analysis.domains.valuation.valuation_transport import compact_valuation
 from stock_analysis.domains.stocks.identity import stock_identity
+from stock_analysis.domains.stocks import dashboard
 from stock_analysis.domains.stocks.stock_lookup import lookup_stocks
 from stock_analysis import application as app
 
 
 class StocksRoutes:
+
+    def _get_stock_panels(self, parsed):
+        if parsed.path != '/api/stock-panels':
+            return False
+        query = parse_qs(parsed.query)
+        try:
+            stamp = query.get('snapshot', [''])[0]
+            if not re.fullmatch('[0-9a-f]{64}', stamp):
+                raise ValueError('缺少有效的趋势版本')
+            body = dashboard.read(app.data, query.get('code', [''])[0], expected=stamp)
+        except dashboard.SnapshotChanged as exc:
+            self._ai_reply({'error': str(exc)}, 409)
+        except (ValueError, KeyError) as exc:
+            self._ai_reply({'error': str(exc)}, 400)
+        else:
+            self._send_body(200, body, 'application/json; charset=utf-8', compress=True)
+        return True
+
 
     def _get_stock_collection(self, parsed):
         if parsed.path != '/api/stock-collection':

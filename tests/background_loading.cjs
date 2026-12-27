@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const page = fs.readFileSync(path.join(__dirname,'../web/pages/index.html'),'utf8');
 assert.match(page, /手动刷新[\s\S]*id="full-audit"[^>]*type="button">全量刷新/);
-const source = page.slice(page.indexOf('  function expandValuationPayload('),page.indexOf('  const state =')) + page.slice(page.indexOf('  // Background data loading.'),page.lastIndexOf("  if (typeof Plotly !== 'undefined') { render(); renderValuation(); }"));
+const source = page.slice(page.indexOf('  function expandValuationPayload('),page.indexOf('  const state =')) + page.slice(page.indexOf('  let dashboardUpdating ='),page.lastIndexOf("  if (state.industry_entry) {"));
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 function setup(extra={}) {
   const pending=[], elements=new Map(), events=[];
@@ -12,7 +12,7 @@ function setup(extra={}) {
     document:{getElementById(id){if(!elements.has(id))elements.set(id,{textContent:'手动刷新',listeners:{},classList:{add(){},remove(){}},setAttribute(){},addEventListener(k,f){this.listeners[k]=f;}});return elements.get(id);},querySelector(){return null;}},
     window:{DashboardTime:require('../web/shared/datetime.js'),dispatchEvent(event){if(event.type==='dashboard-data-state')events.push(event.detail.updating);}},
     CustomEvent:class{constructor(type,init){this.type=type;this.detail=init.detail;}},
-    render(){},renderValuation(){},renderChips(){},renderCurrentStock(){},renderCachedStocks(){},renderWarnings(){},renderFollowState(){},stockContext(){},
+    URLSearchParams,renderFinancingTable(){},trendAdapter:{render(){}},renderValuation(){},renderChips(){},renderCurrentStock(){},renderCachedStocks(){},renderWarnings(){},renderFollowState(){},stockContext(){},
     confirm:()=>false,fetch:(url,options={})=>new Promise(resolve=>pending.push({url,options,resolve}))};
   vm.createContext(context);vm.runInContext(source,context);
   function respond(data,ok=true){const request=pending.shift();assert.ok(request);request.resolve({ok,json:async()=>data});return request;}
@@ -45,5 +45,16 @@ function setup(extra={}) {
   assert.equal(f.pending[0].options.method,undefined);
   f.context.state.code='000001';f.respond({operation:{status:'complete'}});await work;
   assert.equal(f.pending.length,0);assert.equal(f.context.state.views.quarter[0].profit,10);
+  f=setup({dashboard_snapshot:'old'});
+  work=f.context.loadPanels();
+  assert.match(f.pending[0].url,/stock-panels.*code=601600&snapshot=old/);
+  f.context.applyPriceBundle(bundle);
+  f.respond({...bundle,financing:{price_version:1}});await work;
+  assert.equal(f.context.state.financing.price_version,2);
+  f=setup({dashboard_snapshot:'fresh'});
+  work=f.context.loadPanels();f.respond(bundle);await work;
+  assert.equal(f.context.state.dashboard_snapshot,undefined);
+  assert.equal(f.context.state.financing.price_version,2);
+  assert.equal(f.context.state.views.quarter[0].profit,10);
   console.log('Cache-only visits, initial intent, shared operations, partial failures and stale response guard passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -49,9 +49,9 @@ window.initStockPicker = function (state) {
     } catch (error) { message(error.message); return false; }
     finally { busy = false; render(); }
   }
-  async function choose(code) {
+  function choose(code) {
     if (busy) return;
-    await change({action:'visit',code});
+    // The destination records the visit once its stock list is ready.
     window.location.href = '/?code=' + encodeURIComponent(code) + '&tab=trend';
   }
   function button(text, action, disabled = false) {

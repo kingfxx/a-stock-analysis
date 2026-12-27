@@ -37,11 +37,16 @@ from stock_analysis.domains.valuation import payloads as valuation_payloads
 from stock_analysis.domains.stocks import data_contracts as contracts
 
 
+from . import dashboard
+from .dashboard_cache import DashboardCache
+
+
 class StockDataService:
 
     def __init__(self, settings, *, initialized_db=None):
         self.settings = settings
         self._initialized_db = initialized_db
+        self.dashboard_cache = DashboardCache()
         self._SERVICES = {}
         self._DATA_LOCKS = {}
         self._SERVICE_LOCK = Lock()
@@ -701,7 +706,7 @@ class StockDataService:
             'views': {}, 'loading': {}, 'valuation': {'views': {}},
         }, ''
 
-    def page_payload(self, code: str, refresh: bool) -> tuple[str, dict, str]:
+    def page_payload(self, code: str, refresh: bool, *, defer=False) -> tuple[str, dict, str]:
         """Return cached charts immediately, without making any external requests."""
         from stock_analysis.domains.stocks.identity import stock_identity
         try:
@@ -723,73 +728,35 @@ class StockDataService:
         payload = {"code": code, "views": {}, "warnings": [], "valuation": {"views": {}},
                    "loading": {"financial": True, "dividends": True, "valuation": True},
                    "refresh_requested": refresh, "price_version": None, "price_needs_update": True}
-        cache_warnings = []
+        warnings = []
+        database = Path(self.settings.DATABASE_PATH).exists()
         try:
             code = normalize_code(code)
-            if Path(self.settings.DATABASE_PATH).exists():
-                fundamentals, dividends, valuations = self.p4_services()
-                data = self._financial_with_announcement_state(fundamentals.read(code), fundamentals.db)
-                data["dividend_events"] = dividends.read(code)
-                data["dividend_basis"] = contracts.DIVIDEND_BASIS if data["dividend_events"] else None
-                valuation = valuations.read(code, data.get("reports", []))
+            if database:
+                payload.update(dashboard.read(self, code, defer=defer))
             else:
-                data = self._consumer_cache(self.settings.CACHE / f"{code}.json", cache_warnings)
-                valuation = self._consumer_cache(self.settings.VALUATION_CACHE / f"{code}.json", cache_warnings)
-            payload.update(financial_payloads._financial_payload(data))
-            payload["valuation"] = (valuation_payloads._p4_valuation_payload(valuation, events=data.get("dividend_events"))
-                                    if Path(self.settings.DATABASE_PATH).exists() else valuation_payloads._valuation_payload(valuation))
-            payload["loading"] = {"financial": self._needs_financial(data),
-                                  "dividends": contracts.needs_dividends(data),
-                                  "valuation": not valuation
-                                  or valuation.get("updated_on") != date.today().isoformat()
-                                  or valuation.get("basis") not in (contracts.VALUATION_BASIS, "baidu_dense_observations_v1")}
-            if Path(self.settings.DATABASE_PATH).exists():
-                payload["loading"] = self.p4_loading(code)
-            payload["price_version"] = None
-            payload["price_needs_update"] = True
-            raw, qfq, sql_chips = [], [], None
-            if Path(self.settings.DATABASE_PATH).exists():
-                sql_chips, price_service = self.services()
-                version, raw, qfq = self.shared_projection(code)
-                payload["price_version"] = version
-                # Read-only inspection: a page visit never creates stocks or leases.
-                identity = instrument_id(sql_chips.db, code)
-                if identity:
-                    payload["price_needs_update"] = any(not checked_today(state := sync_state(sql_chips.db,
-                        SyncKey(identity, dataset, "tencent", adjustment))) or audit_due(state, dataset) for dataset, adjustment in
-                        (("prices_raw", "raw"), ("prices_adjusted", "qfq")))
-                normalized = ({**data, "reports": (data.get("reports", [])
-                                  if data.get("report_date_basis") == contracts.REPORT_DATE_BASIS
-                                  else normalize_report_dates(data.get("reports", []))),
-                              "report_date_basis": contracts.REPORT_DATE_BASIS} if data else {})
-                if version or raw:
-                    payload.update(financial_payloads._financial_payload(financial_prices(normalized, raw, qfq)))
-                    payload["valuation"] = valuation_payloads._p4_valuation_payload(valuation, raw=raw, qfq=qfq,
-                                                                events=data.get("dividend_events"))
-            for section in ("shareholders", "financing"):
-                cached = sql_chips.cached(code, section) if sql_chips else {}
-                if cached.get("stored_count") or cached.get("empty"):
-                    payload[section] = chip_prices(cached, section, raw, qfq, payload["price_version"])
-                    payload["loading"][section] = cached.get("needs_update", True)
-                else:
+                data = self._consumer_cache(self.settings.CACHE / f"{code}.json", warnings)
+                valuation = self._consumer_cache(self.settings.VALUATION_CACHE / f"{code}.json", warnings)
+                payload.update(financial_payloads._financial_payload(data))
+                payload["valuation"] = compact_valuation(valuation_payloads._valuation_payload(valuation))
+                for section in ("shareholders", "financing"):
                     try:
                         chips = self._read_cache(self.settings.CHIP_CACHE / section / f"{code}.json")
                         fallback = chip_payload(chips, section)
                     except (ValueError, KeyError, TypeError, OSError) as exc:
-                        chips, fallback = {}, {"rows": [], "warnings": [f"旧缓存不可用：{exc}"]}
-                    payload[section] = chip_prices(fallback, section, raw, qfq, payload["price_version"])
-                    payload["loading"][section] = bool(chips) or not cached.get("empty")
-            error = "；".join(cache_warnings)
+                        fallback = {"rows": [], "warnings": [f"旧缓存不可用：{exc}"]}
+                    payload[section] = chip_prices(fallback, section, [], [], None)
+            error = "；".join(warnings)
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
             error = str(exc)
-        payload["cached_stocks"] = self.cached_stocks()
-        payload["stock_library"] = StockLibrary(self.services()[0].db).read() if Path(self.settings.DATABASE_PATH).exists() else {}
-        payload["unfollowed"] = (StockLibrary(self.services()[0].db).is_unfollowed(code) if Path(self.settings.DATABASE_PATH).exists() else False)
-        payload['valuation'] = compact_valuation(payload['valuation'])
-        from stock_analysis.domains.stocks.collection_operations import StockCollections
-        payload['collection'] = (StockCollections(self.services()[0].db, self).page_status(code)
-            if Path(self.settings.DATABASE_PATH).exists() else dict(needs_initial=True, operation=None, checks=[]))
-        payload['loading'] = dict.fromkeys(payload['loading'], False)
+        if 'collection' not in payload:
+            from stock_analysis.domains.stocks.collection_operations import StockCollections
+            db = self.services()[0].db if database else None
+            payload.update(cached_stocks=self.cached_stocks(), stock_library=StockLibrary(db).read() if db else {},
+                           unfollowed=StockLibrary(db).is_unfollowed(code) if db else False,
+                           collection=StockCollections(db, self).page_status(code) if db else
+                           dict(needs_initial=True, operation=None, checks=[]))
+        payload['loading'] = dict.fromkeys(('financial', 'dividends', 'valuation', 'shareholders', 'financing'), False)
         payload['price_needs_update'] = False
         payload['refresh_requested'] = False
         return code, payload, error

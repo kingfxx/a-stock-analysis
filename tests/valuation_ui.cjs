@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const page = fs.readFileSync(path.join(__dirname, '../web/pages/index.html'), 'utf8');
 const decoder = page.slice(page.indexOf('  function expandValuationPayload('), page.indexOf('  const state ='));
-const source = decoder + page.slice(page.indexOf('  let valuationMetric ='), page.indexOf('  // Chip assessment charts.'));
+const source = decoder + page.slice(page.indexOf('  const availableValuationMetrics ='), page.indexOf('  // Chip assessment charts.'));
 
 function fixture(range = '3', persistedFrequency = null, persistedBenchmark = null) {
   const elements = new Map(), plots = [], requests = [], storage = new Map();
@@ -38,10 +38,11 @@ function fixture(range = '3', persistedFrequency = null, persistedBenchmark = nu
     sparse_hint:'较早段观测较稀疏；请以悬浮提示中的实际日期为准。'
   };
   const context = {
+    getComputedStyle:()=>({getPropertyValue:()=>''}),
     CustomEvent:class { constructor(type,options) { this.type=type;Object.assign(this,options); } },
     state:{valuation:{views:{'3':{pe:view},'5':{pe:view},'10':{pe:view}},warnings:[]}},
     savedSelections:{valuationRange:range}, selectedPeriod:'quarter', comparisonRange:{value:'all'},
-    seriesControls:[], modeOf() {},
+    trendAdapter:{selections:()=>({})}, seriesControls:[], modeOf() {},
     document:{getElementById:element,querySelectorAll:selector =>
       selector === '[data-valuation-metric]' ? metricButtons : []},
     window:{DashboardTime:require('../web/shared/datetime.js'),addEventListener() {},dispatchEvent() {}},
