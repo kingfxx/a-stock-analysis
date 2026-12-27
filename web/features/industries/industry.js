@@ -311,7 +311,7 @@
       if(!target||![1,2].includes(target.level))return;
       const button=el('sw-industry-index');button.disabled=true;
       try{
-        const response=await fetch('/api/indices/catalog',{cache:'no-store'}),catalog=await response.json();
+        const response=await fetch('/api/indices/catalog?view=navigation',{cache:'no-store'}),catalog=await response.json();
         if(!response.ok)throw new Error(catalog.error||'读取指数目录失败');
         const matches=catalog.catalog.filter(row=>row.index_type==='industry'&&row.industry_level===target.level&&row.navigation_taxonomy_code===target.code);
         if(matches.length!==1)throw new Error('所选行业暂无唯一对应的行业指数');

@@ -55,6 +55,7 @@
 | `domains/stocks/group_valuation.py` | 在一致的只读快照中解析可见组成员并投影估值摘要 |
 | `domains/valuation/institution_forecast_parser.py` | 标准库 HTML 表格纯解析与机构净利润预测校验，无 pandas、网络或存储依赖；请求仍由 institution_forecast 复用公共采集 |
 | `domains/indices/` | 指数定义、采集、查询、行情与编码 |
+| `domains/indices/index_repository.py` · `index_read_service.py` | 当前目录、单指数覆盖及股债利差候选查询，分类型合并并发读取和有界缓存。大盘拥挤度紧凑响应由 `domains/market/market_congestion.py` 组装。 |
 | `domains/indices/sina_index_collection.py` · `sina_index_parser.py` | 创业板50新浪日线采集与历史文件、收盘快照解析 |
 | `domains/market/trading_calendar.py` | 当前沪深交易日历逐日存储，ETF 和指数可读，首次从公共归档准备，新响应由既有指数采集入口获取。固定新浪解码资源由市场领域管理。 |
 | `domains/industries/` | 通用行业分类、成员、财务／市值汇总与比较；company_preview.py 只读组装单公司快览，company_snapshot.py 读取最新市值、源估值和对比基准 |

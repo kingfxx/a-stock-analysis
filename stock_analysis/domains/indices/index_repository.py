@@ -196,28 +196,51 @@ def map_current_sw_navigation(conn, catalog_rows):
         row['navigation_mapping_source'] = 'sw_industries:SW2021:name+level'
 
 
-def read_indices(db, *, code=None, kind=None, level=None, provider=None, series=None,
-                 definition_version=VERSION, start=None, end=None, weekly=False):
+def current_catalog(conn, kind=None, level=None):
+    # Navigation uses the current known version; unknown validity is visibly labelled.
+    catalog_rows=[dict(r) for r in conn.execute('SELECT c.* FROM index_catalog c WHERE c.id=(SELECT x.id FROM index_catalog x '
+        'WHERE x.index_code=c.index_code AND (x.valid_to IS NULL OR x.valid_to>=date(\'now\')) AND (x.valid_from IS NULL OR x.valid_from<=date(\'now\')) '
+        "ORDER BY x.validity_status='confirmed' DESC,x.valid_from DESC,x.id DESC LIMIT 1) ORDER BY c.index_type,c.industry_level,c.name")]
+    map_current_sw_navigation(conn, catalog_rows)
+    if kind:
+        catalog_rows=[r for r in catalog_rows if r['index_type']==kind]
+    if level is not None:
+        catalog_rows=[r for r in catalog_rows if r['industry_level']==int(level)]
+    return catalog_rows
+
+
+def valuation_coverage(conn, code=None):
     # Keep captured moving monthly snapshots, show the latest actual date per month.
+    scope = 's.index_code=? AND ' if code is not None else ''
     current="WITH current AS (SELECT f.*,s.index_code,s.provider,s.series_key,s.frequency,s.definition_version "\
-        "FROM index_valuation_observations f JOIN index_valuation_series s ON s.id=f.series_id WHERE f.is_latest=1 AND (s.frequency='daily' OR NOT EXISTS ("\
+        f"FROM index_valuation_observations f JOIN index_valuation_series s ON s.id=f.series_id WHERE {scope}f.is_latest=1 AND (s.frequency='daily' OR NOT EXISTS ("\
         "SELECT 1 FROM index_valuation_observations n WHERE n.is_latest=1 AND n.series_id=f.series_id "\
         "AND substr(n.observation_date,1,7)=substr(f.observation_date,1,7) AND n.observation_date>f.observation_date))) "
+    return [dict(r) for r in conn.execute(current+'SELECT index_code,provider,series_key,frequency,definition_version,min(observation_date) AS first_date,'
+        'max(observation_date) AS last_date,count(*) AS observations,'+
+        ','.join(f'count({metric}) AS {metric}_count,min(CASE WHEN {metric} IS NOT NULL THEN observation_date END) AS {metric}_first_date,'
+                 f'max(CASE WHEN {metric} IS NOT NULL THEN observation_date END) AS {metric}_last_date' for metric in METRICS)+
+        ' FROM current GROUP BY index_code,provider,series_key,frequency,definition_version',
+        (code,) if code is not None else ())]
+
+
+def valuation_navigation(conn):
+    # The spread selector needs eligibility for all broad indices, not all metrics.
+    rolling = [r[0] for r in conn.execute(
+        "SELECT s.index_code FROM index_valuation_series s "
+        "WHERE s.provider='csindex' AND s.series_key='history.rolling' "
+        "AND s.definition_version='v1' AND s.frequency='daily' AND EXISTS ("
+        "SELECT 1 FROM index_valuation_observations f WHERE f.series_id=s.id "
+        "AND f.is_latest=1 AND f.pe_rolling IS NOT NULL)")]
+    definitions = [dict(r) for r in conn.execute('SELECT * FROM index_metric_definitions')]
+    return dict(rolling_codes=rolling, definitions=definitions)
+
+
+def read_indices(db, *, code=None, kind=None, level=None, provider=None, series=None,
+                 definition_version=VERSION, start=None, end=None, weekly=False):
     with db.connection() as conn:
-        # Navigation uses the current known version; unknown validity is visibly labelled.
-        catalog_rows=[dict(r) for r in conn.execute('SELECT c.* FROM index_catalog c WHERE c.id=(SELECT x.id FROM index_catalog x '
-            'WHERE x.index_code=c.index_code AND (x.valid_to IS NULL OR x.valid_to>=date(\'now\')) AND (x.valid_from IS NULL OR x.valid_from<=date(\'now\')) '
-            "ORDER BY x.validity_status='confirmed' DESC,x.valid_from DESC,x.id DESC LIMIT 1) ORDER BY c.index_type,c.industry_level,c.name")]
-        map_current_sw_navigation(conn, catalog_rows)
-        if kind:
-            catalog_rows=[r for r in catalog_rows if r['index_type']==kind]
-        if level is not None:
-            catalog_rows=[r for r in catalog_rows if r['industry_level']==int(level)]
-        summaries=[dict(r) for r in conn.execute(current+'SELECT index_code,provider,series_key,frequency,definition_version,min(observation_date) AS first_date,'
-            'max(observation_date) AS last_date,count(*) AS observations,'+
-            ','.join(f'count({metric}) AS {metric}_count,min(CASE WHEN {metric} IS NOT NULL THEN observation_date END) AS {metric}_first_date,'
-                     f'max(CASE WHEN {metric} IS NOT NULL THEN observation_date END) AS {metric}_last_date' for metric in METRICS)+
-            ' FROM current GROUP BY index_code,provider,series_key,frequency,definition_version')]
+        catalog_rows = current_catalog(conn, kind, level)
+        summaries = valuation_coverage(conn)
         batches=[dict(r) for r in conn.execute('SELECT * FROM collection_batches WHERE domain=\'market\' AND dataset LIKE \'index%\' ORDER BY id DESC LIMIT 40')]
         cooldowns=[dict(r) for r in conn.execute('SELECT * FROM collection_provider_state WHERE cooldown_until IS NOT NULL')]
         operations=[dict(r) for r in conn.execute('SELECT * FROM collection_operations WHERE action IS NULL AND task_key<>\'stocks\' ORDER BY started_at DESC LIMIT 5')]

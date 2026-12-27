@@ -16,6 +16,52 @@ def seeded(db):
     return row
 
 
+def test_selected_catalog_and_navigation_skip_unrelated_coverage(db, monkeypatch):
+    seeded(db)
+    service = IndexReadService(db)
+    try:
+        full = json.loads(service.catalog())
+        selected = json.loads(service.selection('cn:000300'))
+        assert selected['coverage'] == full['coverage']
+        assert selected['rolling_codes'] == ['cn:000300']
+        assert json.loads(service.selection('missing', navigation=False))['coverage'] == []
+        import stock_analysis.domains.indices.index_read_service as reader
+        monkeypatch.setattr(reader, 'valuation_coverage', lambda *_: pytest.fail('navigation read coverage'))
+        assert json.loads(service.selection())['catalog'] == full['catalog']
+    finally:
+        service.close()
+
+
+def test_heat_miss_does_not_block_chart_or_publish_stale_cache(db, monkeypatch):
+    import threading
+    import stock_analysis.domains.indices.index_read_service as reader
+    seeded(db)
+    service = IndexReadService(db)
+    started, resume = threading.Event(), threading.Event()
+    def slow_catalog(*args, **kwargs):
+        started.set()
+        assert resume.wait(10)
+        return []
+    monkeypatch.setattr(reader, 'current_catalog', slow_catalog)
+    monkeypatch.setattr(reader, 'read_indices', lambda *_a, **_kw: pytest.fail('heat read coverage'))
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            heat = pool.submit(service.industry_crowding, 1, '2026-10-01', '2026-10-10')
+            try:
+                assert started.wait(3)
+                chart = pool.submit(service.chart, code='cn:000300', provider='csindex',
+                                    series='history.rolling', metric='pe_rolling')
+                assert json.loads(chart.result(timeout=3))['has_rows']
+                with db.connection(write=True) as conn:
+                    conn.execute("UPDATE index_read_revisions SET revision=revision+1 WHERE scope='indices'")
+            finally:
+                resume.set()
+            assert json.loads(heat.result())['industries'] == []
+            assert not service.cache and service.cache_bytes == 0
+    finally:
+        service.close()
+
+
 def test_chart_matches_existing_calculation_and_revision_invalidates(db):
     row = seeded(db)
     service = IndexReadService(db)
@@ -165,6 +211,7 @@ def test_monthly_zero_dividend_and_lightweight_status(db,monkeypatch):
         assert view['current']==0 and view['count']==1
         assert view['rows_by_frequency']['day']==view['rows_by_frequency']['week']==[]
         assert view['rows_by_frequency']['month'][0]['dividend_yield_date']=='2026-10-09'
+        assert json.loads(service.selection('cn:000300'))['coverage'] == read_indices(db)['coverage']
         monkeypatch.setattr('stock_analysis.domains.indices.index_read_service.read_indices',lambda *_:pytest.fail('status must not read coverage/history'))
         assert 'operations' in json.loads(service.status())
     finally:service.close()

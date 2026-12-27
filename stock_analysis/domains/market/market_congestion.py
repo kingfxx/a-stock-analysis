@@ -434,7 +434,7 @@ def run(db, operation, *, http=None):
     return dict(operation_id=operation,status=status,error=error,channels=completed)
 
 
-def read(db, *, start=None, end=None, index_code='cn:000001'):
+def read(db, *, start=None, end=None, index_code='cn:000001', compact=False):
     from stock_analysis.domains.indices.index_prices import read_overlay
     for boundary in (start,end):
         if boundary is not None:
@@ -486,12 +486,20 @@ def read(db, *, start=None, end=None, index_code='cn:000001'):
     conflicts=[dict(date=d,values={r['channel']:r['value'] for r in by_date[d]}) for d in conflicts]
     legu_valid={r['observation_date'] for r in actual if r['provider']=='legu'}
     supplemented=sorted({r['observation_date'] for r in actual if r['channel']==CALCULATED_CHANNEL}-legu_valid)
-    return dict(channels=channels,latest=latest,known_dates=len({r['observation_date'] for r in rows}),valid_dates=len(valid),
+    result = dict(channels=channels,latest=latest,known_dates=len({r['observation_date'] for r in rows}),valid_dates=len(valid),
         supplemented_dates=supplemented,source_missing_dates=sorted({r['observation_date'] for r in rows if r['provider']=='legu'}-legu_valid),
         missing_dates=missing,coverage='unknown',conflict_dates=[r['date'] for r in conflicts],conflicts=conflicts,initialized=ready,running=running,
         schedule=dict(schedule) if schedule else dict(enabled=0,local_time='18:00',timezone='Asia/Shanghai'),
         last_check=dict(check) if check else None,operations=operations,broad_indices=broad,overlay=overlay,
         point_revision=revision[0] if revision else None,definition=DEFINITIONS[identity('api_history')])
+    if compact:
+        fields = ('observation_date', *VALUE_FIELDS)
+        result['row_fields'] = fields
+        for channel in channels.values():
+            channel['rows'] = [[row[key] for key in fields] for row in channel['rows']]
+        if overlay.get('rows'):
+            overlay['rows'] = [[row['observation_date'], row['close']] for row in overlay['rows']]
+    return result
 
 
 def scheduled_tick(db, *, now=None, execute=run):

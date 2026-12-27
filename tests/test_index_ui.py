@@ -343,6 +343,34 @@ def test_index_views_match_stock_rules_and_preserve_raw_values():
     assert monthly['pe_rolling']['10']['rows_by_frequency']['week'] == []
 
 
+def test_valuation_starts_before_secondary_panels(index_server):
+    from urllib.parse import urlparse, parse_qs
+    playwright = pytest.importorskip('playwright.sync_api')
+    base, calls, _ = index_server
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(channel='msedge', headless=True)
+        try:
+            page = browser.new_page()
+            events = []
+            def track(request):
+                url = urlparse(request.url)
+                if url.path.startswith('/api/indices/'):
+                    events.append((url.path.split('/')[-1], parse_qs(url.query)))
+            page.on('request', track)
+            page.on('response', lambda response: events.append(('chart-response', {}))
+                    if '/api/indices/chart?' in response.url else None)
+            page.goto(base+'/indices', wait_until='networkidle')
+            names = [name for name, _ in events]
+            assert events[names.index('catalog')][1] == {'view':['selected'], 'code':['cn:000300']}
+            for panel in ('congestion', 'industry-crowding'):
+                assert names.index('chart-response') < names.index(panel)
+                assert names.count(panel) == 1
+            assert events[names.index('congestion')][1]['compact'] == ['1']
+            assert not calls
+        finally:
+            browser.close()
+
+
 def test_browser_industry_primary_and_secondary_selection(index_server):
     from stock_analysis.domains.indices.index_repository import catalog
     base, calls, database = index_server

@@ -6,7 +6,7 @@ const methods={source_disclosed:'来源披露口径，详细权重待核对',ord
 let crowdingData=null;
 const isSpread=()=>metricFamily==='equity_bond_spread';
 const isDailyMetric=()=>metricFamily==='crowding'||isSpread();
-function hasRollingPE(code){return data.coverage.some(row=>row.index_code===code&&row.provider==='csindex'&&row.series_key==='history.rolling'&&row.definition_version==='v1'&&row.frequency==='daily'&&row.pe_rolling_count>0);}
+function hasRollingPE(code){return data.rolling_codes?.includes(code) ?? data.coverage.some(row=>row.index_code===code&&row.provider==='csindex'&&row.series_key==='history.rolling'&&row.definition_version==='v1'&&row.frequency==='daily'&&row.pe_rolling_count>0);}
 let industryCrowdingRequest=0,industryCrowdingController,industryCrowdingData=null,industryCrowdingSortDate=null;
 let data,history=[],selectedSummary,views={},metricFamily='pe',historyRevision=0,historyController,pointOverlay=false,pointData,pointCode,pointController,shownIndexCode;
 const indexSelectionKey='investment-index-selection-v1';
@@ -39,16 +39,38 @@ const preferred=choices.some(([code])=>code===old)?old:el('kind').value==='broad
 options('code',choices,preferred);
 if(industry){const parent=el('parent').value;options('industry-second',[['','全部二级行业'],...data.catalog.filter(row=>row.index_type==='industry'&&row.industry_level===2&&parentOf(row)===parent).map(row=>[row.index_code,row.name])],restored?.industry_level===2?restored.index_code:el('industry-second').value);el('code').value=el('industry-second').value||parent;}
 const selected=data.catalog.find(row=>row.index_code===el('code').value);el('current-index-name').textContent=selected?.name||'暂无指数';el('current-index-code').textContent=selected?.index_code||'—';renderMetricButtons();renderSeries(old!==el('code').value);updateSelectedIndex(selected);}
-function renderSeries(reset=false){
+let coverageRequest=0,catalogRequest=0;
+const coveredCodes=new Set();
+async function renderSeries(reset=false){
+const request=++coverageRequest,code=el('code').value;
 const industry=el('kind').value==='industry',old=reset?'':el('series').value;
 el('series-control').hidden=industry||isDailyMetric();
+if(code && data.coverage_code && !coveredCodes.has(code)){
+  historyRevision++;historyController?.abort();
+  history=[];views={};selectedSummary=null;crowdingData=null;
+  options('series',[]);options('metric',[]);el('definition').textContent='';
+  el('coverage').textContent='正在读取所选指数…';draw();
+  try{
+    const result=await api('/api/indices/catalog?'+new URLSearchParams({view:'coverage',code}));
+    if(request!==coverageRequest)return;
+    if(result.revision!==data.revision)return load(true);
+    data.coverage.push(...result.coverage);
+    coveredCodes.add(code);
+  }catch(error){
+    if(request===coverageRequest)el('coverage').textContent=error.message;
+    startSecondaryPanels();
+    return;
+  }
+}
 const preferred=metricFamily==='pb'?'legu|pb.ordinary':metricFamily==='pe'?'csindex|history.rolling':'';
 const rows=data.coverage.filter(row=>row.index_code===el('code').value&&(!industry||row.provider==='sws'&&row.series_key==='analysis.daily')&&fieldFor(row)&&row[fieldFor(row)+'_count']>0);
 const rank=row=>`${row.provider}|${row.series_key}`===preferred?0:row.series_key.endsWith('.ordinary')?1:row.series_key==='dashboard'?3:2;
 rows.sort((a,b)=>rank(a)-rank(b)||b.observations-a.observations||a.series_key.localeCompare(b.series_key));
 options('series',rows.map(row=>[`${row.provider}|${row.series_key}|${row.definition_version}`,`${providers[row.provider]} · ${row.series_key==='dashboard'?'每日板块 '+metricNames[metricFamily]:seriesNames[row.series_key]||row.series_key} · ${row.frequency==='monthly'?'月度':'日度'}`]),old);
-loadHistory();}
-async function loadHistory(){const revision=++historyRevision;historyController?.abort();historyController=new AbortController();if(isDailyMetric()){loadCrowding(revision);if(isSpread()&&pointOverlay&&el('code').value&&pointCode!==el('code').value)loadPointOverlay(el('code').value);return;}try{const code=el('code').value,choice=el('series').value;if(!code||!choice){history=[];views={};selectedSummary=null;options('metric',[]);el('definition').textContent='';el('coverage').textContent='该指数暂无可用的'+metricNames[metricFamily]+'数据';draw();return;}
+await loadHistory();
+if(request===coverageRequest)startSecondaryPanels();
+}
+async function loadHistory(){const revision=++historyRevision;historyController?.abort();historyController=new AbortController();if(isDailyMetric()){const loading=loadCrowding(revision);if(isSpread()&&pointOverlay&&el('code').value&&pointCode!==el('code').value)loadPointOverlay(el('code').value);return loading;}try{const code=el('code').value,choice=el('series').value;if(!code||!choice){history=[];views={};selectedSummary=null;options('metric',[]);el('definition').textContent='';el('coverage').textContent='该指数暂无可用的'+metricNames[metricFamily]+'数据';draw();return;}
 const [provider,series,definition]=choice.split('|'),summary=data.coverage.find(row=>row.index_code===code&&row.provider===provider&&row.series_key===series&&row.definition_version===definition);selectedSummary=summary;history=[];views={};const field=fieldFor(summary);options('metric',field?[[field,labels[field]]]:[]);el('coverage').textContent='正在读取所选指数…';
 const key=new URLSearchParams({code,provider,series,definition,metric:field}).toString();let result;
 if(chartCache.has(key)){const cached=chartCache.get(key);chartCache.delete(key);chartCache.set(key,cached);result=JSON.parse(cached.text);}else{const response=await fetch('/api/indices/chart?'+key,{cache:'no-store',signal:historyController.signal});const text=await response.text();result=JSON.parse(text);if(!response.ok)throw Error(result.error||'请求失败');if(revision!==historyRevision)return;if(result.revision!==data.revision){clearChartCache();await load(true);return;}rememberChart(key,text);}
@@ -207,7 +229,24 @@ function drawIndustryCrowding(){
   }));
 }
 
-async function load(refreshChoices=true){try{const catalog=await api('/api/indices/catalog');if(refreshChoices||!data||catalog.revision!==data.revision){if(!data||catalog.revision!==data.revision)clearChartCache();data=catalog;renderParents();renderCodes();}el('catalog-error').hidden=true;el('catalog-error').textContent='';}catch(error){el('catalog-error').textContent=error.message;el('catalog-error').hidden=false;}}
+async function load(refreshChoices=true){
+  const request=++catalogRequest;
+  const code=pendingIndexNavigation||pendingIndexSelection?.code||el('code').value||'cn:000300';
+  try{
+    const catalog=await api('/api/indices/catalog?'+new URLSearchParams({view:'selected',code}));
+    if(request!==catalogRequest)return;
+    if(refreshChoices||!data||catalog.revision!==data.revision){
+      if(!data||catalog.revision!==data.revision)clearChartCache();
+      coveredCodes.clear();coveredCodes.add(catalog.coverage_code);
+      data=catalog;renderParents();renderCodes();
+    }
+    el('catalog-error').hidden=true;el('catalog-error').textContent='';
+  }catch(error){
+    if(request!==catalogRequest)return;
+    el('catalog-error').textContent=error.message;el('catalog-error').hidden=false;
+    startSecondaryPanels();
+  }
+}
 // Refresh the local catalog on return without reading collection operation status.
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load(false);});
 window.addEventListener('focus',()=>load(false));
@@ -220,5 +259,14 @@ el('industry-companies').onclick=()=>{const selected=data.catalog.find(row=>row.
 api('/api/stock-groups').then(library=>window.initStockPicker({stock_library:library,code:stock||''})).catch(error=>{el('stock-picker-message').textContent='股票列表读取失败：'+error.message;});
 const indexNoteState={get code(){return el('code').value?'index:'+el('code').value:'';},get name(){return data?.catalog.find(row=>row.index_code===el('code').value)?.name||'';}};
 window.initInvestmentNotes(indexNoteState,{kind:'index',snapshotContext:()=>{const [provider,series,definition]=el('series').value.split('|');return {sources:(data?.coverage||[]).filter(row=>row.index_code===el('code').value).map(row=>({value:[row.provider,row.series_key,row.definition_version].join('|'),label:(providers[row.provider]||row.provider)+' · '+(seriesNames[row.series_key]||row.series_key)})),group:isSpread()?'index_spread':metricFamily==='crowding'?'index_crowding':'index_valuation',provider,series,definition,years:el('range').value};}});
-load();loadIndustryCrowding();
+let secondaryStarted=false;
+function startSecondaryPanels(){
+  if(secondaryStarted)return;
+  secondaryStarted=true;
+  document.dispatchEvent(new Event('index-valuation-ready'));
+  if(!industryCrowdingRequest)loadIndustryCrowding();
+}
+// A slow or unavailable primary chart must not prevent the other panels from loading.
+setTimeout(startSecondaryPanels,4000);
+load();
 })();

@@ -23,7 +23,8 @@ class IndicesRoutes:
             try:
                 query=parse_qs(parsed.query)
                 self._ai_reply(market_congestion.read(Database(app.settings.DATABASE_PATH),start=query.get('start',[None])[0],
-                    end=query.get('end',[None])[0],index_code=query.get('code',['cn:000001'])[0]))
+                    end=query.get('end',[None])[0],index_code=query.get('code',['cn:000001'])[0],
+                    compact=query.get('compact') == ['1']))
             except (ValueError,TypeError,OSError,StorageError,sqlite3.DatabaseError) as exc:
                 self._ai_reply({'error':str(exc)},400)
             return True
@@ -65,7 +66,15 @@ class IndicesRoutes:
                     reader = self.server.index_reader
                 query = parse_qs(parsed.query)
                 if parsed.path.endswith('/catalog'):
-                    body = reader.catalog()
+                    if query.get('view') == ['navigation']:
+                        body = reader.selection()
+                    elif query.get('view') in (['selected'], ['coverage']):
+                        code = query.get('code', [''])[0]
+                        if not code or len(code) > 128:
+                            raise ValueError('请指定有效的指数代码')
+                        body = reader.selection(code, navigation=query['view'] == ['selected'])
+                    else:
+                        body = reader.catalog()
                 elif parsed.path.endswith('/status'):
                     body = reader.status()
                 elif parsed.path.endswith('/price'):

@@ -292,7 +292,14 @@
     if(controller)controller.abort();controller=new AbortController();
     try {
       const code=el('index').value===leguCloseKey?'cn:000001':el('index').value;
-      const result=await api('/api/indices/congestion?'+new URLSearchParams({code}),null,controller.signal);
+      const result=await api('/api/indices/congestion?'+new URLSearchParams({code,compact:'1'}),null,controller.signal);
+      if(result.row_fields){
+        const fields=result.row_fields;
+        for(const channel of Object.values(result.channels)){
+          channel.rows=channel.rows.map(values=>Object.fromEntries(fields.map((key,i)=>[key,values[i]])));
+        }
+        if(result.overlay.rows)result.overlay.rows=result.overlay.rows.map(([observation_date,close])=>({observation_date,close}));
+      }
       if(number!==requestNumber)return;
       data=result;render();
     }catch(error){if(error.name!=='AbortError')el('status').textContent='读取失败：'+error.message;}
@@ -322,5 +329,7 @@
   };
   document.addEventListener('visibilitychange',()=>{clearTimeout(pollTimer);pollTimer=null;if(!document.hidden)pollProgress();});
   document.addEventListener('index-collection-change',event=>{if(event.detail?.source!=='congestion')pollProgress();});
-  load();
+  function start(){if(!requestNumber)load();}
+  document.addEventListener('index-valuation-ready',start,{once:true});
+  setTimeout(start,4000);
 })();

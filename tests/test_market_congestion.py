@@ -256,6 +256,14 @@ def test_http_contract_defaults_schedule_and_read_only(live):
     base,database,calls=live
     session=requests.Session();session.trust_env=False
     result=session.get(base+'/api/indices/congestion',timeout=5).json()
+    compact=session.get(base+'/api/indices/congestion?compact=1',timeout=5).json()
+    fields = compact.pop('row_fields')
+    assert fields == ['observation_date', 'value', 'close', 'top5_amount_yi', 'total_amount_yi']
+    for name, channel in result['channels'].items():
+        channel['rows'] = [[row[key] for key in fields] for row in channel['rows']]
+    if result['overlay'].get('rows'):
+        result['overlay']['rows'] = [[r['observation_date'], r['close']] for r in result['overlay']['rows']]
+    assert compact == result
     assert result['latest']['value']==.4166 and len(result['broad_indices'])==2
     assert not calls
     assert session.post(base+'/api/indices/congestion/schedule',json={'enabled':True,'local_time':'18:30'},timeout=5).json()['local_time']=='18:30'
@@ -374,7 +382,7 @@ def test_browser_dual_axes_all_broad_ranges_and_read_only(live):
             assert page.locator('#congestion-range').input_value()=='5'
             assert page.locator('#congestion-frequency').input_value()=='auto'
             assert page.locator('#congestion-index').locator('option:checked').inner_text()=='上证指数'
-            assert page.locator('#congestion-date').inner_text()=='2026-10-16'
+            assert page.locator('#congestion-date').inner_text()=='2026-10-16  15691 亿'
             assert not page.locator('#congestion-coverage').is_visible()
             assert page.locator('#congestion-chart').evaluate("n=>n.data.map(t=>t.name)")==['大盘拥挤度','上证指数']
             assert page.locator('#congestion-chart').evaluate("n=>n._fullLayout.xaxis.hoverformat")=='%Y-%m-%d'
