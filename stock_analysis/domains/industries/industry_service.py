@@ -636,16 +636,15 @@ class IndustryService:
                     (item['import_id'],quarter)))
             legacy_quarters=tuple(q for q in aggregation_versions)
             legacy_query=(
-                "SELECT c.* FROM sw_industry_cap_quarters c JOIN sw_imports i ON i.id=c.import_id "
-                "WHERE coalesce(json_extract(i.source_manifest_json,'$.scope'),'')!='market_snapshot_industry_cap_aggregation' "
+                "WITH chosen AS (SELECT q.quarter, max(q.import_id) AS import_id "
+                "FROM sw_industry_cap_quarters q JOIN sw_imports i ON i.id=q.import_id "
+                "WHERE i.status='complete' "
+                "AND coalesce(json_extract(i.source_manifest_json,'$.scope'),'')!='market_snapshot_industry_cap_aggregation' "
                 "AND coalesce(json_extract(i.source_manifest_json,'$.cap_status'),'')!='rejected' "
-                "AND i.status='complete' AND c.import_id=(SELECT max(c2.import_id) "
-                "FROM sw_industry_cap_quarters c2 JOIN sw_imports i2 ON i2.id=c2.import_id "
-                "WHERE c2.quarter=c.quarter AND i2.status='complete' "
-                "AND coalesce(json_extract(i2.source_manifest_json,'$.scope'),'')!='market_snapshot_industry_cap_aggregation' "
-                "AND coalesce(json_extract(i2.source_manifest_json,'$.cap_status'),'')!='rejected')")
+                "GROUP BY q.quarter) "
+                "SELECT c.* FROM sw_industry_cap_quarters c JOIN chosen USING (import_id, quarter)")
             if legacy_quarters:
-                legacy_query += f" AND c.quarter NOT IN ({','.join('?' for _ in legacy_quarters)})"
+                legacy_query += f" WHERE c.quarter NOT IN ({','.join('?' for _ in legacy_quarters)})"
             legacy_query += ' ORDER BY c.quarter,c.industry_code'
             caps.extend(dict(row) for row in conn.execute(legacy_query,legacy_quarters))
             data = {'import':dict(latest),'catalog':catalog,'members':members,'periods':periods,
@@ -828,7 +827,10 @@ class IndustryService:
                 path.insert(0,node['code'])
                 node = bycode.get(node['parent_code'])
             paths[m['stock_code']] = path
-        groups = {r['code']:[s for s,path in paths.items() if r['code'] in path] for r in data['catalog']}
+        groups = {r['code']: [] for r in data['catalog']}
+        for stock, path in paths.items():
+            for industry_code in path:
+                groups[industry_code].append(stock)
         groups['all'] = list(paths)
         periods = [p for p in data['periods'] if mode != 'annual' or p.endswith('12-31')]
         if period and period not in periods:
