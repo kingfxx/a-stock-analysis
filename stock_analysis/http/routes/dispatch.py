@@ -47,6 +47,8 @@ def get(self):
         return
     if self._get_research_report_file(parsed):
         return
+    if self._get_database_checks(parsed):
+        return
     if self._get_maintenance_backups(parsed):
         return
     if self._get_ai(parsed):
@@ -101,6 +103,8 @@ def post(self):
     if self._post_notes(path):
         return
     if self._post_portfolio(path):
+        return
+    if self._post_database_checks(path):
         return
     if self._post_maintenance_compact(path):
         return

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 COOKIE = '__Host-investment'
 MAX_BODY = 8 * 1024**2
 _LOCAL_WRITES = {
+    '/api/maintenance/database-checks/run',
     '/api/stock-groups',
     '/api/notes/document', '/api/notes/associate', '/api/notes/snapshot',
     '/api/portfolio/manual/trade', '/api/portfolio/manual/transfer',

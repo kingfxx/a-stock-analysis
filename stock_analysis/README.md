@@ -7,7 +7,8 @@
 | `paths.py` | 稳定的项目、数据与前端根路径 |
 | `infrastructure/runtime_settings.py` | 桌面默认模式与 NAS 隔离策略。镜像入口和挂载校验见 [NAS 演练说明](../deploy/nas/README.md)，不改变 AppSettings 的路径字段 |
 | `runtime.py` | HTTP 服务、唯一调度器、退出与恢复重载生命周期 |
-| `infrastructure/startup_timing.py` | NAS 初始化线程的分段计时，进入服务循环前结束。日志查看方式见 [更新说明](../deploy/nas/UPDATE.md)。 |
+| `infrastructure/startup_timing.py` | Windows 托盘和 NAS 初始化线程的分段计时，进入服务循环前结束。日志查看方式见 [更新说明](../deploy/nas/UPDATE.md)。 |
+| `infrastructure/startup_state.py` | 实例锁内的单次正常退出凭据与数据库文件身份核对 |
 | `runtime_control.py` | 可选桌面生命周期控制：事件循环就绪、恢复换绑、关闭准入后检查活动与安全退出；不导入 UI |
 | `container_control.py` | NAS 复用 RuntimeControl 和 RequestGate，处理发布冻结、就绪检查、停机取消和等待。信号与容器内 Unix 套接字适配在 deploy/nas/tools |
 | `deploy/nas/tools/migration.py` | 一次性离线快照、证据哈希和卷暂存。复用 SQLite 备份及正式财报清单，容器只在通过校验后登记新卷。 |
@@ -16,6 +17,7 @@
 | `maintenance/nas_upgrade.py` | 容器内迁移历史预检、持锁复核及迁移前 SQLite 备份登记。普通候选不制作升级快照。 |
 | `desktop/` | 可选 Windows 托盘、命名互斥量/激活事件及轮转日志；通过 runtime 控制后台，与 HTTP 共用一个进程 |
 | `desktop/restart.py` | 托盘重启的完整进程交接：同环境 pythonw 启动、等待原进程退出，保留端口且不重复打开浏览器；不导入业务模块 |
+| `maintenance/database_checks.py` | 手动只读校验任务、门禁活动登记及最近一次摘要 |
 | `maintenance/runtime_activity.py` | 退出前检查持久化采集、同步、分析状态；NAS 发布复查备份与子进程锁，宿主停机按原采集状态请求取消 |
 | `infrastructure/idle_cache.py` | 有界缓存的逐条单调时钟访问记录及一小时空闲释放，复用各领域原锁；应用回收回调由唯一 Scheduler 的30秒循环调用，不另建线程 |
 | `infrastructure/memory_reclaim.py` | 无前台请求一小时且无任务时，每小时GC及Windows未使用LFH堆页回收，记录前后真实内存；复用原请求/恢复门禁，不压活跃工作集；runtime拥有实例 |

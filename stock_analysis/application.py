@@ -91,14 +91,18 @@ def stock_collections():
 
 def collection_management(db=None):
     from stock_analysis.collection.collection_management import CollectionManagement
-    return CollectionManagement(db or Database(settings.DATABASE_PATH), industry_service(), stock_collections())
+    return CollectionManagement(db or Database(settings.DATABASE_PATH), industry_service(db), stock_collections())
 
-def industry_service():
+def industry_service(initialized_db=None):
     with _SERVICE_LOCK:
         key = str(Path(settings.DATABASE_PATH).resolve())
+        if initialized_db is not None and initialized_db.path != Path(key):
+            raise ValueError('行业服务与运行数据库配置不符')
         if key not in _INDUSTRY_SERVICES:
-            db = Database(settings.DATABASE_PATH)
-            db.initialize()
+            db = initialized_db
+            if db is None:
+                db = Database(key)
+                db.initialize()
             _INDUSTRY_SERVICES[key] = IndustryService(db)
         return _INDUSTRY_SERVICES[key]
 
@@ -134,11 +138,11 @@ def analysis_history(*, business=False):
                            include_company_reports=not business)
 
 
-def _initialize_runtime(db, skip_legacy=False):
-    runtime = db.initialize()
+def _initialize_runtime(db, skip_legacy=False, *, integrity=True, prepared=None):
+    runtime = db.initialize() if prepared is None else prepared
     StockCleanupService(db).recover()
     checkpoint('清理任务恢复')
-    db.check()
+    db.check_startup(integrity=integrity or runtime['migrated'])
     checkpoint('数据库检查收尾')
     db.automatic_backup()
     checkpoint('自动备份检查及到期执行')
@@ -183,6 +187,11 @@ def _runtime_worker_activity():
                     return True
         return any(
             s.worker and s.worker.is_alive() for s in _AI_SERVICES.values())
+
+def database_checks(db, gate):
+    from stock_analysis.maintenance.database_checks import DatabaseChecks
+    return DatabaseChecks(db, gate, worker_active=_runtime_worker_activity)
+
 
 def _restore_activity():
     with Database(settings.DATABASE_PATH).connection() as conn:

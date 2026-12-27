@@ -38,9 +38,13 @@ def _validate_origins(row, retained, runs):
             raise ValueError(f"Invalid retained financing origin: {row['trade_date']} {field}")
 
 
-def check_retained_fields(conn):
-    runs = {r["id"]: r for r in conn.execute("SELECT * FROM sync_runs")}
+def check_retained_fields(conn, *, check_cancelled=lambda: None):
+    runs = {}
+    for run in conn.execute("SELECT id,instrument_id,source,dataset,adjustment,status FROM sync_runs WHERE dataset='financing'"):
+        check_cancelled()
+        runs[run["id"]] = run
     for row in conn.execute("SELECT * FROM financing_daily"):
+        check_cancelled()
         _, retained, _ = effective_fields(row)
         _validate_origins(row, retained, runs)
 
@@ -87,7 +91,6 @@ def migrate_financing(conn):
     conn.execute("ALTER TABLE financing_daily_compact RENAME TO financing_daily")
     for statement in constraints:
         conn.execute(statement)
-    check_retained_fields(conn)
     if [r[0] for r in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise ValueError("Financing migration integrity check failed")
     if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:

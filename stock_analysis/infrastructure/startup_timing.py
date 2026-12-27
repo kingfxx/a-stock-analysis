@@ -1,4 +1,4 @@
-"""Sequential, non-overlapping timings scoped to one NAS startup thread."""
+"""Sequential, non-overlapping timings scoped to one startup thread."""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from time import perf_counter
@@ -14,16 +14,16 @@ def checkpoint(label):
 
 
 @contextmanager
-def startup_timing(enabled):
+def startup_timing(enabled, *, label="NAS启动"):
     if not enabled:
         yield
         return
     start = previous = perf_counter()
 
-    def report(label):
+    def report(stage):
         nonlocal previous
         now = perf_counter()
-        print(f'[NAS启动] +{now - previous:.3f}s 累计 {now - start:.3f}s  {label}', flush=True)
+        print(f'[{label}] +{now - previous:.3f}s 累计 {now - start:.3f}s  {stage}', flush=True)
         previous = now
 
     token = _report.set(report)

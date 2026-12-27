@@ -10,7 +10,7 @@ from stock_analysis.infrastructure import storage
 from stock_analysis.domains.financials.financial_storage import (
     MAGIC, HEADER_BYTES, MAX_RAW_BYTES, compress_json, decompress_json, financial_row,
 )
-from stock_analysis.infrastructure.storage import Database, StorageError, SyncKey, SyncResult, instance_lock
+from stock_analysis.infrastructure.storage import Database, SyncKey, SyncResult, instance_lock
 
 
 RAW = '{"未知字段":[null,0,-3,"0.000000","--",""],"data":[],"rCurrency":"CNY"}'
@@ -110,7 +110,15 @@ def test_new_writes_compressed_backup_restore_and_damage_detection(tmp_path):
     assert restored.check()['integrity']=='ok'
     with database.connection(write=True) as conn:
         conn.execute('UPDATE financial_reports SET raw_json=?',(compress_json(RAW)[:-1],))
-    with pytest.raises(StorageError):
-        database.check()
+    assert database.check()['integrity'] == 'ok'
+    from stock_analysis.maintenance.database_checks import DatabaseChecks
+    from stock_analysis.maintenance.database_restore import RequestGate
+    gate = RequestGate()
+    checks = DatabaseChecks(database, gate, worker_active=lambda: False)
+    assert gate.enter()
+    checks.start('financial_json')
+    gate.leave()
+    checks.worker.join(5)
+    assert checks.state()['task']['items']['financial_json']['status'] == 'failed'
     with pytest.raises(ValueError):
         database.financial_reports(identity,'sina','lrb')

@@ -85,3 +85,9 @@
 .maintenance-head #maintenance-refresh[hidden]{display:none}.schedule-header-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}#collection-overview-refresh{font:inherit;font-size:12px;line-height:1.5;padding:4px 10px;border-radius:5px;border:1px solid var(--line);background:transparent;color:var(--muted)}#collection-overview-refresh:hover{color:var(--ink);border-color:var(--cyan)}
 
 .collection-fields [data-weekdays]{display:flex;flex-wrap:wrap;gap:8px 12px;border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin:0}.collection-fields [data-weekdays] label{display:flex;align-items:center;gap:4px}.collection-fields [data-weekdays] input{width:16px;height:16px}.collection-fields [data-weekdays][hidden]{display:none!important}
+
+.maintenance-checks .maintenance-controls{margin-bottom:8px}
+.maintenance-check-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line);font-size:13px;color:var(--text)}
+.maintenance-check-row small{display:block;margin-top:4px;color:var(--muted);line-height:1.5}
+.maintenance-check-row button{flex:none;font-size:12px}
+.maintenance-checks button:disabled{opacity:.45;cursor:not-allowed}

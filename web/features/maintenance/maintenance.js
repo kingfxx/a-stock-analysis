@@ -25,6 +25,19 @@
       <p id="maintenance-status" role="status" aria-live="polite">切换到此页后读取统计。</p>
       <div id="maintenance-overview"></div>
 
+
+      <section class="panel maintenance-restore maintenance-checks" aria-labelledby="maintenance-checks-title">
+        <div class="maintenance-controls"><h3 id="maintenance-checks-title">数据库校验</h3><button type="button" data-check-item="all" disabled>执行全部</button></div>
+        <p>手动只读检查当前库。结果对应检查时的快照，覆盖数据库结构和指定的存储格式。</p>
+        <p id="maintenance-check-status" role="status" aria-live="polite">尚未读取校验状态。</p>
+        <div class="maintenance-check-items">${[
+          ['integrity','SQLite 完整性','检查数据库文件结构和索引。'],
+          ['foreign_keys','外键','检查引用的记录是否存在。'],
+          ['financing','融资保留字段','核对保留字段与其来源记录是否一致。'],
+          ['financial_json','财务 JSON','解码压缩财务记录，核对内容和哈希。'],
+          ['index_prices','指数行情存储','核对紧凑行情存储格式。']
+        ].map(([key,label,description])=>`<div class="maintenance-check-row"><div><strong>${label}</strong><small>${description}</small><small data-check-result="${key}">未执行</small></div><button type="button" data-check-item="${key}" aria-label="校验${label}" disabled>校验</button></div>`).join('')}</div>
+      </section>
       <section class="panel maintenance-restore"><h3>数据库恢复</h3><p>选择备份并校验，确认后恢复。当前数据库会先自动备份；PDF 和原始响应文件需单独保留。</p>
         <div class="maintenance-restore-source"><label>已有备份<select id="maintenance-backup"><option value="">请选择备份文件</option></select></label><span>或</span><label class="maintenance-file-label">选择本地文件<input id="maintenance-backup-file" type="file" accept=".sqlite3,.sqlite,.db"></label><button id="maintenance-restore-preview" type="button" disabled>校验备份</button></div>
         <p id="maintenance-restore-status" role="status" aria-live="polite">只校验不会替换当前数据。</p><div id="maintenance-restore-detail"></div><button id="maintenance-restore-open" type="button" hidden>恢复此备份…</button>
@@ -88,6 +101,81 @@
       finally{unfollowedBusy=false;renderUnfollowed();}
     });
     window.addEventListener('stock-library-updated',()=>{unfollowedLoaded=false;if(!panel.hidden&&!el('maintenance-stocks-panel').hidden&&!unfollowedBusy)loadUnfollowed();});
+    const checkButtons=[...panel.querySelectorAll('[data-check-item]')];
+    const checkStatus=el('maintenance-check-status');
+    const checksVisible=()=>!panel.hidden&&!el('maintenance-database-panel').hidden&&!document.hidden;
+    const checkLabels={pending:'等待执行',running:'校验中',passed:'通过',failed:'失败',interrupted:'未完成',skipped:'未执行'};
+    let checkTimer,checkRequest,checkSession='',checkRunning=false,checkSubmitting=false,checksWereVisible=false;
+    function checkControls(){
+      checkButtons.forEach(button=>button.disabled=!checkSession||checkRunning||checkSubmitting);
+    }
+    function renderChecks(task){
+      checkRunning=task?.status==='running';
+      const completed=Object.values(task?.items||{}).filter(row=>['passed','failed'].includes(row.status)).length;
+      const total=Object.keys(task?.items||{}).length;
+      const summary=checkRunning?`校验中（${completed}/${total}）`:
+        task?.status==='passed'&&task.selection==='all'?'本次全部通过':checkLabels[task?.status];
+      checkStatus.textContent=task?[summary,task.finished_at?date(task.finished_at):'',task.error,task.report_error].filter(Boolean).join(' · '):'尚无校验结果。';
+      for(const result of panel.querySelectorAll('[data-check-result]')){
+        const row=task?.items?.[result.dataset.checkResult];
+        result.textContent=row?[checkLabels[row.status],row.started_at?date(row.started_at):'',row.elapsed_ms===undefined?'':`${(row.elapsed_ms/1000).toFixed(2)} 秒`,row.error].filter(Boolean).join(' · '):'未执行';
+      }
+      checkControls();
+    }
+    async function loadChecks(){
+      if(!checksVisible()||checkRequest)return;
+      clearTimeout(checkTimer);
+      const controller=new AbortController();
+      checkRequest=controller;
+      try{
+        const response=await fetch('/api/maintenance/database-checks',{cache:'no-store',signal:controller.signal});
+        const data=await response.json();
+        if(!response.ok)throw new Error(data.error||'状态读取失败');
+        checkSession=data.session_token;
+        renderChecks(data.task);
+      }catch(error){
+        if(error.name!=='AbortError')checkStatus.textContent='读取校验状态失败：'+error.message;
+      }finally{
+        if(checkRequest===controller){
+          checkRequest=null;
+          if(checkRunning&&checksVisible())checkTimer=setTimeout(loadChecks,1500);
+        }
+      }
+    }
+    function checkVisibility(){
+      const visible=checksVisible();
+      if(visible===checksWereVisible)return;
+      checksWereVisible=visible;
+      if(visible)loadChecks();
+      else{
+        clearTimeout(checkTimer);
+        checkRequest?.abort();
+        checkRequest=null;
+      }
+    }
+    new MutationObserver(checkVisibility).observe(panel,{attributes:true,attributeFilter:['hidden'],subtree:true});
+    document.addEventListener('visibilitychange',checkVisibility);
+    checkButtons.forEach(button=>button.onclick=async()=>{
+      if(checkRunning||checkSubmitting)return;
+      checkSubmitting=true;
+      checkControls();
+      try{
+        const response=await fetch('/api/maintenance/database-checks/run',{
+          method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':checkSession},
+          body:JSON.stringify({item:button.dataset.checkItem})
+        });
+        const data=await response.json();
+        if(!response.ok)throw new Error(data.error||'未能提交校验');
+        checkRunning=true;
+        checkStatus.textContent='校验已提交。';
+        await loadChecks();
+      }catch(error){
+        checkStatus.textContent=error.message;
+      }finally{
+        checkSubmitting=false;
+        checkControls();
+      }
+    });
     const restoreStatus=message=>{el('maintenance-restore-status').textContent=message;};
     function invalidatePreview(){preview=null;el('maintenance-restore-open').hidden=true;el('maintenance-restore-detail').innerHTML='';}
     function sourceSelected(){return Boolean(el('maintenance-backup-file').files.length||el('maintenance-backup').value);}
@@ -207,7 +295,7 @@
       }catch(error){el('maintenance-status').textContent='统计未更新：'+error.message;}
       finally{loading=false;el('maintenance-refresh').disabled=compactBusy;el('maintenance-compact-open').disabled=compactBusy||restoreBusy;}
     }
-    el('maintenance-refresh').addEventListener('click',()=>{if(!el('maintenance-collection-panel').hidden)loadCollections();else if(!el('maintenance-database-panel').hidden)load(true);});
+    el('maintenance-refresh').addEventListener('click',()=>{if(!el('maintenance-collection-panel').hidden)loadCollections();else if(!el('maintenance-database-panel').hidden){loadChecks();load(true);}});
     window.addEventListener('stock-cleanup-complete',()=>{storageDirty=true;unfollowedLoaded=false;if(!panel.hidden)loadActiveTab();});
     el('maintenance-search').addEventListener('input',renderRows);el('maintenance-category').addEventListener('change',renderRows);
     panel.querySelector('thead').addEventListener('click',event=>{const button=event.target.closest('[data-maintenance-sort]');if(!button)return;const key=button.dataset.maintenanceSort;direction=key===sort?-direction:(['rows','table_bytes','index_bytes','total_bytes','updated_at'].includes(key)?-1:1);sort=key;renderRows();});

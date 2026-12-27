@@ -58,6 +58,9 @@ class ContainerControl(RuntimeControl):
                     maintenance = gate.blocked and self.phase != 'frozen'
                 if maintenance or server.restore_manager.pending:
                     return
+                checks = getattr(server, 'database_checks', None)
+                if checks is not None:
+                    checks.cancel()
                 if not cancelled or (recheck and not active):
                     if server.scheduler:
                         server.scheduler.stop_event.set()

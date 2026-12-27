@@ -25,8 +25,7 @@ def prepare(db, marker: Path, instance):
     """Called with exclusive instance and worker locks before starting any service."""
     value = marker.read_text(encoding='ascii')
     if re.fullmatch('[a-f0-9]{32}', value):  # P7 rehearsal, with its own snapshot
-        db.initialize()
-        return
+        return db.initialize()
     request = json.loads(value)
     run = request['run']
     if not re.fullmatch('[a-f0-9]{32}', run) or request['instance'] != instance:
@@ -61,7 +60,7 @@ def prepare(db, marker: Path, instance):
             registered = True
 
         try:
-            db.initialize(before_migration=record)
+            return db.initialize(before_migration=record)
         except Exception:
             # Only this explicit proof permits the host to abort a failed backup.
             if not registered:

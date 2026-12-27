@@ -93,3 +93,24 @@ def test_restore_rebind_revokes_sessions_and_clears_services(sessions, monkeypat
     server.serve(8768, nas_check=lambda _: None, nas_access=NasAccess('https://intranet.test:8768', auth),
                  proxy_socket=tmp_path / 'upstream.sock', notes_root=tmp_path)
     assert seen == ['cleared']
+
+def test_database_checks_post_keeps_nas_https_origin_and_session_requirements(sessions):
+    from types import SimpleNamespace
+
+    auth, _ = sessions
+    cookie, _ = auth.login('valid')
+    access = NasAccess('https://intranet.test', auth)
+    path = '/api/maintenance/database-checks/run'
+    for origin, token, expected in ((access.origin, cookie, 200), ('https://other.test', cookie, 403),
+                                    (access.origin, 'invalid', 401)):
+        headers = Message()
+        headers['Host'] = headers['X-Forwarded-Host'] = access.host
+        headers['X-Forwarded-Proto'] = 'https'
+        headers['Origin'] = origin
+        headers['Cookie'] = f'{COOKIE}={token}'
+        headers['Content-Length'] = '14'
+        headers['Content-Type'] = 'application/json'
+        replies = []
+        handler = SimpleNamespace(path=path, headers=headers, _ai_reply=lambda payload, status: replies.append(status))
+        assert access.admit(handler, path, 'POST', False) == (expected == 200)
+        assert replies == ([] if expected == 200 else [expected])

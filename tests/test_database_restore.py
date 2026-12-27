@@ -137,7 +137,8 @@ def test_http_restore_reloads_listener_and_protects_session(tmp_path,monkeypatch
                  '_PORTFOLIO_SERVICES','_LOCAL_REFERENCE_SERVICES','_DATA_LOCKS'):
         monkeypatch.setattr(app.data if name in ('_SERVICES', '_DATA_LOCKS') else app, name, {})
     starts=[]
-    def initialize(database,skip_legacy=False):
+    def initialize(database,skip_legacy=False, *, integrity, prepared):
+        assert integrity and prepared is None
         database.initialize();database.check();starts.append(skip_legacy)
     monkeypatch.setattr(app,'_initialize_runtime',initialize)
     real_server=server.ThreadingHTTPServer;instances=[]

@@ -55,8 +55,9 @@ def migrate_financial_json(conn):
         conn.execute('UPDATE financial_reports SET raw_json=? WHERE rowid=?', (payload, row['rowid']))
 
 
-def check_financial_json(conn):
+def check_financial_json(conn, *, check_cancelled=lambda: None):
     for row in conn.execute("SELECT raw_json,content_hash FROM financial_reports WHERE typeof(raw_json)='blob'"):
+        check_cancelled()
         text = decompress_json(row['raw_json'])
         if hashlib.sha256(text.encode('utf-8')).hexdigest() != row['content_hash']:
             raise ValueError('Financial report content_hash mismatch')

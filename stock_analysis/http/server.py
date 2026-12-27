@@ -161,5 +161,5 @@ def serve(port: int=8765, open_browser: bool=False, *, control=None, nas_check=N
         clear_state=clear_state, open_url=webbrowser.open,
         idle_cleanup=app._expire_idle_caches,
         control=control, shutdown_activity=app._release_activity if policy.isolated else app._shutdown_activity,
-        policy=policy, nas_check=nas_check,
+        policy=policy, nas_check=nas_check, database_checks_factory=app.database_checks,
     )

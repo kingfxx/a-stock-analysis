@@ -158,8 +158,8 @@ def test_startup_restore_and_rebind(tmp_path, monkeypatch, stop_when, capsys):
             control.terminate()
         return original(manager)
 
-    def initialize(database, skip_legacy):
-        assert skip_legacy
+    def initialize(database, skip_legacy, *, integrity, prepared):
+        assert skip_legacy and integrity and prepared is None
         database.initialize()
         if stop_when == 'startup':
             control.terminate()
@@ -215,10 +215,10 @@ def test_startup_timings_are_scoped_and_separate_database_checks(tmp_path, capsy
         db.check()
     logs = capsys.readouterr().out
     labels = ['初始化 foreign_key_check', '个股搜索索引准备', 'SQLite integrity_check',
-              '完整性校验 foreign_key_check', '复权价格版本及覆盖检查', '财务 JSON 校验',
-              '指数行情存储校验', '初始化结束']
+              '完整性校验 foreign_key_check', '复权价格版本及覆盖检查', '初始化结束']
     positions = [logs.index(label) for label in labels]
     assert positions == sorted(positions)
+    assert all(label not in logs for label in ('融资字段校验', '财务 JSON 校验', '指数行情存储校验'))
     assert '[NAS启动] +' in logs and '累计' in logs and str(tmp_path) not in logs
     with startup_timing(False):
         db.check()

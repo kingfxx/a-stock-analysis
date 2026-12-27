@@ -7,12 +7,49 @@ from threading import Thread
 from urllib.parse import parse_qs, unquote
 from stock_analysis.infrastructure.storage import Database, StorageError
 from stock_analysis.maintenance.database_restore import MAX_UPLOAD
+from stock_analysis.maintenance.database_checks import CheckBusy
 from stock_analysis.domains.stocks.stock_library import StockLibrary
 from stock_analysis.maintenance.stock_cleanup import StockCleanupService
 from stock_analysis import application as app
 
 
 class MaintenanceRoutes:
+
+    def _get_database_checks(self, parsed):
+        if parsed.path != '/api/maintenance/database-checks':
+            return False
+        try:
+            self._ai_host()
+            result = self.server.database_checks.state()
+            result['session_token'] = app.LOCAL_SESSION_TOKEN
+            self._ai_reply(result)
+        except ValueError as exc:
+            self._ai_reply({'error': str(exc)}, 400)
+        return True
+
+    def _post_database_checks(self, path):
+        if path != '/api/maintenance/database-checks/run':
+            return False
+        try:
+            self._maintenance_auth()
+        except ValueError as exc:
+            self._ai_reply({'error': str(exc)}, 403)
+            return True
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if self.headers.get_content_type() != 'application/json' or not 0 < size <= 256:
+                raise ValueError('校验请求格式无效')
+            command = json.loads(self.rfile.read(size).decode('utf-8'))
+            if not isinstance(command, dict) or set(command) != {'item'}:
+                raise ValueError('请指定一个有效校验项目')
+            self._ai_reply(self.server.database_checks.start(command['item']), 202)
+        except CheckBusy as exc:
+            self._ai_reply({'error': str(exc)}, 409)
+        except (ValueError, UnicodeError) as exc:
+            self._ai_reply({'error': str(exc)}, 400)
+        except (OSError, RuntimeError, StorageError, sqlite3.DatabaseError):
+            self._ai_reply({'error': '暂时无法启动数据库校验'}, 503)
+        return True
 
     def _get_source_archive(self, parsed):
         if parsed.path != '/api/maintenance/source-archive':

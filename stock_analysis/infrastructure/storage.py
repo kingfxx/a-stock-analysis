@@ -22,7 +22,7 @@ from pathlib import Path
 from threading import Lock, RLock
 from typing import Callable, Iterator
 
-from stock_analysis.domains.financials.financial_storage import compress_json, financial_row, migrate_financial_json, check_financial_json
+from stock_analysis.domains.financials.financial_storage import compress_json, financial_row, migrate_financial_json
 from stock_analysis.domains.stocks.identity import stock_identity
 
 DEFAULT_DATABASE = PROJECT_ROOT / "data" / "stock_analysis.sqlite3"
@@ -195,6 +195,14 @@ class SyncResult:
                 raise ValueError("Audit timestamps must use UTC")
 
 
+def sqlite_integrity(conn):
+    return [row[0] for row in conn.execute("PRAGMA integrity_check")]
+
+
+def foreign_key_violations(conn):
+    return conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
 class Database:
     def __init__(self, path: Path | str = DEFAULT_DATABASE, *, journal_mode="auto", busy_timeout_ms=30000):
         self.path = Path(path).resolve()
@@ -307,14 +315,16 @@ class Database:
                 checkpoint('初始化 foreign_key_check')
                 if violation:
                     raise StorageError("Migration left invalid foreign keys")
-                conn.execute(f"PRAGMA application_id={APPLICATION_ID}")
+                if app_id != APPLICATION_ID:
+                    conn.execute(f"PRAGMA application_id={APPLICATION_ID}")
                 conn.commit()
             except BaseException:
                 conn.rollback()
                 raise
             self._validate_schema(conn)
             runtime = {"path": str(self.path), "sqlite_version": sqlite3.sqlite_version,
-                       "schema_version": migrations[-1][0], "journal_mode": actual_mode}
+                       "schema_version": migrations[-1][0], "journal_mode": actual_mode,
+                       "migrated": applied < len(migrations)}
         finally:
             conn.close()
         from stock_analysis.domains.stocks.stock_search import prepare_search
@@ -659,112 +669,107 @@ class Database:
                          "(SELECT id FROM sync_runs WHERE status IN ('failed','superseded'))")
             return recovered
 
+    def _check_relationships(self, conn, schema_count):
+        invalid_runs = conn.execute(
+            "SELECT count(*) FROM sync_state s LEFT JOIN sync_runs r ON r.id=s.last_success_run_id "
+            "WHERE (s.data_status<>'uninitialized' AND s.last_success_run_id IS NULL) OR "
+            "(s.data_status='uninitialized' AND s.last_success_run_id IS NOT NULL) OR "
+            "r.status NOT IN ('success','no_data') OR "
+            "(s.data_status='data' AND r.status<>'success') OR "
+            "(s.data_status='no_data' AND r.status<>'no_data')").fetchone()[0]
+        checkpoint('同步状态关联检查')
+        invalid_versions = conn.execute(
+            "SELECT count(*) FROM adjusted_price_versions v WHERE v.status='complete' AND "
+            "(v.row_count <> (SELECT count(*) FROM adjusted_daily_prices p WHERE p.version_id=v.id) "
+            "OR v.coverage_start <> (SELECT min(trade_date) FROM adjusted_daily_prices p WHERE p.version_id=v.id) "
+            "OR v.coverage_end <> (SELECT max(trade_date) FROM adjusted_daily_prices p WHERE p.version_id=v.id))").fetchone()[0]
+        invalid_active = conn.execute(
+            "SELECT count(*) FROM sync_state s JOIN adjusted_price_versions v ON v.id=s.active_price_version_id "
+            "JOIN sync_runs r ON r.id=v.run_id "
+            "WHERE v.status<>'complete' OR s.coverage_start IS NULL OR s.coverage_end IS NULL "
+            "OR v.coverage_start<>s.coverage_start OR v.coverage_end<>s.coverage_end "
+            "OR r.status<>'success'").fetchone()[0]
+        checkpoint('复权价格版本及覆盖检查')
+        invalid_provenance = 0
+        for table, dataset in (("financing_daily", "financing"),
+                               ("shareholder_observations", "shareholders"),
+                               ("raw_daily_prices", "prices_raw"),
+                               ("adjusted_price_versions", "prices_adjusted")):
+            invalid_provenance += conn.execute(
+                f"SELECT count(*) FROM {table} f JOIN sync_runs r ON r.id=f.run_id "
+                "WHERE f.instrument_id<>r.instrument_id OR f.source<>r.source OR r.dataset<>? "
+                + ("OR r.status<>'success' OR r.adjustment<>'raw'" if table != "adjusted_price_versions"
+                   else "OR r.adjustment<>f.adjustment"),
+                (dataset,)).fetchone()[0]
+            checkpoint(f'来源检查 {table}')
+        if schema_count >= 3:
+            p4_rules = (
+                ("financial_reports", "r.dataset<>'financial:'||f.report_type OR r.source<>f.source"),
+                ("dividend_events", "r.dataset<>'dividends' OR r.source<>f.source"),
+                ("valuation_observations", "r.dataset<>'valuation:'||f.metric OR r.source<>f.source"),
+                ("industry_snapshots", "r.dataset<>'industry' OR r.source<>f.source"),
+                ("legacy_valuation_snapshots", "r.dataset<>'valuation_legacy'"),
+                ("legacy_imports", "r.dataset<>f.dataset"),
+            )
+            for table, rule in p4_rules:
+                invalid_provenance += conn.execute(
+                    f"SELECT count(*) FROM {table} f JOIN sync_runs r ON r.id=f.run_id "
+                    f"WHERE f.instrument_id<>r.instrument_id OR {rule} OR "
+                    + ("r.status NOT IN ('success','no_data')" if table == "legacy_imports"
+                       else "r.status<>'success'")
+                ).fetchone()[0]
+                checkpoint(f'来源检查 {table}')
+            invalid_provenance += conn.execute(
+                "SELECT count(*) FROM report_overrides f LEFT JOIN sync_runs r ON r.id=f.run_id "
+                "WHERE (f.origin='manual' AND f.run_id IS NOT NULL) "
+                "OR (f.origin='legacy' AND (r.id IS NULL OR r.instrument_id<>f.instrument_id "
+                "OR r.dataset<>'report_overrides' OR r.status<>'success'))"
+            ).fetchone()[0]
+            checkpoint('财报修订来源检查')
+        if schema_count >= 34:
+            invalid_provenance += conn.execute(
+                "SELECT count(*) FROM business_segment_versions v JOIN sync_runs r ON r.id=v.run_id "
+                "JOIN collection_batches b ON b.id=v.batch_id WHERE r.instrument_id<>v.instrument_id "
+                "OR r.dataset<>'business_segments' OR r.source<>v.source OR r.status<>'success' " +
+                ("OR NOT ((b.status='complete' AND b.sync_run_id IS r.id) OR EXISTS(SELECT 1 FROM json_each(b.scope_json,'$.stock_members') m WHERE json_extract(m.value,'$.sync_run_id')=r.id AND json_extract(b.result_json,'$.stock_results.'||json_extract(m.value,'$.code')||'.status')='complete')) " if schema_count >= 45 else
+                 "OR b.status<>'complete' OR b.sync_run_id IS NOT r.id " if schema_count >= 44 else "OR b.status<>'complete' OR b.operation_id<>'sync_runs:'||r.id ") +
+                "OR v.row_count<>(SELECT count(*) FROM business_segment_items i WHERE i.version_id=v.id)"
+            ).fetchone()[0]
+            invalid_provenance += conn.execute(
+                "SELECT count(*) FROM business_segment_items i JOIN business_segment_versions v ON v.id=i.version_id "
+                "JOIN collection_sources s ON s.id=i.source_id WHERE i.batch_id<>v.batch_id OR s.batch_id<>i.batch_id "
+                "OR s.source_system<>CASE v.source WHEN 'stockanalysis:hk-segment-revenue' "
+                "THEN 'stockanalysis' ELSE 'eastmoney' END OR s.dataset<>'stock.business_segments'"
+            ).fetchone()[0]
+            checkpoint('业务分部版本及来源检查')
+        if invalid_runs or invalid_versions or invalid_active or invalid_provenance:
+            raise StorageError("Successful synchronization/price version relationships are inconsistent")
+
+    def check_startup(self, *, integrity):
+        """Check the initialized main database. Its initialization verified foreign keys."""
+        with self.connection() as conn:
+            checkpoint('只读启动检查及迁移历史核对')
+            if integrity:
+                issues = sqlite_integrity(conn)
+                checkpoint('SQLite integrity_check')
+                if issues != ["ok"]:
+                    raise StorageError(f"Database integrity failed: {issues}")
+            self._check_relationships(conn, len(migration_history()))
+
     def check(self, *, current=True):
+        """Check SQLite structure, foreign keys and business relationships."""
         conn = self._open("ro")
         try:
             conn.execute("BEGIN")
             schema_count = self._validate_schema(conn, current=current)
             checkpoint('只读检查连接及迁移历史核对')
-            integrity = [row[0] for row in conn.execute("PRAGMA integrity_check")]
+            integrity = sqlite_integrity(conn)
             checkpoint('SQLite integrity_check')
-            foreign_keys = conn.execute("PRAGMA foreign_key_check").fetchall()
+            foreign_keys = foreign_key_violations(conn)
             checkpoint('完整性校验 foreign_key_check')
             if integrity != ["ok"] or foreign_keys:
                 raise StorageError(f"Database integrity failed: {integrity}; foreign keys: {len(foreign_keys)}")
-            invalid_runs = conn.execute(
-                "SELECT count(*) FROM sync_state s LEFT JOIN sync_runs r ON r.id=s.last_success_run_id "
-                "WHERE (s.data_status<>'uninitialized' AND s.last_success_run_id IS NULL) OR "
-                "(s.data_status='uninitialized' AND s.last_success_run_id IS NOT NULL) OR "
-                "r.status NOT IN ('success','no_data') OR "
-                "(s.data_status='data' AND r.status<>'success') OR "
-                "(s.data_status='no_data' AND r.status<>'no_data')").fetchone()[0]
-            checkpoint('同步状态关联检查')
-            invalid_versions = conn.execute(
-                "SELECT count(*) FROM adjusted_price_versions v WHERE v.status='complete' AND "
-                "(v.row_count <> (SELECT count(*) FROM adjusted_daily_prices p WHERE p.version_id=v.id) "
-                "OR v.coverage_start <> (SELECT min(trade_date) FROM adjusted_daily_prices p WHERE p.version_id=v.id) "
-                "OR v.coverage_end <> (SELECT max(trade_date) FROM adjusted_daily_prices p WHERE p.version_id=v.id))").fetchone()[0]
-            invalid_active = conn.execute(
-                "SELECT count(*) FROM sync_state s JOIN adjusted_price_versions v ON v.id=s.active_price_version_id "
-                "JOIN sync_runs r ON r.id=v.run_id "
-                "WHERE v.status<>'complete' OR s.coverage_start IS NULL OR s.coverage_end IS NULL "
-                "OR v.coverage_start<>s.coverage_start OR v.coverage_end<>s.coverage_end "
-                "OR r.status<>'success'").fetchone()[0]
-            checkpoint('复权价格版本及覆盖检查')
-            invalid_provenance = 0
-            for table, dataset in (("financing_daily", "financing"),
-                                   ("shareholder_observations", "shareholders"),
-                                   ("raw_daily_prices", "prices_raw"),
-                                   ("adjusted_price_versions", "prices_adjusted")):
-                invalid_provenance += conn.execute(
-                    f"SELECT count(*) FROM {table} f JOIN sync_runs r ON r.id=f.run_id "
-                    "WHERE f.instrument_id<>r.instrument_id OR f.source<>r.source OR r.dataset<>? "
-                    + ("OR r.status<>'success' OR r.adjustment<>'raw'" if table != "adjusted_price_versions"
-                       else "OR r.adjustment<>f.adjustment"),
-                    (dataset,)).fetchone()[0]
-                checkpoint(f'来源检查 {table}')
-            if schema_count >= 3:
-                p4_rules = (
-                    ("financial_reports", "r.dataset<>'financial:'||f.report_type OR r.source<>f.source"),
-                    ("dividend_events", "r.dataset<>'dividends' OR r.source<>f.source"),
-                    ("valuation_observations", "r.dataset<>'valuation:'||f.metric OR r.source<>f.source"),
-                    ("industry_snapshots", "r.dataset<>'industry' OR r.source<>f.source"),
-                    ("legacy_valuation_snapshots", "r.dataset<>'valuation_legacy'"),
-                    ("legacy_imports", "r.dataset<>f.dataset"),
-                )
-                for table, rule in p4_rules:
-                    invalid_provenance += conn.execute(
-                        f"SELECT count(*) FROM {table} f JOIN sync_runs r ON r.id=f.run_id "
-                        f"WHERE f.instrument_id<>r.instrument_id OR {rule} OR "
-                        + ("r.status NOT IN ('success','no_data')" if table == "legacy_imports"
-                           else "r.status<>'success'")
-                    ).fetchone()[0]
-                    checkpoint(f'来源检查 {table}')
-                invalid_provenance += conn.execute(
-                    "SELECT count(*) FROM report_overrides f LEFT JOIN sync_runs r ON r.id=f.run_id "
-                    "WHERE (f.origin='manual' AND f.run_id IS NOT NULL) "
-                    "OR (f.origin='legacy' AND (r.id IS NULL OR r.instrument_id<>f.instrument_id "
-                    "OR r.dataset<>'report_overrides' OR r.status<>'success'))"
-                ).fetchone()[0]
-                checkpoint('财报修订来源检查')
-            if schema_count >= 34:
-                invalid_provenance += conn.execute(
-                    "SELECT count(*) FROM business_segment_versions v JOIN sync_runs r ON r.id=v.run_id "
-                    "JOIN collection_batches b ON b.id=v.batch_id WHERE r.instrument_id<>v.instrument_id "
-                    "OR r.dataset<>'business_segments' OR r.source<>v.source OR r.status<>'success' " +
-                    ("OR NOT ((b.status='complete' AND b.sync_run_id IS r.id) OR EXISTS(SELECT 1 FROM json_each(b.scope_json,'$.stock_members') m WHERE json_extract(m.value,'$.sync_run_id')=r.id AND json_extract(b.result_json,'$.stock_results.'||json_extract(m.value,'$.code')||'.status')='complete')) " if schema_count >= 45 else
-                     "OR b.status<>'complete' OR b.sync_run_id IS NOT r.id " if schema_count >= 44 else "OR b.status<>'complete' OR b.operation_id<>'sync_runs:'||r.id ") +
-                    "OR v.row_count<>(SELECT count(*) FROM business_segment_items i WHERE i.version_id=v.id)"
-                ).fetchone()[0]
-                invalid_provenance += conn.execute(
-                    "SELECT count(*) FROM business_segment_items i JOIN business_segment_versions v ON v.id=i.version_id "
-                    "JOIN collection_sources s ON s.id=i.source_id WHERE i.batch_id<>v.batch_id OR s.batch_id<>i.batch_id "
-                    "OR s.source_system<>CASE v.source WHEN 'stockanalysis:hk-segment-revenue' "
-                    "THEN 'stockanalysis' ELSE 'eastmoney' END OR s.dataset<>'stock.business_segments'"
-                ).fetchone()[0]
-                checkpoint('业务分部版本及来源检查')
-            if invalid_runs or invalid_versions or invalid_active or invalid_provenance:
-                raise StorageError("Successful synchronization/price version relationships are inconsistent")
-            if schema_count >= 4:
-                from stock_analysis.domains.stocks.financing_storage import check_retained_fields
-                try:
-                    check_retained_fields(conn)
-                    checkpoint('融资字段校验')
-                except ValueError as exc:
-                    raise StorageError(str(exc)) from exc
-            if schema_count >= 35:
-                try:
-                    check_financial_json(conn)
-                    checkpoint('财务 JSON 校验')
-                except ValueError as exc:
-                    raise StorageError(str(exc)) from exc
-            if schema_count >= 38:
-                from stock_analysis.domains.indices.index_price_codec import check_storage
-                try:
-                    check_storage(conn)
-                    checkpoint('指数行情存储校验')
-                except ValueError as exc:
-                    raise StorageError(str(exc)) from exc
+            self._check_relationships(conn, schema_count)
             result = {"path": str(self.path), "sqlite_version": sqlite3.sqlite_version,
                     "schema_version": conn.execute("PRAGMA user_version").fetchone()[0],
                     "journal_mode": conn.execute("PRAGMA journal_mode").fetchone()[0],
