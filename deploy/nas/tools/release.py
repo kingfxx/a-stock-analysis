@@ -15,6 +15,8 @@ NAS = Path(__file__).resolve().parents[1]
 NUMBER = r'(?:0|[1-9][0-9]*)'
 VERSION = re.compile(rf'v{NUMBER}\.{NUMBER}\.{NUMBER}')
 COMPOSE_VERSION = 1
+DOCKERFILE = 'deploy/nas/Dockerfile'
+CONTEXT_RULES = DOCKERFILE + '.dockerignore'
 
 
 def require(condition, message):
@@ -67,7 +69,7 @@ def review_upgrade(before, sha):
                 'review startup writes, migration compatibility and external files in deploy/nas/upgrade-review.txt')
 
 
-def trusted_version():
+def trusted_version(*, skip_unchanged=False):
     sha = os.environ['GITHUB_SHA']
     event = os.environ['GITHUB_EVENT_NAME']
     payload = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
@@ -80,18 +82,35 @@ def trusted_version():
         require(tagged.strip() == head, 'tag moved')
     elif event == 'push':
         review_upgrade(payload.get('before', ''), sha)
+        if skip_unchanged and not image_changed(payload['before'], sha):
+            return ''
     return version
 
 
+def image_changed(before, after):
+    """Match the NAS context's allowlist followed by its exclusions."""
+    rules = (NAS / 'Dockerfile.dockerignore').read_text(encoding='utf-8').splitlines()
+    pathspecs = [DOCKERFILE, CONTEXT_RULES]
+    for rule in map(str.strip, rules):
+        if not rule or rule == '**' or rule.startswith('#'):
+            continue
+        if rule.startswith('!'):
+            pathspecs.append(':(top,glob)' + rule[1:])
+        else:
+            pathspecs.append(':(top,glob,exclude)' + rule)
+            # Docker also excludes the contents of a directory matching this pattern.
+            if not rule.endswith('/**'):
+                pathspecs.append(':(top,glob,exclude)' + rule + '/**')
+    result = subprocess.run(['git', 'diff', '--quiet', before, after, '--', *pathspecs])
+    require(result.returncode in (0, 1), 'failed to inspect NAS image changes')
+    return result.returncode == 1
+
+
 def current_main(sha):
-    """Serialize main runs in Actions, then ignore later documentation-only changes."""
+    """Allow promotion past subsequent pushes that leave the NAS image inputs unchanged."""
     subprocess.run(['git', 'fetch', '--no-tags', 'origin', 'refs/heads/main'], check=True)
     subprocess.run(['git', 'merge-base', '--is-ancestor', sha, 'FETCH_HEAD'], check=True)
-    result = subprocess.run(['git', 'diff', '--quiet', sha, 'FETCH_HEAD', '--', '.',
-                             ':(exclude)docs/**', ':(exclude,glob)*.md',
-                             ':(exclude,glob)deploy/nas/*.md'])
-    require(result.returncode in (0, 1), 'failed to inspect main')
-    return result.returncode == 0
+    return not image_changed(sha, 'FETCH_HEAD')
 
 
 def release_files(version, sha, digest, schema):
@@ -144,6 +163,6 @@ if __name__ == '__main__':
     check.add_argument('--current-compose', type=Path)
     args = parser.parse_args()
     if args.action == 'target':
-        print('version=' + trusted_version())
+        print('version=' + trusted_version(skip_unchanged=True))
     else:
         verify_bundle(args.folder, args.revision, args.digest, args.schema, args.current_compose)

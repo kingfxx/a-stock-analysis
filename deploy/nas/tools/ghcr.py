@@ -1,5 +1,7 @@
-"""Publish only an audited local image, then verify public registry access and package metadata."""
+"""Publish audited images and maintain the GHCR history."""
+import argparse
 import base64
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -17,6 +19,9 @@ else:
 OWNER, NAME = REPO.split('/')
 PACKAGE = f'https://api.github.com/users/{OWNER}/packages/container/{NAME}'
 TOKEN_URL = f'https://ghcr.io/token?service=ghcr.io&scope=repository:{REPO}:pull'
+SHA_TAG = re.compile(r'sha-[0-9a-f]{40}')
+SHA_DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
+KEEP_BUILDS = 10
 
 
 def request(url, authorization='', method='GET'):
@@ -53,6 +58,63 @@ def verify_public_digest(ref, digest):
     status, headers = manifest(ref)
     require(status == 200 and headers.get('Docker-Content-Digest') == digest,
             f'anonymous manifest mismatch for {ref} (HTTP {status})')
+
+
+def version_tags(version):
+    tags = version['metadata']['container']['tags']
+    require(isinstance(tags, list) and all(isinstance(tag, str) for tag in tags),
+            'invalid GHCR version tags')
+    return tags
+
+
+def prune(token, published_digest):
+    """Delete only old SHA-only versions, with a fresh tag check before deletion."""
+    check_public(token)
+    require(SHA_DIGEST.fullmatch(published_digest), 'invalid published digest')
+    auth = 'Bearer ' + token
+    versions_url = PACKAGE + '/versions'
+    page_size = 100
+    builds = []
+    seen_ids = set()
+    page = 1
+    while True:
+        status, versions = request(f'{versions_url}?per_page={page_size}&page={page}', auth)
+        require(status == 200 and isinstance(versions, list), f'cannot list GHCR versions (HTTP {status})')
+        for version in versions:
+            version_id, digest = version['id'], version['name']
+            require(type(version_id) is int and version_id > 0 and version_id not in seen_ids
+                    and SHA_DIGEST.fullmatch(digest), 'unexpected GHCR version identity')
+            seen_ids.add(version_id)
+            tags = version_tags(version)
+            if any(SHA_TAG.fullmatch(tag) for tag in tags):
+                created = datetime.fromisoformat(version['created_at'])
+                builds.append((created, version_id, digest, tags))
+        if len(versions) < page_size:
+            break
+        page += 1
+
+    old_builds = sorted(builds, reverse=True)[KEEP_BUILDS:]
+    candidates = [(version_id, digest) for _, version_id, digest, tags in old_builds
+                  if digest != published_digest and all(SHA_TAG.fullmatch(tag) for tag in tags)]
+    if not candidates:
+        return
+
+    status, headers = manifest('nas-stable')
+    stable_digest = headers.get('Docker-Content-Digest', '')
+    require(status == 404 or (status == 200 and SHA_DIGEST.fullmatch(stable_digest)),
+            f'cannot verify nas-stable before cleanup (HTTP {status})')
+    for version_id, digest in candidates:
+        if digest == stable_digest:
+            continue
+        url = f'{versions_url}/{version_id}'
+        status, current = request(url, auth)
+        require(status == 200 and current['id'] == version_id and current['name'] == digest,
+                f'cannot recheck GHCR version {version_id} (HTTP {status})')
+        tags = version_tags(current)
+        if tags and all(SHA_TAG.fullmatch(tag) for tag in tags):
+            status, _ = request(url, auth, 'DELETE')
+            require(status == 204, f'cannot delete GHCR version {version_id} (HTTP {status})')
+            print(f'Pruned GHCR version {version_id} ({digest})')
 
 
 def preflight(version, token, auth):
@@ -135,4 +197,11 @@ def publish():
 
 
 if __name__ == '__main__':
-    publish()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--prune', action='store_true')
+    if parser.parse_args().prune:
+        manifest_file = Path(os.environ['RUNNER_TEMP']) / 'nas-release' / 'manifest.json'
+        published = json.loads(manifest_file.read_bytes())
+        prune(os.environ['GH_TOKEN'], published['digest'])
+    else:
+        publish()

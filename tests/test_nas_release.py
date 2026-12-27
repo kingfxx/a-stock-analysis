@@ -30,6 +30,47 @@ def test_stale_main_never_promotes(monkeypatch):
     ghcr.promote(SHA, DIGEST, 'fake', 'fake')
 
 
+def test_prune_paginates_and_rechecks_before_deleting(monkeypatch):
+    def version(number, *extra_tags, sha=True):
+        tags = [f'sha-{number:040x}'] if sha else []
+        return {
+            'id': number, 'name': f'sha256:{number:064x}',
+            'created_at': f'2026-12-01T00:{number // 60:02d}:{number % 60:02d}Z',
+            'metadata': {'container': {'tags': tags + list(extra_tags)}},
+        }
+
+    latest = [version(i) for i in range(10, 20)]
+    old = [
+        version(9), version(8, 'v1.2.3'), version(7, 'nas-stable'),
+        version(6, 'custom'), version(5), version(4), version(3), version(2),
+        version(1, 'v1.0.0', sha=False),
+    ]
+    untagged = [version(i, sha=False) for i in range(20, 109)]
+    deleted = []
+
+    def request(url, auth, method='GET'):
+        assert auth == 'Bearer token'
+        if url == ghcr.PACKAGE:
+            return 200, PUBLIC
+        if url.endswith('?per_page=100&page=1'):
+            return 200, [*untagged, *latest, old[0]]
+        if url.endswith('?per_page=100&page=2'):
+            return 200, old[1:]
+        version_id = int(url.rsplit('/', 1)[1])
+        if method == 'DELETE':
+            deleted.append(version_id)
+            return 204, {}
+        if version_id == 4:
+            return 200, version(4, 'v1.5.0')
+        assert version_id in (9, 2)
+        return 200, version(version_id)
+
+    monkeypatch.setattr(ghcr, 'request', request)
+    monkeypatch.setattr(ghcr, 'manifest', lambda ref: (200, {'Docker-Content-Digest': version(3)['name']}))
+    ghcr.prune('token', version(5)['name'])
+    assert deleted == [9, 2]
+
+
 def test_review_blocks_edited_migrations_and_undeclared_startup(monkeypatch):
     paths = iter([b'previous.sql', b'', 'stock_analysis/runtime.py', b'',
                   'stock_analysis/runtime.py\ndeploy/nas/upgrade-review.txt'])
@@ -83,6 +124,33 @@ def test_commit_must_be_on_main(tmp_path, monkeypatch):
     monkeypatch.setattr(release.subprocess, 'run', unrelated)
     with pytest.raises(release.subprocess.CalledProcessError):
         release.trusted_version()
+
+
+@pytest.mark.parametrize('trigger,expected', [
+    ('main-without-image-change', ''),
+    ('main-with-image-change', TAG),
+    ('manual', TAG),
+    ('release-tag', 'v1.2.3'),
+])
+def test_build_target_gate(tmp_path, monkeypatch, trigger, expected):
+    before = '2' * 40
+    ref = 'refs/tags/v1.2.3' if trigger == 'release-tag' else 'refs/heads/main'
+    event_name = 'workflow_dispatch' if trigger == 'manual' else 'push'
+    event = tmp_path / 'event.json'
+    event.write_text(json.dumps(dict(EVENT, ref=ref, after=SHA, before=before,
+                                     created=trigger == 'release-tag')))
+    for key, value in dict(SHA=SHA, EVENT_NAME=event_name, EVENT_PATH=str(event), REF=ref).items():
+        monkeypatch.setenv('GITHUB_' + key, value)
+    monkeypatch.setattr(release.subprocess, 'check_output', lambda *a, **kw: SHA)
+    monkeypatch.setattr(release.subprocess, 'run', lambda *a, **kw: None)
+    monkeypatch.setattr(release, 'review_upgrade', lambda *a: None)
+
+    def image_changed(base, head):
+        assert trigger.startswith('main-') and (base, head) == (before, SHA)
+        return trigger == 'main-with-image-change'
+
+    monkeypatch.setattr(release, 'image_changed', image_changed)
+    assert release.trusted_version(skip_unchanged=True) == expected
 
 
 def test_pinned_bundle_and_diff(tmp_path, capsys):
