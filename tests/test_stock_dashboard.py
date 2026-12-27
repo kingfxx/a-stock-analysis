@@ -59,6 +59,8 @@ def test_split_snapshot_invalidation_and_initial_visit(monkeypatch):
     trend = dashboard.read(service, code, defer=True)
     assert 'valuation' not in trend and not valuation.called
     stamp = trend.pop('dashboard_snapshot')
+    with pytest.raises(ValueError, match='首屏与补充面板'):
+        dashboard.read(service, code, defer=True, expected=stamp)
     panels = dashboard.read(service, code, expected=stamp)
     assert {**trend, **json.loads(panels)} == dashboard.read(service, code)
     assert valuation.call_count == 1

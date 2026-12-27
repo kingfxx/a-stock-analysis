@@ -40,6 +40,8 @@ def _trend(data, version, raw, qfq):
 
 def read(service, code, *, defer=False, expected=None):
     """Return page fields, or serialized supplemental panels for a matching trend."""
+    if defer and expected is not None:
+        raise ValueError('首屏与补充面板不能同时请求')
     code = normalize_code(code)
     db = service.services()[0].db
     with db.shared_reader() as reader:
