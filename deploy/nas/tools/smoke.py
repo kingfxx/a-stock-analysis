@@ -136,6 +136,34 @@ cache.mkdir()
 """
 
 
+def verify_startup(logs, *, conservative):
+    """Check the latest startup, separating main-database and backup checks."""
+    stages = []
+    for line in logs.splitlines():
+        _, marker, timing = line.partition('[NAS启动] ')
+        if not marker:
+            continue
+        _, _, stage = timing.partition('  ')
+        if stage.startswith(('保守启动（', '正常启动（')):
+            stages.clear()
+        stages.append(stage)
+
+    expected = '保守启动（' if conservative else '正常启动（'
+    if not stages or not stages[0].startswith(expected):
+        raise RuntimeError(f'NAS 启动路径不符，预期 {expected[:-1]}：{stages[:1]}')
+    for label in ('数据库检查收尾', '个股采集恢复', '初始化结束'):
+        if label not in stages:
+            raise RuntimeError(f'缺少 NAS 启动耗时日志：{label}')
+
+    main_database = stages[:stages.index('数据库检查收尾')]
+    if main_database.count('初始化 foreign_key_check') != 1 or '完整性校验 foreign_key_check' in main_database:
+        raise RuntimeError('NAS 启动主库应仅执行一次外键检查')
+    if main_database.count('SQLite integrity_check') != int(conservative):
+        raise RuntimeError(f'NAS 主库完整性检查次数与启动路径不符：{stages[0]}')
+    if any(label in stages for label in ('融资字段校验', '财务 JSON 校验', '指数行情存储校验')):
+        raise RuntimeError('NAS 启动执行了仅供手动运行的专项校验')
+
+
 def exercise(root, image):
     project = 'nas-smoke-' + uuid4().hex[:12]
     uid = os.getuid() if hasattr(os, 'getuid') else 65532
@@ -228,10 +256,7 @@ def exercise(root, image):
             if host['RestartPolicy']['Name'] != 'unless-stopped':
                 raise RuntimeError('Unexpected restart policy')
             wait_ready()
-            startup = compose('logs', 'investment')
-            for label in ('[NAS启动]', 'SQLite integrity_check', '个股采集恢复', '初始化结束'):
-                if label not in startup:
-                    raise RuntimeError(f'缺少 NAS 启动耗时日志：{label}')
+            verify_startup(compose('logs', 'investment'), conservative=cycle == 1)
             control('live')
             assert json.loads(control('activity'))['status'] == 'idle'
             compose('exec', '-T', 'investment', 'python', '-c', PROBE)
@@ -257,6 +282,7 @@ def exercise(root, image):
                 subprocess.run(['docker', 'kill', '--signal=KILL', container], check=True, timeout=20)
                 compose('up', '--pull', 'never', '-d')
                 wait_ready()
+                verify_startup(compose('logs', 'investment'), conservative=True)
                 compose('exec', '-T', 'investment', 'python', '-c', RECOVERED)
                 control('freeze')
                 control('live')

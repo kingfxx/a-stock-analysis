@@ -229,3 +229,26 @@ def test_startup_timings_are_scoped_and_separate_database_checks(tmp_path, capsy
     checkpoint('outside')
     output = capsys.readouterr().out
     assert '初始化中断' in output and 'outside' not in output
+
+def test_image_smoke_distinguishes_main_database_checks_by_startup_path():
+    from deploy.nas.tools.smoke import verify_startup
+
+    def startup(*stages):
+        return ''.join(f'investment-1  | [NAS启动] +0.001s 累计 0.002s  {stage}\n' for stage in stages)
+
+    conservative = startup('保守启动（无正常退出凭据）', '初始化 foreign_key_check',
+                           'SQLite integrity_check', '数据库检查收尾', '个股采集恢复', '初始化结束')
+    normal = startup('正常启动（已确认上次正常退出）', '初始化 foreign_key_check', '数据库检查收尾',
+                     'SQLite 备份复制完成，开始副本校验', 'SQLite integrity_check', '完整性校验 foreign_key_check',
+                     '备份副本校验结束', '个股采集恢复', '初始化结束')
+    crash_without_integrity = startup('保守启动（退出凭据无效或文件身份无法确认）',
+                                      '初始化 foreign_key_check', '数据库检查收尾',
+                                      '个股采集恢复', '初始化结束')
+    verify_startup(conservative, conservative=True)
+    verify_startup(conservative + normal, conservative=False)
+    with pytest.raises(RuntimeError, match='完整性检查次数'):
+        verify_startup(conservative + crash_without_integrity, conservative=True)
+    with pytest.raises(RuntimeError, match='启动路径不符'):
+        verify_startup(conservative, conservative=False)
+    with pytest.raises(RuntimeError, match='专项校验'):
+        verify_startup(normal + startup('财务 JSON 校验'), conservative=False)
