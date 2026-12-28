@@ -101,16 +101,10 @@ class Handler(AuthRoutes, ShippingRoutes, AluminumRoutes, NotesRoutes, Maintenan
             return
         super().log_message(format, *args)
 
-    def _ai_reply(self, data, status=200):
+    def _ai_reply(self, data, status=200, *, compress=False):
         body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Content-Type-Options', 'nosniff')
         try:
-            self.end_headers()
-            self.wfile.write(body)
+            self._send_body(status, body, 'application/json; charset=utf-8', compress=compress, nosniff=True)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
 
@@ -123,14 +117,16 @@ class Handler(AuthRoutes, ShippingRoutes, AluminumRoutes, NotesRoutes, Maintenan
         if self.headers.get('Host') not in {f'127.0.0.1:{port}', f'localhost:{port}'}:
             raise ValueError('不允许此 Host 访问本地 AI 接口')
 
-    def _send_body(self, status, body, content_type, *, cache='no-store', compress=False):
+    def _send_body(self, status, body, content_type, *, cache='no-store', compress=False, nosniff=False, gzip_body=None):
         self.send_response(status)
-        if compress and len(body) >= 16384:
+        if nosniff:
+            self.send_header('X-Content-Type-Options', 'nosniff')
+        if compress and len(body) >= 2048:
             self.send_header('Vary', 'Accept-Encoding')
             for item in self.headers.get('Accept-Encoding', '').split(','):
                 match = re.fullmatch(r'gzip(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?', item.strip(), re.I)
                 if match and float(match[1] or '1') > 0:
-                    body = gzip.compress(body, compresslevel=3)
+                    body = gzip_body() if gzip_body else gzip.compress(body, compresslevel=3)
                     self.send_header('Content-Encoding', 'gzip')
                     break
         self.send_header('Content-Type', content_type)

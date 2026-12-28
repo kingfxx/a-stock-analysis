@@ -3,9 +3,18 @@ from __future__ import annotations
 
 from stock_analysis.http.assets import asset_path
 from urllib.parse import parse_qs
+import gzip
+from functools import lru_cache
 from plotly.offline import get_plotlyjs
 from stock_analysis.domains.research.sectors.aluminum.forecast import COMPANIES
 from stock_analysis.http import rendering
+
+
+@lru_cache(maxsize=2)
+def _plotly_body(compressed=False):
+    if compressed:
+        return gzip.compress(_plotly_body(), compresslevel=3)
+    return get_plotlyjs().encode('utf-8')
 
 
 class PagesRoutes:
@@ -54,9 +63,10 @@ class PagesRoutes:
     def _get_plotly_min_js(self, parsed):
         status = 200
         if parsed.path == "/plotly.min.js":
-            body = get_plotlyjs().encode("utf-8")
+            body = _plotly_body()
             content_type = "text/javascript; charset=utf-8"
-            self._send_body(status, body, content_type, cache='public, max-age=86400')
+            cache = 'private, max-age=86400' if parsed.query == rendering.PLOTLY_QUERY else 'public, max-age=86400'
+            self._send_body(status, body, content_type, cache=cache, compress=True, gzip_body=lambda: _plotly_body(True))
             return True
         return False
 

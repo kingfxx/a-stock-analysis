@@ -3,6 +3,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+from stock_analysis.domains.portfolio.hk_calendar import mark_holidays
 from stock_analysis.domains.portfolio.calculations import position_included
 from stock_analysis.domains.portfolio.history_prices import read_closes
 from stock_analysis.domains.portfolio.performance import TRADE_TYPES, advance_positions, reconstruct
@@ -41,6 +42,7 @@ def read_hk_performance(reader, snapshot, saved_days, security_names):
     # The original CNY market value is the accounting mark at the snapshot.
     if position['quantity']:
         prices[anchor] = Decimal(position['market_value']) / position['quantity']
+    mark_holidays(prices, saved_days)
     opening = max((stamp for stamp in prices if stamp < start), default=None)
     if opening is None or start not in prices:
         return None

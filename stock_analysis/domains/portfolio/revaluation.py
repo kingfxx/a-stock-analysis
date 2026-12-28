@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 
 from stock_analysis.domains.etfs.storage import read_unadjusted_closes
+from stock_analysis.domains.portfolio.hk_calendar import hk_price_day, mark_holidays
 from stock_analysis.domains.portfolio.calculations import (
     position_cost, position_included, revalue_positions, snapshot_totals, sum_known,
 )
@@ -97,7 +98,7 @@ def display_revaluation(payload, saved, references, previous_closes):
         hk = source['asset_type'] == 'hong_kong'
         if daily is None and previous is not None and not hk:
             daily = format((Decimal(close) - previous) * source['quantity'], '.2f')
-        ref = {**(reference or {}), 'close': close, 'close_date': day,
+        ref = {**(reference or {}), 'close': close, 'close_date': hk_price_day(day) if hk else day,
                'valuation': (reference or {}).get('valuation', {})}
         row = _display_position(source, close, estimate['market_value'], estimate['holding_pnl'], daily, ref)
         if source.get('accounts'):
@@ -114,6 +115,7 @@ def display_revaluation(payload, saved, references, previous_closes):
                                                format(Decimal(daily) * share, '.2f')
                                                if daily is not None else None, ref))
             row['accounts'] = parts
+        row['price_date'] = ref['close_date']
         positions.append(row)
     source_snapshot = payload['snapshot']
     snapshot = {**source_snapshot, 'snapshot_date': day, 'session': 'close',
@@ -162,6 +164,8 @@ def read_revaluation_prices(reader, positions, start, end):
         prices[exchange, code, 'etf'] = {day: value for day, value in values.items() if value.is_finite() and value > 0}
     market_days = set(local_market_days(reader, start, end))
     market_days.update(day for series in prices.values() for day in series)
+    for exchange, code in hk:
+        mark_holidays(prices.get((exchange, code, 'hong_kong'), {}), market_days)
     return prices, market_days
 
 

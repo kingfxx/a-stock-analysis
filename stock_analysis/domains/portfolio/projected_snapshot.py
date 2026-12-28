@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import timedelta, time
 from decimal import Decimal
 
+from stock_analysis.domains.portfolio.hk_calendar import hk_price_day
 from stock_analysis.domains.portfolio.calculations import (
     combine_positions, combined_position_metrics, daily_change, position_cost, position_included,
     snapshot_totals, sum_known,
@@ -88,6 +89,7 @@ def _marked(account, prices, days, quote, through):
         if quantity:
             pnl = value - cost if value is not None and cost is not None else None
             positions.append({**row, 'broker': account['snapshot']['broker'], 'reference': None, 'book_projected': True,
+                              'price_date': hk_price_day(quote) if key[2] == 'hong_kong' else quote,
                               'price': str(close) if close is not None else None,
                               'cost_price': format(cost / quantity / fx, '.6f') if cost is not None and fx else None,
                               'market_value': format(value, '.2f') if value is not None else None,
@@ -141,7 +143,7 @@ def build_book(payload, accounts, prices, days, quote, through):
 
 def book_view(payload, book, quote, reference, *, estimate_id=None):
     snapshot = payload['snapshot']
-    positions = [{**row, 'reference': reference(row, quote) if quote and row['included'] else None}
+    positions = [{**row, 'reference': reference(row, row.get('price_date') or quote) if quote and row['included'] else None}
                  for row in book['positions']]
     if estimate_id is not None:
         for row in positions:

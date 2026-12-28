@@ -1,7 +1,7 @@
 """Existing shipping HTTP handlers; request contracts are unchanged."""
 from __future__ import annotations
 
-from stock_analysis.http.assets import asset_path
+from stock_analysis.http.assets import asset_path, static_cache
 import json
 import sqlite3
 import secrets
@@ -56,7 +56,10 @@ class ShippingRoutes:
                              "/aluminum-forecast.js", "/aluminum-forecast.css"}:
             body = (asset_path(parsed.path.lstrip("/"))).read_bytes()
             content_type = "text/javascript; charset=utf-8" if parsed.path.endswith(".js") else "text/css; charset=utf-8"
-            self._send_body(status, body, content_type)
+            if parsed.path in {'/research-theme.js', '/research-theme.css', '/research-layout.css'}:
+                self._send_body(status, body, content_type, cache=static_cache(parsed.query, body), compress=True)
+            else:
+                self._send_body(status, body, content_type)
             return True
         return False
 

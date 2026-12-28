@@ -288,6 +288,14 @@ db.complete_sync(run, SyncResult(1, period, period, period),
         second = login(password)
         home_headers, home = expect(200, '/', Cookie=first)
         assert home_headers['Referrer-Policy'] == 'no-referrer' and b'/nas/account' in home
+        _, page = expect(200, '/portfolio', Cookie=first)
+        for resource in ('/portfolio.js', '/plotly.min.js', '/research-theme.css'):
+            versioned = resource + page.decode().split(resource, 1)[1].split('"', 1)[0]
+            status, headers, _ = call(versioned, Cookie=first, **{'Accept-Encoding': 'gzip'})
+            assert status == 200 and headers['Cache-Control'] == 'private, max-age=86400'
+            assert headers['Content-Encoding'] == 'gzip'
+            expect(200, resource, Cookie=first)
+        expect(200, '/api/portfolio/snapshots?current=1', Cookie=first)
         account_headers, account = expect(200, '/nas/account', Cookie=second)
         assert account_headers['Referrer-Policy'] == 'same-origin' and b'name="password"' not in account
         assert expect(200, '/api/notes/resource?path=evidence.txt', Cookie=second)[1] == b'synthetic-private-note-file'

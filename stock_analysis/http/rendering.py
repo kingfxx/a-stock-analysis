@@ -1,7 +1,8 @@
 """HTML templates and interpolation; business payloads come from the stock service."""
 from __future__ import annotations
 
-from stock_analysis.http.assets import asset_path
+from plotly import __version__ as plotly_version
+from stock_analysis.http.assets import asset_path, asset_version
 import html
 import hashlib
 import json
@@ -53,8 +54,17 @@ def render_research_sidebar(page: str, template: str, *, nas_account=False) -> s
 def research_sidebar(page: str, *, nas_account=False) -> str:
     return render_research_sidebar(page, RESEARCH_SIDEBAR_TEMPLATE, nas_account=nas_account)
 
+PLOTLY_QUERY = 'v=' + plotly_version
+
+
 def render_portfolio(*, nas_account=False) -> str:
-    return mobile_page(asset_path('portfolio.html').read_text(encoding='utf-8')).replace(
+    page = mobile_page(asset_path('portfolio.html').read_text(encoding='utf-8'))
+    for name in ('portfolio.js', 'portfolio.css', 'portfolio-returns.js', 'portfolio-performance.js',
+                 'portfolio-company.js', 'portfolio-manual.js', 'research-layout.css', 'research-theme.css',
+                 'research-theme.js'):
+        version = asset_version(asset_path(name).read_bytes())
+        page = page.replace(f'"/{name}"', f'"/{name}?v={version}"')
+    return page.replace('/plotly.min.js', '/plotly.min.js?' + PLOTLY_QUERY).replace(
         '__RESEARCH_SIDEBAR__', research_sidebar('portfolio', nas_account=nas_account))
 
 def render_page(code: str, refresh: bool, *, nas_account=False, industry_entry=False, defer=False) -> str:

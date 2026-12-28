@@ -16,6 +16,31 @@
   const money = (value) => display(value, moneyFormatter);
   const sessionLabel = (session) => session === 'close' ? '收盘' : '盘中';
   let token;
+  let companyBasis = null;
+  let companyReady = false;
+  const scripts = new Map();
+
+  function loadScript(name) {
+    if (!scripts.has(name)) {
+      scripts.set(name, new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = document.head.dataset[name];
+        script.onload = resolve;
+        script.onerror = () => {
+          scripts.delete(name);
+          reject(new Error('模块加载失败，请重试。'));
+        };
+        document.head.append(script);
+      }));
+    }
+    return scripts.get(name);
+  }
+
+  function updateCompanyBasis() {
+    if (companyReady && companyBasis) {
+      document.dispatchEvent(new CustomEvent('portfolio:company-basis', { detail: companyBasis }));
+    }
+  }
   let importPreview;
   let snapshotRequest = 0;
   const activity = {
@@ -221,9 +246,8 @@
       if (!estimate.positions.some((row) => row.asset_type === 'hong_kong' && row.exclusion_reason)) data = estimate;
     }
     snapshotData = data;
-    document.dispatchEvent(new CustomEvent('portfolio:company-basis', { detail: {
-      ...options, ...(data.estimate_id ? { estimate: data.estimate_id } : {})
-    }}));
+    companyBasis = { ...options, ...(data.estimate_id ? { estimate: data.estimate_id } : {}) };
+    updateCompanyBasis();
     token = data.session_token;
     snapshotScope = data.scope;
     const snapshot = data.snapshot;
@@ -256,7 +280,10 @@
     const quote = data.quote_date ? `${data.quote_date} 收盘行情` : '暂无可用收盘行情';
     const projection = data.position_date ? `${basis} · ${quote} · ${scope}${missing}${fx}`
       : `${snapshot.snapshot_date} · ${sessionLabel(snapshot.session)} · ${scope}${missing}${basis}${fx}`;
-    $('snapshot-context').textContent = [projection, ...(data.projection_issues ?? [])].join(' · ');
+    const hkDate = data.positions.find(row => row.included && row.asset_type === 'hong_kong' && row.price != null)?.price_date;
+    const holiday = hkDate && hkDate < (data.quote_date || snapshot.snapshot_date)
+      ? [`港股休市，按 ${hkDate} 未复权收盘价估值`] : [];
+    $('snapshot-context').textContent = [projection, ...holiday, ...(data.projection_issues ?? [])].join(' · ');
     const versions = combined
       ? data.days.map((day) => ({ day, value: day, label: `${day} 收盘` }))
       : data.directory.filter((entry) => entry.account_id === snapshot.account_id).map((entry) => ({
@@ -518,7 +545,15 @@
       loadActivity(id).catch((error) => notice(error.message));
     }
     if (id === 'performance') document.dispatchEvent(new Event('portfolio:performance'));
-    document.dispatchEvent(new CustomEvent('portfolio:company-tab', { detail: id === 'companies' }));
+    if (id === 'companies' && !companyReady) {
+      loadScript('company').then(() => {
+        if (companyReady) return;
+        companyReady = true;
+        updateCompanyBasis();
+      }).catch(error => notice(error.message));
+    } else if (companyReady && companyBasis) {
+      document.dispatchEvent(new CustomEvent('portfolio:company-tab', { detail: id === 'companies' }));
+    }
   }
 
   function selectTabFromLocation() {
@@ -777,7 +812,7 @@
     if (event.persisted && readAmountPrivacy() !== amountsHidden()) setAmountPrivacy(readAmountPrivacy());
   });
   selectTabFromLocation();
-  window.initPortfolioManual({
+  const manualOptions = {
     request,
     onSaved(kind, result) {
       document.dispatchEvent(new Event('portfolio:ledger-changed'));
@@ -787,6 +822,18 @@
       const account = $('account-select').value;
       loadSnapshot(account ? { account } : {}).catch((error) => notice(`记录已保存。持仓刷新失败：${error.message}`));
     }
-  });
+  };
+  let openManual;
+  for (const button of document.querySelectorAll('[data-manual-entry]')) {
+    button.addEventListener('click', async () => {
+      try {
+        await loadScript('manual');
+        openManual ??= window.initPortfolioManual(manualOptions);
+        await openManual(button.dataset.manualEntry);
+      } catch (error) {
+        notice(error.message);
+      }
+    });
+  }
   loadSnapshot().catch((error) => notice(error.message));
 })();

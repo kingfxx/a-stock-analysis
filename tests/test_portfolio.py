@@ -264,6 +264,29 @@ def test_confirmed_hk_snapshot_and_fixed_rate_history(isolated, monkeypatch):
     assert not hk['included'] and hk['exclusion_reason']
 
 
+    raw['2026-12-24'] = Decimal('18.28')
+    dates.extend(['2026-12-24', '2026-12-25'])
+    def mixed_closes(reader, keys, start, end):
+        series = closes(reader, keys, start, end)
+        for key in keys:
+            if key[0] != 'hk':
+                series[key]['2026-12-25'] = (Decimal('10'), ())
+        return series
+
+    monkeypatch.setattr(revaluation, 'read_closes', mixed_closes)
+    monkeypatch.setattr(revaluation, 'read_unadjusted_closes', lambda *_: {**raw, '2026-12-25': 10})
+    holiday = revaluation.read_revaluation(isolated.db, payload, datetime(2026, 12, 28, 10))
+    assert holiday['quote_date'] == '2026-12-25' and holiday['totals']['market_value']
+    saved = isolated.revaluation_snapshot(revaluation.save_revaluation(isolated.db, payload, holiday)['saved_id'])
+    hk = next(row for row in saved['positions'] if row['exchange'] == 'hk')
+    assert (hk['price'], hk['price_date'], hk['daily_pnl']) == ('18.28', '2026-12-24', '0.00')
+    last = isolated.performance()['hong_kong']['records'][-1]
+    assert (last['date'], last['pnl']) == ('2026-12-25', '0.00')
+    dates.append('2026-12-28')
+    missing = revaluation.read_revaluation(isolated.db, payload, datetime(2026, 12, 29, 10))
+    assert next(row for row in missing['positions'] if row['asset_type'] == 'hong_kong')['close'] is None
+
+
 def test_domestic_combination_sums_independently_rounded_pnl():
     dates = ['2025-11-20', '2025-11-21']
     stock, etf = ('sh', '601919'), ('sz', '159915')
@@ -1111,7 +1134,7 @@ def test_performance_revision_changes_after_commit_and_session_cutoffs(isolated)
     assert stats['category'] == '持仓分析' and stats['rows'] == 1 and stats['time_basis'] == 'updated_at'
 
 
-def test_performance_cache_reuses_only_last_report_across_requests(isolated):
+def test_performance_cache_retains_only_combined_all_securities(isolated):
     cache = PerformanceRevision(isolated.db)
     instrument = isolated.db.ensure_instrument('000001')
     calls = []
@@ -1120,13 +1143,17 @@ def test_performance_cache_reuses_only_last_report_across_requests(isolated):
         calls.append(True)
         return {'calculation': len(calls)}
 
-    first = cache.read('combined', ('stocks',), None, load)
+    all_types = ('stocks', 'etfs', 'hong_kong')
+    first = cache.read('combined', all_types, None, load)
     with isolated.db.connection(write=True) as conn:
         conn.execute('INSERT INTO stock_recent_views VALUES (?,?)', (instrument, DAY))
-    assert cache.read('combined', ('stocks',), first['revision'], load) == {'unchanged': True}
-    assert cache.read('combined', ('stocks',), None, load) == first
+    assert cache.read('combined', all_types, first['revision'], load) == {'unchanged': True}
+    assert cache.read('combined', all_types, None, load) == first
     assert cache.read('招商证券', ('stocks',), None, load)['calculation'] == 2
+    assert cache.read('combined', tuple(reversed(all_types)), None, load) == first
     assert cache.read('combined', ('stocks',), None, load)['calculation'] == 3
+    assert cache.read('combined', ('stocks',), None, load)['calculation'] == 4
+    assert cache.read('combined', all_types, None, load) == first
     key = SyncKey(instrument, 'prices_raw', 'tencent')
     run_id = isolated.db.start_sync(key, parser_version='fixture', methodology_version='fixture')
     with isolated.db.connection(write=True) as conn:
@@ -1134,10 +1161,10 @@ def test_performance_cache_reuses_only_last_report_across_requests(isolated):
             INSERT INTO raw_daily_prices(instrument_id,source,trade_date,close,raw_json,content_hash,obtained_at,run_id)
             VALUES (?,'tencent',?,10,'{}','fixture',?,?)
         """, (instrument, DAY, DAY, run_id))
-    assert cache.read('combined', ('stocks',), None, load)['calculation'] == 4
+    assert cache.read('combined', all_types, None, load)['calculation'] == 5
     with isolated.db.connection(write=True) as conn:
         conn.execute('UPDATE raw_daily_prices SET close=11 WHERE instrument_id=? AND trade_date=?', (instrument, DAY))
-    assert cache.read('combined', ('stocks',), None, load)['calculation'] == 5
+    assert cache.read('combined', all_types, None, load)['calculation'] == 6
 
 
 def test_portfolio_http_gate_and_import(isolated, monkeypatch):
@@ -1158,6 +1185,15 @@ def test_portfolio_http_gate_and_import(isolated, monkeypatch):
         try:
             page = session.get(base + '/portfolio', timeout=5)
             assert page.ok and '<title>持仓分析</title>' in page.text
+            assert page.headers['Content-Encoding'] == 'gzip' and page.headers['Cache-Control'] == 'no-store'
+            for prefix in ('/portfolio.js', '/research-theme.css', '/plotly.min.js'):
+                url = base + prefix + page.text.split(prefix, 1)[1].split('"', 1)[0]
+                compressed = session.get(url, headers={'Accept-Encoding': 'gzip'}, timeout=5)
+                plain = session.get(url, headers={'Accept-Encoding': 'gzip;q=0'}, timeout=5)
+                assert compressed.headers['Cache-Control'] == 'private, max-age=86400'
+                assert compressed.headers['Content-Encoding'] == 'gzip'
+                assert 'Content-Encoding' not in plain.headers and plain.content == compressed.content
+            assert session.get(base + '/portfolio.js?v=old', timeout=5).headers['Cache-Control'] == 'no-store'
             performance = base + '/api/portfolio/performance'
             selection = {'account': 'combined', 'scope': 'stocks'}
             result = session.get(performance, params=selection, timeout=5)

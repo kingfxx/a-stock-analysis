@@ -1,4 +1,4 @@
-"""Reuse the last portfolio performance result while its local inputs stay unchanged."""
+"""Reuse the combined all-security performance result while its local inputs stay unchanged."""
 
 from datetime import datetime, time
 from hashlib import sha256
@@ -6,6 +6,7 @@ from threading import Lock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from stock_analysis.domains.portfolio.performance_read import COMBINED_ACCOUNT, SECURITY_TYPES
 from stock_analysis.infrastructure.idle_cache import IdleCache
 
 
@@ -28,6 +29,11 @@ class PerformanceRevision:
         return sha256(repr(key).encode()).hexdigest()
 
     def read(self, account, types, known, load):
+        if account != COMBINED_ACCOUNT or set(types) != set(SECURITY_TYPES):
+            stamp = self.stamp(account, types)
+            if stamp == known:
+                return {'unchanged': True}
+            return {**load(), 'revision': stamp}
         with self._lock:
             stamp = self.stamp(account, types)
             self._cache.expire()

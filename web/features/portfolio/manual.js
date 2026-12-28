@@ -272,9 +272,6 @@
       }
     }
 
-    for (const button of document.querySelectorAll('[data-manual-entry]')) {
-      button.addEventListener('click', () => open(button.dataset.manualEntry));
-    }
     $('manual-close').addEventListener('click', () => dialog.close());
     dialog.addEventListener('cancel', (event) => { if (saving) event.preventDefault(); });
     dialog.addEventListener('close', () => { searchSequence++; });
@@ -313,5 +310,6 @@
         save.disabled = $('manual-close').disabled = false;
       }
     });
+    return open;
   };
 })();

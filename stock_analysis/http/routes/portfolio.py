@@ -10,7 +10,7 @@ from stock_analysis import application as app
 from stock_analysis.domains.portfolio.activity_read import ACTIVITY_FIELDS
 from stock_analysis.domains.portfolio.performance_read import SECURITY_TYPES
 from stock_analysis.domains.portfolio.service import ImportConflict
-from stock_analysis.http.assets import asset_path
+from stock_analysis.http.assets import asset_path, static_cache
 from stock_analysis.http.rendering import render_portfolio
 from stock_analysis.infrastructure.storage import StorageError
 
@@ -36,11 +36,13 @@ class PortfolioRoutes:
         try:
             self._ai_host()
             if path in ASSETS:
-                self._send_body(200, asset_path(path[1:]).read_bytes(), ASSETS[path] + '; charset=utf-8')
+                body = asset_path(path[1:]).read_bytes()
+                self._send_body(200, body, ASSETS[path] + '; charset=utf-8',
+                                cache=static_cache(parsed.query, body), compress=True)
                 return True
             if path == '/portfolio':
                 page = render_portfolio(nas_account=getattr(self, '_nas_admitted', False))
-                self._send_body(200, page.encode(), 'text/html; charset=utf-8')
+                self._send_body(200, page.encode(), 'text/html; charset=utf-8', compress=True)
                 return True
             query = parse_qs(parsed.query, keep_blank_values=True)
             allowed = {'snapshot', 'account', 'day', 'estimate'} if path in SNAPSHOT_READS else (
@@ -109,7 +111,11 @@ class PortfolioRoutes:
             else:
                 offset = int(args.pop('offset', 0))
                 result = service.history(offset=offset, transfers=path.endswith('/transfers'), **args)
-            self._ai_reply(result)
+            if path in SNAPSHOT_READS or path.endswith('/performance'):
+                result = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
+                self._ai_reply(result, compress=True)
+            else:
+                self._ai_reply(result)
         except ValueError as exc:
             self._ai_reply({'error': str(exc)}, 400)
         except LookupError as exc:

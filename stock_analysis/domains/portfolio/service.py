@@ -180,12 +180,15 @@ class Portfolio:
                          [(snapshot_id, *(row[col] for col in POSITION_COLUMNS)) for row in data['positions']])
         return {'kind': 'snapshot', 'snapshot_id': snapshot_id, 'saved_count': len(data['positions'])}
 
-    def snapshot(self, snapshot_id=None, *, account_id=None, day=None, basis_ids=None, close_as_of=None):
+    def snapshot(self, snapshot_id=None, *, account_id=None, day=None, basis_ids=None, close_as_of=None, _projection_basis=False):
         if day is not None:
             day = check_day(day)
             if snapshot_id is not None or account_id is not None:
                 raise ValueError('合并日期和分户快照请分别选择')
         with self._reference_snapshot() as (db, reference):
+            if _projection_basis:
+                # Projected books read references only after applying the ledger.
+                reference = lambda position, day: None
             conn = db.conn
             directory = [dict(row) for row in conn.execute("""
                 SELECT s.id, s.account_id, s.snapshot_date, s.session, s.supersedes_id, a.broker
@@ -312,7 +315,7 @@ class Portfolio:
     def current_snapshot(self, account_id=None):
         now = datetime.now(ZoneInfo('Asia/Shanghai'))
         today = now.date().isoformat()
-        payload = self.snapshot(account_id=account_id, close_as_of=today)
+        payload = self.snapshot(account_id=account_id, close_as_of=today, _projection_basis=True)
         with self._reference_snapshot() as (reader, reference):
             accounts = read_accounts(reader, payload, today)
             if any(account['ledger_ids'] for account in accounts):

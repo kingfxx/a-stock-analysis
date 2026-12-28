@@ -354,9 +354,12 @@
     if (window.Plotly) return Promise.resolve(window.Plotly);
     plotlyPromise ??= new Promise((resolve, reject) => {
       const script = element('script');
-      script.src = '/plotly.min.js';
+      script.src = document.head.dataset.plotly;
       script.onload = () => resolve(window.Plotly);
-      script.onerror = () => reject(new Error('暂时无法加载累计盈亏曲线'));
+      script.onerror = () => {
+        plotlyPromise = null;
+        reject(new Error('暂时无法加载累计盈亏曲线'));
+      };
       document.head.append(script);
     });
     return plotlyPromise;
@@ -730,6 +733,8 @@
     pendingSelection = { account, scope, known, revision: ++loadRevision };
     const status = $('performance-status');
     if (!known) {
+      // drawCharts awaits the same promise and reports loading failures.
+      loadPlotly().catch(() => {});
       chartRequest++;
       status.hidden = false;
       status.textContent = '正在读取本地成交与行情。';
@@ -759,7 +764,6 @@
             $('performance-account').replaceChildren(new Option('合并盈亏', 'combined', true, true),
               ...result.accounts.map(({broker}) => new Option(broker, broker)));
             $('performance-account').value = account;
-            $('performance-range').value = 'all';
           }
           $('performance-account-control').hidden = !result.accounts.length;
           payload = { ...result, account, scopeKey: scope };
