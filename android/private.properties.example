@@ -1,0 +1,4 @@
+siteUrl=https://investment.invalid/
+storeFile=C:/path/to/investment-signing.p12
+storePassword=replace-locally
+keyAlias=investment

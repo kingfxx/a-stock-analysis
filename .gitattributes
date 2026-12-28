@@ -2,3 +2,5 @@
 # Upstream trailing whitespace is intentional and included in the checksums.
 web/vendor/notes/* -text whitespace=-blank-at-eol
 deploy/nas/update.sh text eol=lf
+android/gradlew text eol=lf
+android/gradlew.bat text eol=crlf

@@ -37,7 +37,7 @@ DSM 控制面板 → 任务计划程序 → 用户定义的脚本。创建“更
 
 DSM 以 root 手动执行 `/bin/sh /volume1/docker/investment/update.sh restart`。需要协议 2。检查任务空闲并冻结后，通过 /usr/syno/bin/synowebapi 调用 SYNO.Docker.Container v1 stop，核对退出码后按原容器 ID 启动，验证数据库、健康状态和 HTTPS。不会拉取新镜像、重建容器或修改 .env。可创建单独的手动任务，不替换 update。
 
-升级和回退使用同一原生停机接口。要求应用配置 300 秒停机宽限期，调用等待上限 330 秒。接口失败不会改用 docker stop。先查 status 和容器实际状态，确认后再用 recover 或 finish。保留 DSM 原有告警设置，直接执行 docker restart 仍可能产生提示。
+升级和回退使用同一原生停机接口。要求应用配置 300 秒停机宽限期，调用等待上限 330 秒。不会改用 docker stop。命令正常返回但 DSM 回执未确认时，只有 Docker 确认同一容器、镜像、同一次启动已正常退出，退出码为零且无重启、OOM、残留进程或错误时才继续。回执指向其他容器、命令超时或非零退出均中止。先查 status 和容器实际状态，确认后再用 recover 或 finish。保留 DSM 原有告警设置，直接执行 docker restart 仍可能产生提示。
 
 ## 备份和故障恢复
 

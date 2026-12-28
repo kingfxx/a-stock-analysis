@@ -10,6 +10,16 @@ from stock_analysis.http import rendering
 
 class PagesRoutes:
 
+    def _get_mobile_assets(self, parsed):
+        content_types = {
+            '/mobile.css': 'text/css; charset=utf-8',
+            '/mobile.js': 'text/javascript; charset=utf-8',
+        }
+        if parsed.path not in content_types:
+            return False
+        self._send_body(200, asset_path(parsed.path[1:]).read_bytes(), content_types[parsed.path])
+        return True
+
     def _get_vendor_notes(self, parsed):
         if parsed.path.startswith('/vendor/notes/'):
             filename = parsed.path.removeprefix('/vendor/notes/')
@@ -28,7 +38,8 @@ class PagesRoutes:
             name='indices.html' if parsed.path=='/indices' else parsed.path.lstrip('/')
             if parsed.path == '/indices':
                 sidebar = rendering.research_sidebar('indices', nas_account=getattr(self, '_nas_admitted', False))
-                body = asset_path(name).read_text(encoding='utf-8').replace('__RESEARCH_SIDEBAR__', sidebar).encode('utf-8')
+                body = rendering.mobile_page(asset_path(name).read_text(encoding='utf-8')).replace(
+                    '__RESEARCH_SIDEBAR__', sidebar).encode('utf-8')
             else:
                 body=(asset_path(name)).read_bytes()
             self.send_response(200)
@@ -73,11 +84,11 @@ class PagesRoutes:
             query = parse_qs(parsed.query)
             code = query.get("code", ["601919"])[0]
             if query.get('tab') == ['aluminum-forecast'] and code in COMPANIES:
-                body = (asset_path('aluminum-forecast.html').read_text(encoding='utf-8')
+                body = (rendering.mobile_page(asset_path('aluminum-forecast.html').read_text(encoding='utf-8'))
                         .replace('__COMPANY_CODE__', code)
                         .replace('__COMPANY_NAME__', COMPANIES[code]).encode('utf-8'))
             elif query.get('tab')==['shipping-forecast'] and code=='601919':
-                body=(asset_path('shipping-forecast.html')).read_bytes()
+                body = rendering.mobile_page(asset_path('shipping-forecast.html').read_text(encoding='utf-8')).encode('utf-8')
             else:
                 nas = getattr(self, '_nas_admitted', False)
                 body = rendering.render_page(

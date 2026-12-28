@@ -8,7 +8,14 @@ import json
 from stock_analysis import application as app
 
 
-TEMPLATE = asset_path('index.html').read_text(encoding='utf-8')
+MOBILE_BOOTSTRAP = asset_path('mobile-bootstrap.js').read_text(encoding='utf-8')
+
+
+def mobile_page(template: str) -> str:
+    return template.replace('<!-- MOBILE_BOOTSTRAP -->', f'<script>{MOBILE_BOOTSTRAP}</script>')
+
+
+TEMPLATE = mobile_page(asset_path('index.html').read_text(encoding='utf-8'))
 
 RESEARCH_SIDEBAR_TEMPLATE = asset_path('research-sidebar.html').read_text(encoding='utf-8')
 
@@ -47,7 +54,7 @@ def research_sidebar(page: str, *, nas_account=False) -> str:
     return render_research_sidebar(page, RESEARCH_SIDEBAR_TEMPLATE, nas_account=nas_account)
 
 def render_portfolio(*, nas_account=False) -> str:
-    return asset_path('portfolio.html').read_text(encoding='utf-8').replace(
+    return mobile_page(asset_path('portfolio.html').read_text(encoding='utf-8')).replace(
         '__RESEARCH_SIDEBAR__', research_sidebar('portfolio', nas_account=nas_account))
 
 def render_page(code: str, refresh: bool, *, nas_account=False, industry_entry=False, defer=False) -> str:

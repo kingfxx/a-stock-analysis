@@ -9,3 +9,5 @@
 提交 65fd736 已推送 main，[NAS image #15](https://github.com/kingfxx/a-stock-analysis/actions/runs/52107090827) 成功。匿名核验 GHCR 提交标签与 nas-stable 均为 sha256:a8849c8a8a0740d2e43104ee089ec3dbff3c548462f1d4f98a306ef54b85701a。群晖更新和新版实机测速待完成。
 
 跨页直达已改为轻量个股上下文。隔离浏览器检查一级、二级直达、无写入、返回趋势页和切换维护页，NAS 会话链接及脚本转义检查通过。8765 安全重启后白色家电主文档从 3305040 字节降到 95799 字节，耗时从 0.915–0.926 秒降到 0.020–0.027 秒。行业接口冷、暖分别 0.692、0.280 秒，返回 11 家公司。家用电器一级返回 93 家。侧栏直达和普通趋势页均为 HTTP 200。上述为本机 HTTP 请求计时，不含绘制。
+
+提交 807ca2e 已推送 main，[NAS image #16](https://github.com/kingfxx/a-stock-analysis/actions/runs/52110695705) 成功。GHCR 匿名核验提交标签与 nas-stable 均为 sha256:1578fc4740ed41c4ca209d9c1a6e572e2976d82741906125ae0573add5b7be57。尚未操作群晖部署。

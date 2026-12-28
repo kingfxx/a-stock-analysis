@@ -45,13 +45,29 @@ class Synology(Compose):
                            'method=stop', 'name="investment-app"'], timeout=330)
         # DSM may prepend a diagnostic line containing a second JSON object.
         match = re.search(r'(?m)^\s*\{', output)
-        result = json.loads(output[match.start():]) if match else {}
-        if result.get('success') is not True or result.get('data', {}).get('name') != 'investment-app':
-            raise RuntimeError('DSM 未确认停机，请检查 status 和容器状态')
+        try:
+            result = json.loads(output[match.start():]) if match else {}
+        except json.JSONDecodeError:
+            result = {}
+        if not isinstance(result, dict):
+            result = {}
+        data = result.get('data')
+        name = data.get('name') if isinstance(data, dict) else None
+        if name not in (None, '', 'investment-app'):
+            raise RuntimeError('DSM 停机回执指向其他容器，暂停维护')
         stopped = self.inspect_container(root, image)
         if not stopped or stopped['Id'] != item['Id'] or stopped['Image'] != image:
             raise RuntimeError('停机期间应用实例变化')
         self.check_exit(stopped)
+        if result.get('success') is not True or not name:
+            # An unconfirmed DSM response alone cannot establish a clean stop.
+            before, after = item['State'], stopped['State']
+            if (not before.get('StartedAt') or after.get('StartedAt') != before['StartedAt']
+                    or after.get('Running') is not False or after.get('Restarting') is not False
+                    or after.get('Dead') is not False or after.get('OOMKilled') is not False
+                    or after.get('Pid') != 0 or after.get('Error') != ''):
+                raise RuntimeError('DSM 未确认停机且无法核实原进程退出，请检查 status 和容器状态')
+            self.progress('DSM 回执未确认，Docker 已核实同一实例正常退出')
 
     @staticmethod
     def check_exit(item):

@@ -1,4 +1,7 @@
 {
+  "mobile-bootstrap.js": "shared/mobile-bootstrap.js",
+  "mobile.css": "shared/mobile.css",
+  "mobile.js": "shared/mobile.js",
   "stock-lookup.js": "features/stocks/stock-lookup.js",
   "ai-assessment.css": "features/research/assessment/ai-assessment.css",
   "ai-assessment.js": "features/research/assessment/ai-assessment.js",

@@ -61,6 +61,8 @@ def get(self):
         return
     if self._get_stock_picker_js(parsed):
         return
+    if self._get_mobile_assets(parsed):
+        return
     if self._get_samples_industry_summary_html(parsed):
         return
     if self._get_static_assets(parsed):

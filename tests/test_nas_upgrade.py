@@ -28,6 +28,51 @@ def test_dsm_stop(success, exit_code):
                                          'version=1', 'method=stop', 'name="investment-app"'], timeout=330)
 
 
+@pytest.mark.parametrize('response', ['', 'invalid', '{"success":true,"data":null}', '{"success":false}'])
+def test_dsm_incomplete_receipt_requires_same_clean_exit(response):
+    adapter = Synology.__new__(Synology)
+    adapter.check_stop = Mock()
+    adapter.run = Mock(return_value=response)
+    adapter.progress = Mock()
+    item = dict(Id='app', Image='old', State=dict(Running=True, StartedAt='start'))
+    state = dict(Status='exited', Running=False, Restarting=False, Dead=False, OOMKilled=False,
+                 Pid=0, Error='', StartedAt='start', ExitCode=0, Health={'Status':'unhealthy'})
+    stopped = dict(item, State=state)
+    adapter.inspect_container = Mock(side_effect=[item, stopped])
+    adapter.stop(None, 'old')
+    adapter.run.assert_called_once()
+    adapter.progress.assert_called_once()
+    for change in (dict(Running=True), dict(Restarting=True), dict(Dead=True), dict(OOMKilled=True),
+                   dict(Pid=1), dict(Error='failed'), dict(StartedAt='new'), dict(ExitCode=137)):
+        adapter.inspect_container = Mock(side_effect=[item, dict(stopped, State={**state, **change})])
+        with pytest.raises(RuntimeError):
+            adapter.stop(None, 'old')
+    for other in (None, dict(stopped, Id='other'), dict(stopped, Image='new')):
+        adapter.inspect_container = Mock(side_effect=[item, other])
+        with pytest.raises(RuntimeError):
+            adapter.stop(None, 'old')
+    adapter.run.return_value = '{"success":true,"data":{"name":"other"}}'
+    adapter.inspect_container = Mock(side_effect=[item, stopped])
+    with pytest.raises(RuntimeError, match='其他容器'):
+        adapter.stop(None, 'old')
+
+
+def test_frozen_upgrade_recovers_stopped_original(upgrade):
+    docker = upgrade.docker
+    docker.stop.side_effect = RuntimeError('no confirmation')
+    with pytest.raises(RuntimeError, match='no confirmation'):
+        upgrade.upgrade()
+    assert upgrade.state['phase'] == 'frozen'
+    docker.inspect_container.return_value['State'] = dict(Running=False, Status='exited', ExitCode=0)
+    docker.start_original.side_effect = lambda *_: docker.inspect_container.return_value['State'].update(Running=True)
+    upgrade.recover()
+    docker.check_exit.assert_called_once()
+    docker.start_original.assert_called_once_with('old', 'app')
+    docker.verify.assert_called_once_with('old')
+    assert upgrade.state['phase'] == 'released'
+    assert not upgrade.marker.exists()
+
+
 def test_safe_restart(upgrade):
     docker = upgrade.docker
     assert '重启完成' in upgrade.upgrade(restart=True)

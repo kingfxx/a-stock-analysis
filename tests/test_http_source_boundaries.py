@@ -107,6 +107,25 @@ def test_unknown_methods_and_command_validation_keep_http_contract(protocol_serv
     assert response.status_code == 400
 
 
+def test_mobile_resources_are_explicit_and_bootstrap_is_inline(protocol_server):
+    _, session, base = protocol_server
+    for suffix, mime, marker in (
+        ('css', 'text/css', 'html[data-mobile-layout]'),
+        ('js', 'text/javascript', 'closeInvestmentMobileOverlay'),
+    ):
+        response = session.get(f'{base}/mobile.{suffix}', timeout=5)
+        assert response.status_code == 200
+        assert response.headers['Content-Type'] == mime + '; charset=utf-8'
+        assert response.headers['Cache-Control'] == 'no-store'
+        assert marker in response.text
+    assert session.get(base + '/mobile-bootstrap.js', timeout=5).status_code == 404
+    response = session.get(base + '/indices', timeout=5)
+    assert response.status_code == 200
+    assert rendering.MOBILE_BOOTSTRAP in response.text
+    assert 'src="/mobile.js"' not in response.text
+    assert 'href="/mobile.css"' not in response.text
+
+
 def test_feature_route_methods_cannot_shadow_each_other():
     seen = set()
     for base in server.Handler.__bases__:
