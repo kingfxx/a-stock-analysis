@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var surfaces: FrameLayout
     private lateinit var primary: WebView
+    private lateinit var loginPanel: LoginPanel
     private lateinit var progress: ProgressBar
     private lateinit var failure: LinearLayout
     private lateinit var message: TextView
@@ -90,7 +91,15 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         downloads = SiteDownloads(this, site)
-        root.addView(surfaces, FrameLayout.LayoutParams(-1, -1))
+        loginPanel = LoginPanel(this, site) {
+            primary.takeIf { it === visible && it !in failedViews && !isDestroyed }
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(loginPanel, LinearLayout.LayoutParams(-1, -2))
+            addView(surfaces, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        root.addView(content, FrameLayout.LayoutParams(-1, -1))
         root.addView(failure, FrameLayout.LayoutParams(-1, -1))
         root.addView(progress, FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP))
         setContentView(root)
@@ -177,6 +186,7 @@ class MainActivity : Activity() {
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            if (view === primary) loginPanel.reset()
             if (site.contains(url)) {
                 failedViews.remove(view)
                 if (view === visible) {
@@ -190,6 +200,7 @@ class MainActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            if (view === primary && view.url == url && site.contains(url)) loginPanel.showForPage()
             if (!site.contains(url) || view.url != url || view in failedViews ||
                 Uri.parse(url).path !in setOf("/", "/portfolio", "/indices")) return
             view.evaluateJavascript("""
@@ -251,6 +262,8 @@ class MainActivity : Activity() {
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest,
                                          response: WebResourceResponse) {
+            if (view === primary && response.statusCode == 401 && site.contains(request.url.toString()) &&
+                request.url.path?.startsWith("/api/") == true) loginPanel.sessionExpired()
             if (request.isForMainFrame && response.statusCode >= 500) {
                 if (request.method == "GET" && site.contains(request.url.toString())) {
                     retryUrls[view] = request.url.toString()
@@ -261,6 +274,7 @@ class MainActivity : Activity() {
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (view !== primary && view !== secondary) return true
+            loginPanel.reset()
             if (view === secondary) {
                 closeSecondary()
             } else {
@@ -289,6 +303,7 @@ class MainActivity : Activity() {
                                     resultMsg: Message): Boolean {
             if (!isUserGesture || view !== primary || secondary != null || !site.contains(view.url)) return false
             val child = createWebView()
+            loginPanel.reset()
             secondary = child
             popupFromGesture = true
             surfaces.addView(child)
@@ -368,6 +383,7 @@ class MainActivity : Activity() {
     }
 
     private fun fail(view: WebView, text: String) {
+        if (view === primary) loginPanel.reset()
         failedViews.add(view)
         if (view !== visible) return
         surfaces.visibility = View.INVISIBLE
@@ -391,6 +407,7 @@ class MainActivity : Activity() {
         surfaces.removeView(child)
         child.destroy()
         primary.visibility = View.VISIBLE
+        loginPanel.showForPage()
         progress.visibility = View.GONE
         showPage()
         updateBars(primary)
@@ -441,6 +458,11 @@ class MainActivity : Activity() {
         CookieManager.getInstance().flush()
     }
 
+    override fun onStop() {
+        loginPanel.background()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (::primary.isInitialized) updateBars(visible)
@@ -460,6 +482,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        loginPanel.reset()
         fileSelection?.onReceiveValue(null)
         secondary?.let { surfaces.removeView(it); it.destroy() }
         surfaces.removeView(primary)

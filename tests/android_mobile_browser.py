@@ -279,6 +279,65 @@ def live_mobile(browser, screenshots):
         context.close()
 
 
+def login_fill(browser):
+    """Exercise the APK's document-side port against an isolated NAS form."""
+    page = browser.new_page()
+    page.set_default_timeout(3200)
+    login = HOST + "/nas/login"
+    template = Path("web/pages/nas-login.html").read_text(encoding="utf-8").replace("__MESSAGE__", "")
+    script = Path("android/app/src/main/assets/login-fill.js").read_text(encoding="utf-8")
+    posts = []
+
+    def intercept(route):
+        if route.request.method != "GET":
+            posts.append(route.request.method)
+            route.abort()
+        else:
+            route.fulfill(content_type="text/html; charset=utf-8", body=template, headers={
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
+                "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+            })
+
+    page.route("**/*", intercept)
+    install = f"{script}({json.dumps(login)}, 'test-token')"
+    for url in (HOST + "/", login + "?next=/", "https://other.test/nas/login"):
+        page.goto(url)
+        assert page.evaluate(install) is False
+    page.goto(login)
+    page.evaluate("document.forms[0].action = '/other'")
+    assert page.evaluate(install) is False
+    for case in ("changed", "background", "exit", "manual"):
+        page.goto(login)
+        assert page.evaluate(install) is True
+        page.evaluate("""() => {
+          const channel = new MessageChannel();
+          window.received = [];
+          window.sender = channel.port1;
+          sender.onmessage = e => received.push(e.data);
+          window.postMessage('test-token', location.origin, [channel.port2]);
+        }""")
+        page.wait_for_function("received[0] === 'ready'")
+        if case == "changed":
+            page.evaluate("document.forms[0].method = 'get'")
+        sample = "模拟 & ' \" < > 123"
+        page.evaluate("s => sender.postMessage(s)", sample)
+        if case == "changed":
+            page.wait_for_timeout(120)
+            assert not page.locator("#password").input_value()
+        else:
+            page.wait_for_function("received[1] === 'filled'")
+            assert page.locator("#password").input_value() == sample
+            if case == "manual":
+                page.locator("#password").fill("manual")
+            if case == "exit":
+                page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+            else:
+                page.locator("#password").dispatch_event("investment-clear-fill")
+            assert page.locator("#password").input_value() == ("manual" if case == "manual" else "")
+    assert not posts
+    page.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)
@@ -286,12 +345,16 @@ if __name__ == "__main__":
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--live-local", action="store_true")
     parser.add_argument("--live-mobile", action="store_true")
+    parser.add_argument("--login-fill", action="store_true")
     parser.add_argument("--compare-revision")
     parser.add_argument("--geometry-only", action="store_true")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="msedge")
+        if args.login_fill:
+            login_fill(browser)
+            print("Isolated form, private port, origin checks, page exit and no auto-submit passed")
         if args.compare_revision:
             originals = {
                 name: subprocess.check_output(

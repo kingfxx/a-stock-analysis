@@ -40,7 +40,7 @@ $env:ANDROID_USER_HOME = 'D:\Program Files\Android\sdk-user'
 ```powershell
 $investmentAdb = 'D:\Program Files\Android\sdk\platform-tools\adb.exe'
 & $investmentAdb devices -l
-& $investmentAdb install -r '.\data\android-private\releases\investment-research-1.0.4-5.apk'
+& $investmentAdb install -r '.\data\android-private\releases\investment-research-1.0.5-6.apk'
 ```
 
 覆盖升级时保持包名 `io.github.kingfxx.investment` 和原签名密钥，在 `app/build.gradle.kts` 中递增 `versionCode`，同步调整 `versionName`，再构建与安装。保留上一版 APK 和证书指纹用于比对。更换签名会导致 Android 拒绝覆盖安装。
@@ -51,6 +51,18 @@ $investmentAdb = 'D:\Program Files\Android\sdk\platform-tools\adb.exe'
 
 构建时从项目 web/shared 打包 mobile.js 和 mobile.css，供尚无手机入口的旧版同源研究页使用。服务器有手机入口时优先由网页提供适配。手机浏览器需要 NAS 发布网页资源后才能使用。网页某次访问需要临时使用原布局时，可加入 `mobile=0` 查询参数。
 
+## 指纹填充（1.0.5）
+
+NAS 会话默认闲置 30 分钟或登录满 12 小时失效，服务重启也会清空内存会话。已打开的页面收到同源 API 的 401 后，先保留未保存的内容，再点顶栏「会话已失效 · 重新登录」。应用不主动保活，不自动重试业务请求。
+
+1. 在主窗口登录页点「启用指纹填充」，在原生弹窗输入当前 NAS 管理员密码，点「验证并保存」并完成系统生物识别。首次保存以成功填入为准，此时服务器还未验证密码。
+2. 以后在登录页点「指纹填充」，每次都需通过系统强生物识别。密码自动填入后点网页「登录」。设备支持的其他强生物识别也可能获准。只在信任所有已录入生物特征的个人设备上启用。
+3. 密码输入有误、NAS 改密或更换指纹后，点登录页或「导航 → 更多 → NAS 会话」中的「清除本机密码」，再重新启用。清除本机密码与注销会话相互独立。仍可直接手动登录。
+
+仅在应用私有存储保存 AES-GCM 密文与随机 IV，密钥由 Android Keystore 管理，绑定构建时的登录地址。填充使用主 WebView 的一次性消息端口，严格匹配登录页和原表单。应用退到后台或离开文档时清空未经用户修改的自动填充值。卸载或清除应用数据后需重新设置。
+
 ## 真机验收
+
+在小米设备验证首次启用、取消验证、指纹成功后点登录、再次启动、切后台清空、会话过期提示、手动登录与清除。不要为测试而更改日常设备的锁屏或指纹设置。可用 `python tests/android_mobile_browser.py --login-fill` 单独验证隔离页面的消息交接及拒绝路径，此项不涉及系统指纹传感器。
 
 检查安装及覆盖升级、首次登录、会话恢复与注销、Wi-Fi 和 5G、断网与恢复、横竖屏、系统返回手势、挖孔、状态栏、手势区、软键盘、浅深色、研报新窗口、文件选择和导出。保留原 NAS 权限，写入类操作应在隔离环境验证。
