@@ -19,7 +19,10 @@ from stock_analysis.domains.portfolio import history_collection
 from stock_analysis.domains.etfs import collection as etf_collection
 
 ZONE = market_congestion.ZONE
+from stock_analysis.domains.xueqiu import operations as heat
+
 TASKS = {
+    'xueqiu_heat': dict(name='雪球热度',group='个股',providers=['xueqiu'],modes=['incremental','review','check']),
     history_collection.TASK_KEY: dict(name='清仓股票未复权日线补采', group='持仓分析', providers=['tencent'],
         modes=['incremental'], manual_only=True, no_file=True, fixed_pacing=True),
     **{key:dict(spec,modes=['incremental','review'] + ([] if key=='trading_calendar' else ['run_day'])) for key,spec in daily_process.TASKS.items()},
@@ -56,6 +59,8 @@ def task(key):
 
 def validate_params(key, params, *, scheduled=False):
     spec = task(key)
+    if key == 'xueqiu_heat':
+        return heat.validate(params,scheduled)
     if key == etf_collection.TASK_KEY:
         return etf_collection.validate_params(params,scheduled=scheduled)
     if key == 'stocks':
@@ -219,7 +224,7 @@ class CollectionManagement:
         result={}
         for key in TASKS:
             rules=schedule_store.read(conn,key)
-            default=dict(enabled=False,local_time='07:30' if key=='trading_calendar' else '18:00',timezone='Asia/Shanghai',updated_at=None,rule={'frequency':'daily'},params={'mode':'incremental'})
+            default=dict(enabled=False,local_time='07:00' if key=='xueqiu_heat' else '07:30' if key=='trading_calendar' else '18:00',timezone='Asia/Shanghai',updated_at=None,rule={'frequency':'daily'},params={'mode':'incremental'})
             result[key]=next((r for r in rules if r['schedule_id']==key),rules[0] if rules else default)
         return result
 
@@ -244,13 +249,16 @@ class CollectionManagement:
             rules=schedule_store.read(conn,key)
             selected=command.get('schedule_key',key)
             current=next((r for r in rules if r['schedule_id']==selected),None)
-            current=dict(current or dict(enabled=False,local_time='18:00',rule={'frequency':'daily'},params={'mode':'incremental'}))
+            current=dict(current or dict(enabled=False,local_time='07:00' if key=='xueqiu_heat' else '18:00',rule={'frequency':'daily'},params={'mode':'incremental'}))
             current.update(command)
             if spec.get('manual_only'):
                 raise ValueError('此任务仅支持手动运行')
             if type(current['enabled']) is not bool or not isinstance(current['local_time'],str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',current['local_time']):
                 raise ValueError('请指定布尔开关和北京时间HH:MM')
             current['rule']=validate_rule(current['rule'])
+            if key=='xueqiu_heat' and (current['local_time']!='07:00' or current['rule']['frequency']!='daily'
+                    or current['rule'].get('daily_mode','calendar')!='calendar'):
+                raise ValueError('雪球仅支持每日北京时间07:00')
             if key=='trading_calendar' and (current['rule']['frequency']!='daily' or
                     current['rule'].get('daily_mode','calendar')!='calendar'):
                 raise ValueError('交易日历更新须按日历日运行，不能依赖交易日历本身')
@@ -269,6 +277,8 @@ class CollectionManagement:
 
     def reserve(self, conn, key, params, *, scheduled=False, now=None):
         spec = task(key)
+        if key=='xueqiu_heat':
+            return heat.reserve(conn,params,now)
         if key in daily_process.TASKS:
             return daily_process.reserve(conn,key,params)
         if key == etf_collection.TASK_KEY:
@@ -299,6 +309,8 @@ class CollectionManagement:
         try:
             if key == 'stocks':
                 self.stocks.run(ref)
+            elif key=='xueqiu_heat':
+                daily_process.run(self.db,ref,worker='stock_analysis.domains.xueqiu.worker')
             elif key in daily_process.TASKS:
                 daily_process.run(self.db,ref)
             elif key == etf_collection.TASK_KEY:
@@ -424,7 +436,7 @@ class CollectionManagement:
                     last_check=source[0] if source else None,
                     last_success=next((r['finished_at'] for r in rows if r['status'] == 'complete'), None),
                     history=rows, batches=batches, cooldowns=cooling, slots=slots,
-                    coverage=coverage))
+                    coverage=coverage, **(heat.options(conn) if key=="xueqiu_heat" else {})))
             from stock_analysis.collection.schedule_overview import attach_history
             attach_history(conn, items, RESULT_SUMMARY)
         if not compact:
@@ -434,7 +446,11 @@ class CollectionManagement:
         # Presets repeat across providers on every poll. Send each distinct template once.
         presets = []
         for item in items:
+            if item.get('schedule',{}).get('updated_at') is None:
+                item.get('schedule',{}).pop('updated_at',None)
             for rate in item.get('rate_limits',[]):
+                if rate.get('updated_at') is None:
+                    rate.pop('updated_at',None)
                 for field in ('default','faster'):
                     preset = rate.get(field)
                     if preset is not None:
@@ -570,7 +586,7 @@ class CollectionManagement:
                 try:
                     if params['mode'] == 'run_day':
                         ref = self.reserve(conn, key, dict(params, scheduled_at=scheduled_at.isoformat()))
-                    elif key == etf_collection.TASK_KEY:
+                    elif key in (etf_collection.TASK_KEY,'xueqiu_heat'):
                         ref = self.reserve(conn,key,params,scheduled=True,now=now)
                     else:
                         ref = self.reserve(conn, key, params)

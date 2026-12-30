@@ -498,9 +498,9 @@ def test_industry_direct_entry_and_return_to_stock(live, monkeypatch):
     PublishedIndustryService(db).import_bundle(fixture_bundle(), capture_local=False)
     original = app.data.page_payload
     calls = []
-    def record(code, refresh):
+    def record(code, refresh, **kwargs):
         calls.append((code, refresh))
-        return original(code, refresh)
+        return original(code, refresh, **kwargs)
     monkeypatch.setattr(app.data, 'page_payload', record)
     assert '/nas/account' in rendering.render_page('300750', False, nas_account=True, industry_entry=True)
     with sync_playwright() as p:
@@ -722,8 +722,8 @@ def test_financial_season_available_everywhere_and_roundtrips_without_collection
             expect(forms).to_have_count(len([task for task in TASKS.values() if not task.get('manual_only')]))
             for form in forms.all():
                 task_key = form.locator('xpath=ancestor::*[@data-task][1]').get_attribute('data-task')
-                expect(form.locator('[name=daily_mode] option[value=trading]')).to_have_count(0 if task_key=='trading_calendar' else 1)
-                daily_only = task_key in {'trading_calendar','etfs','etf_pcf','etf_shares','daily_snapshot'}
+                expect(form.locator('[name=daily_mode] option[value=trading]')).to_have_count(0 if task_key in {'trading_calendar','xueqiu_heat'} else 1)
+                daily_only = task_key in {'xueqiu_heat','trading_calendar','etfs','etf_pcf','etf_shares','daily_snapshot'}
                 expect(form.locator('[name=frequency] option[value=financial_season]')).to_have_count(0 if daily_only else 1)
             for task in ('indices','stocks'):
                 card=page.locator(f'[data-task="{task}"]');form=card.locator('[data-task-schedule]')
@@ -804,3 +804,77 @@ def test_stock_progress_shows_per_stock_counts_and_request_causes(live):
             expect(details).to_contain_text('某股数据无效')
             expect(page.locator('#group-test-list')).to_contain_text('东方财富 增量 1次')
         finally:browser.close()
+
+
+def test_heat_tabs_local(live):
+    from playwright.sync_api import sync_playwright, expect
+    from stock_analysis.collection.collection import begin_batch
+    from stock_analysis.domains.xueqiu.storage import publish
+    from stock_analysis.domains.xueqiu.parser import boundary
+    from datetime import date
+    base,db,_,_=live
+    day=date(2026,12,25)
+    b=begin_batch(db,"test","xueqiu.discussion","xueqiu")
+    with db.connection(write=True) as conn:
+        publish(conn,"SH601919",day,b,True,[],boundary(day)-1,boundary(day),"v1")
+    with sync_playwright() as p:
+        browser=p.chromium.launch(channel="msedge",headless=True)
+        try:
+            page=browser.new_page()
+            page.route("**/api/**",lambda route: route.continue_() if route.request.method=="GET" else route.fulfill(status=403,body="{}"))
+            page.goto(base+"/?code=601919")
+            expect(page.locator("#heat-panel")).to_be_hidden()
+            for theme in ("light","dark"):
+                page.emulate_media(color_scheme=theme)
+                page.get_by_text("雪球热度分析",exact=True).first.click()
+                expect(page.locator("#heat-status")).to_contain_text("完整覆盖")
+                expect(page.locator("#heat-values strong").first).to_have_text("0")
+                expect(page.locator("#heat-volume .plot-container")).to_be_visible()
+                page.get_by_text("股东人数与融资",exact=True).first.click()
+                expect(page.locator("#heat-panel")).to_be_hidden()
+        finally:
+            browser.close()
+
+
+def test_heat_schedule_scope(live):
+    from playwright.sync_api import sync_playwright,expect
+    base,db,_,_=live
+    with db.connection(write=True) as conn:
+        g=conn.execute("INSERT INTO stock_groups(name,position) VALUES('热度',0)").lastrowid
+        stock=conn.execute("INSERT INTO instruments(exchange,code,name,created_at) VALUES('sh','601919','海控','2026-12-30')").lastrowid
+        conn.execute("INSERT INTO stock_group_members(group_id,instrument_id) VALUES(?,?)",(g,stock))
+    with sync_playwright() as p:
+        browser=p.chromium.launch(channel="msedge",headless=True)
+        try:
+            page=browser.new_page()
+            page.goto(base+"/harness")
+            card=page.locator('[data-task="xueqiu_heat"]')
+            rates=card.locator('[data-task-rates]')
+            rates.locator('summary').click()
+            expect(rates).to_contain_text('冷却5分钟')
+            expect(rates).not_to_contain_text('至少1小时')
+            for preset,expected in [('faster',[2,3,30,20,10,10,1]),('default',[10,5,5,20,60,120,1])]:
+                rates.locator('[data-rate-preset]').select_option(preset)
+                assert rates.locator('input[type=number]').evaluate_all('els=>els.map(e=>Number(e.value))')==expected
+            rates.locator('summary').click()
+            form=card.locator('[data-task-schedule]')
+            form.locator("..").locator(":scope > summary").click()
+            expect(form.locator('[name=local_time]')).to_have_value("07:00")
+            expect(form.locator('[name=enabled]')).not_to_be_checked()
+            for field,value in [('heatGroup',str(g)),('heatCode','SH601919')]:
+                menu=form.locator('.heat-picker').filter(has=page.locator(f'[name={field}]'))
+                menu.locator('summary').click()
+                menu.locator(f'input[value="{value}"]').check()
+                menu.locator('summary').click()
+            preview=form.locator('[data-heat-preview]')
+            expect(preview.locator('details div')).to_be_hidden()
+            preview.locator('summary').click()
+            expect(preview.locator('details div')).to_contain_text('海控 SH601919')
+            expect(form.locator('[data-heat-preview]')).to_contain_text("关注 1 只，首次建档 1 只")
+            with page.expect_response(lambda r: r.request.method=="POST" and "schedule" in r.url) as response:
+                form.locator('button[type=submit]').click()
+            assert response.value.ok
+            with db.connection() as conn:
+                assert not conn.execute("SELECT 1 FROM collection_operations").fetchone()
+        finally:
+            browser.close()

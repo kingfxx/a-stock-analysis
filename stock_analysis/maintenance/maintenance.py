@@ -55,6 +55,10 @@ DESCRIPTIONS={
  'portfolio_historical_closes':('持仓分析','清仓股票人民币未复权日收盘价、修订与腾讯来源页引用'),
  'etf_pcf_snapshots':('ETF','ETF 申赎清单及生效日修订'),
  'etf_pcf_components':('ETF','ETF 篮子证券与现金替代明细'),
+ 'xueqiu_rankings':('雪球热度','沪深24小时完整榜单及实取时间'),
+ 'xueqiu_author_keys':('雪球热度','匿名作者密钥版本指纹'),
+ 'xueqiu_posts':('雪球热度','讨论元数据与修订'),
+ 'xueqiu_coverage':('雪球热度','每日窗口覆盖证据'),
  'etf_daily_shares':('ETF','沪深 ETF 每日总份额与来源精度'),
  'etf_daily_prices':('ETF','ETF 未复权日行情、成交额及来源扩展字段'),
  'etf_cash_dividend_events':('ETF','ETF 逐笔现金分红、发放日及来源版本'),
@@ -172,6 +176,10 @@ def quote(name):
 
 
 def table_time(conn, name, columns):
+    if name == 'xueqiu_posts' and 'updated_us' in columns:
+        from stock_analysis.domains.xueqiu.codec import decode_time
+        latest = conn.execute('SELECT max(updated_us) FROM xueqiu_posts').fetchone()[0]
+        return decode_time(latest), 'updated_us（UTC 微秒）'
     if name in ('market_trading_calendar','market_trading_calendar_state'):
         row=conn.execute('SELECT checked_at FROM market_trading_calendar_state WHERE id=1').fetchone()
         return row[0] if row else None, 'market_trading_calendar_state.checked_at'

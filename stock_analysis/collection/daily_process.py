@@ -31,11 +31,11 @@ def reserve(conn,key,params):
     return ref
 
 
-def run(db,ref):
+def run(db,ref, *, worker='stock_analysis.collection.daily_worker'):
     payload = json.dumps(dict(ref=ref,path=str(db.path.resolve()),journal_mode=db.journal_mode,
                               busy_timeout_ms=db.busy_timeout_ms)).encode('ascii')+b'\n'
     with child_lifetime() as attach:
-        with subprocess.Popen([sys.executable,'-m','stock_analysis.collection.daily_worker'],
+        with subprocess.Popen([sys.executable,'-m',worker],
                 stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,cwd=PROJECT_ROOT,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0) as child:
             try:

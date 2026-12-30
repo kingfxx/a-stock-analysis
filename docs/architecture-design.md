@@ -114,3 +114,7 @@ P4 后，正常加载以 data/stock_analysis.sqlite3 为唯一业务事实库。
 ## 全市场财务补缺（2026-10-31）
 
 采集管理注册manual missing模式，通过已有行业更新调用链传入missing_only；具体缺口范围、定向请求、归档复用及只插缺行发布归domains/market/market_financial_missing.py。复用公共collector／来源预算及现有生命周期，无新增表、缓存、锁或调度器。原全量采集／发布保持既有保护，补缺范围和原文另由parser_version及scope区分；UI只增加模式及范围说明，HTTP协议／门禁不变。详见[补缺计划](plans/done/20261031_全市场财务补缺/PLAN.md)。
+
+## 雪球热度
+
+[雪球热度](xueqiu-heat.md) 从采集管理经 daily_process 启动独立 worker。浏览器传输与来源验证归 domains/xueqiu，研究路由只读本地事实。

@@ -53,11 +53,11 @@ def describe(conn, key, providers):
                              (key, provider)).fetchone()
         default = fields(current if key == 'etfs' else PacingPolicy())
         fast = None if key == 'etfs' else fields(current)
-        if key in ('stocks', 'market_congestion', 'sovereign_yields'):
+        if key in ('stocks', 'market_congestion', 'sovereign_yields', 'xueqiu_heat'):
             fast.update(interval=2, jitter=3, window_requests=30, rest_min=10, rest_max=10)
         result.append(dict(provider=provider, current=json.loads(saved['settings_json']) if saved else fields(current),
                            default=default, faster=fast, max_concurrency=concurrency_cap(key, provider),
-                           max_attempts=current.max_attempts, updated_at=saved['updated_at'] if saved else None))
+                           max_attempts=1 if key=='xueqiu_heat' else current.max_attempts, updated_at=saved['updated_at'] if saved else None))
     return result
 
 
@@ -92,7 +92,7 @@ def task_for_batch(conn, batch_id, provider):
     row = conn.execute('SELECT task_key,scope_json FROM collection_operations WHERE operation_id=?', (operation,)).fetchone()
     if not row:
         return None  # Unregistered CLI backfills retain their existing strategy.
-    if row['task_key'] in ('etf_shares','etf_pcf','daily_snapshot','trading_calendar') and batch['source_system']==provider:
+    if row['task_key'] in ('etf_shares','etf_pcf','daily_snapshot','trading_calendar','xueqiu_heat') and batch['source_system']==provider:
         return row['task_key']
     if batch['domain'] == 'etf':
         return 'etfs' if row['task_key'] == 'etfs' and batch['source_system'] == provider else None
@@ -117,14 +117,18 @@ def for_batch(db, batch_id, provider, policy):
         key = task_for_batch(conn, batch_id, provider)
         saved = conn.execute('SELECT settings_json FROM collection_rate_limits WHERE task_key=? AND provider=?',
                              (key, provider)).fetchone() if key else None
-    if not saved:
+    if not saved and key != 'xueqiu_heat':
         return policy
-    settings = validate(json.loads(saved['settings_json']), concurrency_cap(key, provider))
-    selected = replace(policy, **settings, provider='custom')
+    selected = policy
+    if saved:
+        settings = validate(json.loads(saved['settings_json']), concurrency_cap(key, provider))
+        selected = replace(policy, **settings, provider='custom')
     with db.connection(write=True) as conn:
         row = conn.execute('SELECT scope_json FROM collection_batches WHERE id=?', (batch_id,)).fetchone()
         scope = json.loads(row['scope_json'])
         scope.setdefault('rate_limits', {})[provider] = dict(task_key=key, **asdict(selected))
+        if provider == 'xueqiu':
+            scope['rate_limits'][provider].update(cooldown=300,max_attempts=1)
         conn.execute('UPDATE collection_batches SET scope_json=? WHERE id=?',
                      (json.dumps(scope, ensure_ascii=False, separators=(',', ':')), batch_id))
     return selected

@@ -663,3 +663,9 @@ collection_schedules的schedule_id为规则主键，task_key为可重复模块�
 | etf_daily_shares | 市场、代码、份额统计日、序列和修订。total_shares 为份，original_unit、precision_shares 标记原单位和换算粒度 | updated_at |
 
 清单头和份额通过 (source_id,batch_id) 关联公共来源。沪市 sh_list 和深市 sz_history 为万份换算值，深市 sz_list 为整份；同日不同序列不可相加。修订按同一事实键最大 revision 读取。原文另存 collection_sources，备份 SQLite 不含原文。股票日频复用 market_trade_snapshot 的 em-valueanalysis-v1。估算持仓和排行不落库。详见[采集管理](collection-management.md)。
+
+## 雪球热度
+
+版本 67 新增 xueqiu_rankings（完整快照与冻结名次）、xueqiu_posts（匿名讨论元数据及修订）和 xueqiu_coverage（股票窗口覆盖）。仅存来源元数据。[备份与迁移](xueqiu-heat.md#迁移)。
+
+版本 68 将 xueqiu_posts 改为 WITHOUT ROWID，按 (ticker_id, post_id, revision) 唯一定位修订。ticker_id 为沪市 1000000 或深市 2000000 加六位代码数值。author 为完整 32 字节 HMAC 摘要，未知作者为 NULL。kind 取 0 未知、1 独立发帖、2 引用。created_ms 仍为毫秒，updated_us 为 UTC Unix 微秒。key_id 引用 xueqiu_author_keys 的版本指纹，字典不存密钥。来源与批次外键不变。

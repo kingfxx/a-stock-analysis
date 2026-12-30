@@ -136,6 +136,45 @@
     #valuation-chart { height:400px; }
     .valuation-note { padding-top:2px; }
     .valuation-negative-note { padding-top:14px; padding-bottom:10px; color:light-dark(var(--light-up), #ffe5a1); }
+    #heat-tabs { width:fit-content;max-width:100%;justify-self:start;margin-bottom:18px; }
+    #heat-panel [data-heat="0"] { color:light-dark(#52677c,#b0c1d1); }
+    #heat-panel [data-heat="1"] { color:light-dark(#1262a2,#81c5ff); }
+    #heat-panel [data-heat="2"] { color:light-dark(#00736a,#63decb); }
+    #heat-panel [data-heat="3"] { color:light-dark(#a14b06,#ffb266); }
+    #heat-panel [data-heat="4"] { color:light-dark(#b32742,#ff889d); }
+    #heat-data { container-type:inline-size; }
+    #heat-panel { padding:clamp(12px,2vw,26px); }
+    #heat-panel h3 { margin:22px 0 10px; }
+    #heat-panel select { padding:6px; }
+    #heat-panel .chip-table-wrap { margin:0; }
+    #heat-panel .heat-grid :is(th,td):nth-child(-n+3) { min-width:0;padding-inline:9px; }
+    #heat-panel .heat-grid :is(th,td):first-child { min-width:110px;white-space:normal; }
+    #heat-board small { display:block;margin-top:2px;font-size:12px;font-weight:400; }
+    @container (max-width:360px) {
+      #heat-panel .heat-grid :is(th,td):nth-child(-n+3) { padding-inline:5px;font-size:13px; }
+      #heat-panel .heat-grid :is(th,td):first-child { min-width:88px; }
+    }
+    #heat-panel .heat-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px; }
+    #heat-panel .heat-values { display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:18px 0 22px; }
+    #heat-panel .heat-card { padding:15px 16px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--ink) 2.5%,transparent); }
+    #heat-panel .heat-card[data-heat] { background:color-mix(in srgb,currentColor 6%,transparent);border-color:color-mix(in srgb,currentColor 24%,var(--line)); }
+    #heat-panel .heat-card-label { color:var(--muted);font-size:14px; }
+    #heat-panel .heat-card-value { display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px; }
+    #heat-panel .heat-card strong { font-size:26px;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere; }
+    #heat-panel .heat-badge { border-radius:20px;padding:3px 9px;font-size:12px;font-weight:600;background:color-mix(in srgb,currentColor 12%,transparent); }
+    @container (max-width:800px) {
+      #heat-panel .heat-values { grid-template-columns:repeat(6,minmax(0,1fr));gap:8px; }
+      #heat-panel .heat-card { grid-column:span 2;padding:12px; }
+      #heat-panel .heat-card:nth-child(-n+2) { grid-column:span 3; }
+    }
+    @container (max-width:440px) {
+      #heat-panel .heat-card { padding:10px 8px; }
+      #heat-panel .heat-card-label { font-size:12px; }
+      #heat-panel .heat-card strong { font-size:22px; }
+      #heat-panel .heat-card-value { gap:5px; }
+    }
+    #heat-panel tr.current { background:color-mix(in srgb,var(--ink) 9%,transparent);font-weight:bold; }
+    #heat-panel .chip-chart { height:290px; }
     .chip-region { margin-top:32px; }
     .chip-region > h2 { margin:0 0 7px; font-size:26px; }
     .chip-region > .sub { margin-bottom:18px; line-height:1.6; }
@@ -358,6 +397,29 @@
     <h2 id="chips-heading">筹码评估</h2>
     <p id="prices-status" class="note" role="status" aria-live="polite"></p>
     <p class="sub" id="chips-description">对照股东人数、融资资金与股价变化，观察持有结构和杠杆资金的趋势。</p>
+    <div id="heat-tabs" class="period" role="group" aria-label="筹码评估视图">
+      <button type="button" class="active" aria-pressed="true">股东人数与融资</button>
+      <button type="button" aria-pressed="false">雪球热度分析</button>
+    </div>
+    <section id="heat-panel" class="panel" hidden aria-label="雪球热度分析">
+      <div class="controls">
+        <label>起始日 <input type="date" id="heat-from"></label>
+        <label>归属日 <select id="heat-day"></select></label>
+        <label>基准指标 <select id="heat-metric"><option>发帖量</option><option>独立发言账号</option><option>独立发帖账号</option></select></label>
+        <label>关注股排序 <select id="heat-sort"><option>中位数分</option><option>平均值分</option><option>发帖量</option><option>独立发言账号</option><option>独立发帖账号</option></select></label>
+      </div>
+      <p id="heat-status" role="status"></p>
+      <div id="heat-data" hidden>
+        <div class="heat-values" id="heat-values"></div>
+        <div class="heat-grid"><div><h3>沪深 24 小时热榜</h3><div id="heat-board"></div></div>
+          <div><h3>关注股票排名</h3><div id="heat-watch"></div></div></div>
+        <h3>个股讨论趋势</h3><p class="sub" id="heat-coverage"></p><div class="chip-chart" id="heat-volume"></div>
+        <h3>相对热度评分</h3><div class="chip-chart" id="heat-scores"></div>
+        <h3>前三股市场基准</h3><div class="chip-chart" id="heat-base"></div>
+        <h3>分类统计</h3><div id="heat-stats"></div>
+        <p class="sub">评分按发帖量 20%、独立发言账号 50%、独立发帖账号 30% 加权。独立发帖按无引用结构识别。仅统计完整窗口，缺失榜单、前三覆盖不全或分母为零时相应评分留空。</p>
+      </div>
+    </section>
     <section class="panel chip-panel" aria-label="股东人数与股价趋势">
       <div class="panel-head">
         <div><h3>股东人数与股价</h3><p>按实际统计频率采样 · 左轴为股东人数，右轴为所选口径股价</p></div>
@@ -421,6 +483,7 @@
 <link rel="stylesheet" href="/collection-progress.css"><script src="/collection-progress.js"></script><script src="/datetime.js"></script>
 <script src="/plotly.min.js"></script>
 <script src="/stock-picker-valuation.js"></script>
+<script src="/xueqiu.js?v=20261230-3"></script>
 <script src="/stock-picker.js?v=20261227"></script>
 <link rel="stylesheet" href="/dcf.css?v=20261206-wacc-calibration">
 <script src="/dcf.js?v=20261206-cycle-range"></script>
@@ -534,7 +597,7 @@
     document.getElementById('stock-market-caption').textContent = (hk ? '港股' : 'A 股') + ' · 本地研究';
     document.getElementById('chips-heading').hidden = hk;
     document.getElementById('chips-description').hidden = hk;
-    for (const panel of document.querySelectorAll('#trend-panel .chip-panel')) panel.hidden = hk;
+    window.heatStock(state.code, state.name, hk, state.stock_library?.stocks || state.cached_stocks);
     document.getElementById('hk-dividend-panel').hidden = !hk;
     const prices = document.getElementById('hk-latest-prices');
     prices.hidden = !hk;

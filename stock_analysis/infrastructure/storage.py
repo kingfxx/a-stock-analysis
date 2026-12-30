@@ -74,7 +74,8 @@ MIGRATIONS = ((1, "001_initial.sql"), (2, "002_shared_data.sql"), (3, "003_p4_fa
               (62, "062_aluminum_forecast_security.sql"),
               (63, "063_market_trading_calendar.sql"),
               (64, "064_portfolio_performance_revision.sql"),
-              (65, "065_stock_sync_operation.sql"), (66, "066_etf_daily.sql"))
+              (65, "065_stock_sync_operation.sql"), (66, "066_etf_daily.sql"),
+              (67, "067_xueqiu.sql"), (68, "068_xueqiu_compact.sql"))
 
 
 class StorageError(RuntimeError):
@@ -286,6 +287,9 @@ class Database:
                 for version, name, checksum, sql in migrations[applied:]:
                     for statement in _sql_statements(sql):
                         conn.execute(statement)
+                    if version == 68:
+                        from stock_analysis.domains.xueqiu.schema_upgrade import migrate
+                        migrate(conn)
                     if version == 44:
                         from stock_analysis.collection.schema_upgrade import migrate_control
                         migrate_control(conn)

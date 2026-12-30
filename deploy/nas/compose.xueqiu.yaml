@@ -1,0 +1,11 @@
+services:
+  investment:
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=${XUEQIU_SECCOMP:?Set the absolute host path to the validated seccomp JSON}
+    volumes:
+      - type: volume
+        source: xueqiu
+        target: /var/lib/investment-xueqiu
+volumes:
+  xueqiu: {}

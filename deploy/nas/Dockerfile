@@ -1,10 +1,10 @@
-# syntax=docker/dockerfile:1
 FROM python:3.11-slim-bookworm@sha256:868a6a1e674d0095a1d8b8c1521a647d7fe811ce10f30a25cad6ab056e921411
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 \
     TZ=Asia/Shanghai HOME=/tmp INVESTMENT_MODE=nas
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates tzdata libgl1 libglib2.0-0 libgomp1 libxrender1 libxext6 \
+RUN sed -i s,http://deb.debian.org,https://deb.debian.org,g /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::By-Hash=no update && apt-get install -y --no-install-recommends \
+    chromium chromium-sandbox fonts-noto-cjk ca-certificates tzdata libgl1 libglib2.0-0 libgomp1 libxrender1 libxext6 \
     && rm -rf /var/lib/apt/lists/*
 COPY deploy/nas/requirements-linux.txt /app/
 RUN --mount=type=cache,target=/root/.cache/pip \
@@ -19,12 +19,13 @@ COPY web/ web/
 COPY app.py deploy/nas/tools/nas.py deploy/nas/tools/control_socket.py ./
 COPY deploy/nas/tools/migration.py deploy/nas/tools/migration_files.py deploy/nas/tools/migration_evidence.py ./
 RUN touch .nas-image && mkdir -p /app/data /notes /config /run/secrets
-RUN install -d -m 0700 -o 65532 -g 65532 /var/lib/investment-auth /var/lib/investment-proxy /var/lib/investment-ai
+RUN install -d -m 0700 -o 65532 -g 65532 /var/lib/investment-auth /var/lib/investment-proxy /var/lib/investment-ai /var/lib/investment-xueqiu
 USER 65532:65532
 RUN --network=none python - <<'PY'
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import ssl
+from playwright.sync_api import sync_playwright
 import akshare, pdfplumber, jwt, plotly, xlrd
 from py_mini_racer import py_mini_racer
 from stock_analysis.http.server import serve

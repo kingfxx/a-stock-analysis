@@ -45,6 +45,8 @@ def get(self):
         return
     if self._get_indices_page(parsed):
         return
+    if self._get_xueqiu(parsed):
+        return
     if self._get_research_reports(parsed):
         return
     if self._get_research_report_file(parsed):

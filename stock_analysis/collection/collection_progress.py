@@ -15,6 +15,7 @@ INDEX_DATASETS = {'index.cs.history', 'index.cs.dashboard', 'index.cs.indicator'
                   'index.sw.analysis', 'index.legu.pe', 'index.legu.pb'}
 INDEX_PRICE_DATASETS = {'index.sina.history', 'index.sina.quote'}
 LABELS = {
+    'xueqiu.discussion':'雪球讨论', 'xueqiu.history':'雪球回溯', 'xueqiu.ranking':'沪深24小时榜',
     'stock.financial.lrb': '利润表', 'stock.financial.fzb': '资产负债表', 'stock.financial.llb': '现金流量表',
     'stock.financial.gjzb': '财务关键指标', 'stock.business_segments': '主营构成', 'stock.announcements': '公告元数据',
     'stock.dividends': '分红', 'stock.shareholders': '股东人数', 'stock.financing': '融资融券',

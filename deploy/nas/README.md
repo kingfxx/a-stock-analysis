@@ -241,3 +241,7 @@ python -m deploy.nas.tools.maintenance restore --bundle SNAPSHOT --manifest-sha2
 ```
 
 独立备份使用短维护窗口生成完整快照。当前工具保留每次快照和日志，备份设备、定期任务、文件增量和保留策略待实机验证。验收可设置 `NAS_P7_BASE=investment-local:p6-rehearsal`，使用 `tests/test_nas_maintenance.py` 在本机 Docker 验证升级、失败恢复和放行后写入保护。
+
+## 雪球热度
+
+使用支持 RUN --mount 的 BuildKit 默认前端。镜像内置 Debian Chromium、中文字体和 Playwright 1.58.0。验证阶段使用 compose.xueqiu.yaml 叠加文件。XUEQIU_SECCOMP 为宿主机 test/xueqiu-seccomp.json 的绝对路径，保留 no-new-privileges、非 root、只读根和 cap_drop。该策略作用于整个业务容器，需在目标群晖隔离验证。专用卷挂载 /var/lib/investment-xueqiu，属主 65532:65532，权限 0700。升级需保留密钥，重新登录，检查 NAS_SCHEDULES、采集授权和雪球计划开关，勿默认开启。尚未完成群晖会话初始化及实机验收。详见[雪球热度](../../docs/xueqiu-heat.md)。

@@ -61,6 +61,7 @@
   "shipping-route-trend.js": "features/research/sectors/shipping/shipping-route-trend.js",
   "stock-cleanup.js": "features/maintenance/stock-cleanup.js",
   "stock-picker.js": "shared/stock-picker.js",
+  "xueqiu.js": "features/xueqiu.js",
   "stock-picker-valuation.js": "shared/stock-picker-valuation.js",
   "vendor/notes/codemirror.css": "vendor/notes/codemirror.css",
   "vendor/notes/codemirror.js": "vendor/notes/codemirror.js",

@@ -91,3 +91,12 @@
 .maintenance-check-row small{display:block;margin-top:4px;color:var(--muted);line-height:1.5}
 .maintenance-check-row button{flex:none;font-size:12px}
 .maintenance-checks button:disabled{opacity:.45;cursor:not-allowed}
+
+.collection-fields .heat-picker{width:190px;max-width:100%;min-width:0}
+.heat-picker summary strong{box-sizing:border-box;line-height:18px}
+.heat-picker .collection-provider-options{min-width:min(250px,calc(100vw - 72px));box-sizing:border-box;max-width:calc(100vw - 48px)}
+.heat-picker .collection-provider-options label{overflow-wrap:anywhere}
+.collection-fields [data-heat-preview]{flex:1 0 100%;min-width:0;max-width:100%;font-size:13px;color:var(--muted);line-height:1.7;overflow-wrap:anywhere}
+.collection-fields [data-heat-preview] details{margin:0}
+[data-heat-preview] summary{color:var(--cyan)}
+[data-heat-preview] details div{max-height:8em;overflow:auto;padding:6px 0}

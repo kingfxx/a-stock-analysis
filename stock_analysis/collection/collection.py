@@ -57,6 +57,10 @@ class Cancelled(RuntimeError):
     pass
 
 
+class SourceRequestFailed(ValueError):
+    """A recorded single-request failure, after refusal and recovery checks."""
+
+
 class ProviderBlocked(RuntimeError):
     pass
 
@@ -293,6 +297,10 @@ def reusable_source(db, batch_id, source_id, *, reparse=False):
                              tuple(values.values())).lastrowid
 
 
+def refusal_delay(provider, policy, denials):
+    return 300 if provider == 'xueqiu' else policy.cooldown * 2 ** min(denials, 4)
+
+
 def retry_after(value, now):
     try:
         return now+max(0,float(value))
@@ -433,7 +441,7 @@ class RequestCollector:
     def _block_locked(self,provider,state,reason,response=None):
         now=self.clock()
         policy=self.policy_for(provider)
-        deadline=max(now+policy.cooldown*(2**min(state['denials'],4)),
+        deadline=max(now+refusal_delay(provider, policy, state['denials']),
                      retry_after(response.headers.get('Retry-After'),now) if response is not None else now)
         state.update(cooldown_until=datetime.fromtimestamp(deadline,timezone.utc).isoformat(),reason=reason,
                      denials=state['denials']+1)
@@ -561,7 +569,7 @@ class RequestCollector:
                 state['budget_json']=encoded(budget)
                 if refusal:
                     now=self.clock()
-                    deadline=max(now+policy.cooldown*(2**min(state['denials'],4)),
+                    deadline=max(now+refusal_delay(provider, policy, state['denials']),
                         retry_after(response.headers.get('Retry-After'),now) if response is not None else now)
                     state.update(cooldown_until=datetime.fromtimestamp(deadline,timezone.utc).isoformat(),
                                  reason=refusal,denials=state['denials']+1)
@@ -589,7 +597,7 @@ class RequestCollector:
             state=self.state(provider)
             if state.get('reason') != f'recovery_pending:{recovery_token}':
                 return
-            deadline=self.clock()+self.policy_for(provider).cooldown*(2**min(state.get('denials',0),4))
+            deadline=self.clock()+refusal_delay(provider, self.policy_for(provider), state.get('denials', 0))
             state.update(cooldown_until=datetime.fromtimestamp(deadline,timezone.utc).isoformat(),
                          reason=f'恢复验证失败：{reason}',denials=state.get('denials',0)+1)
             self.save_state(state)
@@ -613,6 +621,8 @@ class RequestCollector:
         by class only because SDK diagnostics may contain authentication material.
         """
         require_collection()
+        if provider == 'xueqiu':
+            raise ValueError('雪球只允许使用 metadata_only 单次 HTTP 传输')
         policy=self.batch_policy(batch_id,provider,self.policy_for(provider))
         for attempt in range(1,policy.max_attempts+1):
             if provider in self.halted:
@@ -680,7 +690,7 @@ class RequestCollector:
                     parsed_source(self.db,sid,error=type(error).__name__)
                     raise error
                 text=getattr(response,'text','')[:100000].lower()
-                denied=status in (401,403,429) or any(s in diagnostic+' '+text for s in
+                denied=status in (401,403,429) or (provider == 'xueqiu' and status == 567) or any(s in diagnostic+' '+text for s in
                     ('permission denied','unauthorized','forbidden','access denied','captcha','验证码','too many requests','rate limit','访问频率',
                      '数据配额不足','quota exceeded','insufficient credits','insufficient points','insufficient balance'))
                 if denied:
@@ -731,6 +741,8 @@ class RequestCollector:
         policy=self.policy_for(provider,index_parallel=index_parallel,industry_profile=industry_profile)
         if not stock_fast:
             policy=self.batch_policy(batch_id,provider,policy)
+        if provider == 'xueqiu':
+            evidence_mode = 'metadata_only'
         scrub=lambda values:{k:v for k,v in (values or {}).items() if k.lower() not in ('token','apikey','api_key')}
         request=dict(transport='http',method=method,url=url,params=scrub(params))
         if method=='POST': request['data']=scrub(data)
@@ -791,11 +803,15 @@ class RequestCollector:
                         release(refusal='恢复验证网络失败')
                         raise ProviderBlocked(f'{provider} 恢复验证失败，停止本轮')
                     release()
+                    if provider=='xueqiu':
+                        raise SourceRequestFailed(f'网络请求失败（{network_error}）')
                     if attempt==policy.max_attempts:
                         raise RuntimeError(f'{provider} 网络请求失败：{network_error}')
                     continue
                 text=response.text[:100000].lower()
                 anti_bot=any(marker in text for marker in ('captcha','验证码','访问过于频繁','访问频率','too many requests','access denied'))
+                if provider == 'xueqiu':
+                    anti_bot = getattr(response,'challenge',False) or (expect=='json' and anti_bot and not text.lstrip().startswith(('{','[')))
                 html_body=text.lstrip().startswith(('<!doctype html','<html'))
                 html_content_type='text/html' in response.headers.get('Content-Type','').lower()
                 json_valid=False
@@ -809,8 +825,12 @@ class RequestCollector:
                 # an HTML block page only when the body is HTML or is not valid JSON.
                 html=html_body or (html_content_type and not json_valid)
                 unexpected_html = expect == 'json' and response.status_code in (200, 203) and html
-                if response.status_code in (401,403,429) or anti_bot or unexpected_html:
-                    if response.status_code in (401, 403, 429):
+                if provider=='xueqiu' and getattr(response,'login_required',False):
+                    parsed_source(self.db,source_id,error='雪球要求登录')
+                    release(refusal='雪球要求登录',response=response)
+                    raise ProviderBlocked('雪球要求登录，停止本轮')
+                if response.status_code in (401,403,429) or (provider == 'xueqiu' and response.status_code == 567) or anti_bot or unexpected_html:
+                    if response.status_code in (401, 403, 429, 567):
                         reason = f'HTTP {response.status_code}'
                     elif unexpected_html and response.status_code == 203:
                         reason = 'HTTP 203 网页验证'
@@ -818,15 +838,26 @@ class RequestCollector:
                         reason = '验证码／反爬响应'
                     parsed_source(self.db,source_id,error=reason)
                     release(refusal=reason,response=response)
+                if provider=='xueqiu' and probe and response.status_code>=400:
+                    parsed_source(self.db,source_id,error=f'HTTP {response.status_code}')
+                    release(refusal='恢复验证响应无效',response=response)
+                    raise ProviderBlocked('雪球恢复验证失败，停止本轮')
                 if response.status_code in (500,502,503,504):
                     parsed_source(self.db,source_id,error=f'HTTP {response.status_code}')
                     release()
+                    if provider=='xueqiu':
+                        raise SourceRequestFailed(f'HTTP {response.status_code}')
                     if probe or attempt==policy.max_attempts:
                         raise RuntimeError(f'{provider} HTTP {response.status_code}')
                     continue
                 if response.status_code>=400:
-                    parsed_source(self.db,source_id,error=f'HTTP {response.status_code}')
+                    reason=f'HTTP {response.status_code}'
+                    if provider=='xueqiu' and getattr(response,'source_error_code',None):
+                        reason+=f' 雪球错误码 {response.source_error_code}'
+                    parsed_source(self.db,source_id,error=reason)
                     release()
+                    if provider=='xueqiu':
+                        raise SourceRequestFailed(reason)
                     raise ValueError(f'{provider} HTTP {response.status_code}')
                 if probe:
                     # A blocked provider resumes only after one structurally healthy response.

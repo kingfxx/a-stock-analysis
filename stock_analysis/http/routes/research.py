@@ -131,6 +131,19 @@ class ResearchRoutes:
             self.end_headers()
             self.wfile.write(body)
 
+    def _get_xueqiu(self, parsed):
+        if parsed.path != '/api/xueqiu-heat':
+            return False
+        from stock_analysis.domains.xueqiu.read import report
+        try:
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            if set(query) != {'code'} or len(query['code']) != 1:
+                raise ValueError('请指定一只沪深股票')
+            self._ai_reply(report(app.data.services()[0].db, query['code'][0]))
+        except ValueError as exc:
+            self._ai_reply({'error':str(exc)},400)
+        return True
+
     def _get_research_reports(self, parsed):
         if parsed.path == '/api/research-reports':
             try:

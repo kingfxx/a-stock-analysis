@@ -316,9 +316,34 @@
     });
 
     const collectionVisible=()=>!panel.hidden&&!el('maintenance-collection-panel').hidden&&!document.hidden;
-    const providerNames={sina:'新浪财经',tencent:'腾讯行情',baidu:'百度股市通',cninfo:'巨潮资讯',hkexnews:'港交所披露易',stockanalysis:'Stock Analysis',csindex:'中证指数',legu:'乐咕乐股',sws:'申万宏源',eastmoney:'东方财富',sse:'上海航运交易所 / 航运研究所',sse_fund:'上海证券交易所',szse_fund:'深圳证券交易所',mot:'交通运输部'};
+    function heatFields(task) {
+      const saved=task.schedule.params;
+      function menu(title,field,options,selected=[]) {
+        const items=options.map(([value,label])=>`<label><input type="checkbox" name="${field}" value="${esc(String(value))}" ${selected.includes(value)?'checked':''}>${esc(label)}</label>`);
+        return `<details class="collection-provider-menu heat-picker" data-provider-menu>
+          <summary><span>${title}（可多选）</span><strong data-provider-selection>请选择</strong></summary>
+          <div class="collection-provider-options">${items.join('')||'暂无可选项'}</div></details>`;
+      }
+      return menu('关注股','heatCode',task.candidates.map(s=>[s.code,s.code+' '+(s.name||'')]),saved.codes)
+        + menu('分组','heatGroup',task.groups.map(g=>[g.id,g.name]),saved.groups)
+        + '<div data-heat-preview><output></output><details hidden><summary>查看名单</summary><div></div></details></div>';
+    }
+    function heatPreview(form,task) {
+      const data=new FormData(form), codes=new Set(data.getAll('heatCode'));
+      for(const menu of form.querySelectorAll('.heat-picker')){
+        const n=menu.querySelectorAll('input:checked').length;
+        menu.querySelector('[data-provider-selection]').textContent=n?'已选 '+n+' 项':'请选择';
+      }
+      for(const g of task.groups) if(data.getAll('heatGroup').includes(String(g.id))) g.codes.forEach(c=>codes.add(c));
+      const stocks=task.candidates.filter(s=>codes.has(s.code)), preview=form.querySelector('[data-heat-preview]');
+      preview.querySelector('output').textContent=codes.size?`关注 ${codes.size} 只，首次建档 ${stocks.filter(s=>s.new).length} 只`:'未选关注股，仅采集热榜前三';
+      const details=preview.querySelector('details');
+      details.hidden=!codes.size;
+      details.querySelector('div').textContent=stocks.map(s=>[s.name,s.code].filter(Boolean).join(' ')).join('、');
+    }
+    const providerNames={xueqiu:'雪球',sina:'新浪财经',tencent:'腾讯行情',baidu:'百度股市通',cninfo:'巨潮资讯',hkexnews:'港交所披露易',stockanalysis:'Stock Analysis',csindex:'中证指数',legu:'乐咕乐股',sws:'申万宏源',eastmoney:'东方财富',sse:'上海航运交易所 / 航运研究所',sse_fund:'上海证券交易所',szse_fund:'深圳证券交易所',mot:'交通运输部'};
     const progressMarkup='<div class="index-progress-details" role="status" aria-live="polite"><p data-progress-summary></p><ul data-progress-sources></ul></div>';
-    const modeNames={run_day:'仅运行日（不补历史）',missing:'补缺（仅缺失公司）',resume:'继续失败部分',incremental:'增量更新／原范围续跑',review:'修订核对',full:'历史初始化／恢复全量',audit:'覆盖核查',backfill:'指定范围回填'};
+    const modeNames={check:'仅检查登录和榜单',run_day:'仅运行日（不补历史）',missing:'补缺（仅缺失公司）',resume:'继续失败部分',incremental:'增量更新／原范围续跑',review:'修订核对',full:'历史初始化／恢复全量',audit:'覆盖核查',backfill:'指定范围回填'};
     function providerMenu(task,selected,title){
       return `<details class="collection-provider-menu" data-provider-menu><summary><span>${title}</span><strong data-provider-selection>已选 ${selected.length} / ${task.providers.length} 项</strong></summary><div class="collection-provider-options">${task.providers.map(provider=>`<label><input type="checkbox" name="provider" value="${provider}" ${selected.includes(provider)?'checked':''}>${esc(providerNames[provider]||provider)} <small>${esc(provider)}</small></label>`).join('')}</div></details>`;
     }
@@ -337,7 +362,7 @@
       if(task.fixed_pacing)return '<p>腾讯按公共保守限速串行采集。</p>';
       if(task.manual_only)return '<details data-task-rates><summary>限速设置</summary><p>本地资料导入不产生网络请求，无需设置限速。</p></details>';
       if(!task.rate_limits)return '<details data-task-rates><summary>限速设置</summary><p>新功能需在后台重启后使用。</p></details>';
-      return `<details data-task-rates><summary>限速设置</summary><p>按任务和提供方保存，手动与自动采集共用。保存不会启动采集或清空已有预算，下一次任务生效；有任务运行时请待结束后保存。同一来源仍跨任务、进程和重启共享锁、预算及冷却。并发为上限，串行分页不会因此并行。</p>${task.rate_limits.map(rate=>`<form data-task-rate-form data-rate-provider="${esc(rate.provider)}"><h4>${esc(providerNames[rate.provider]||rate.provider)}</h4><p data-rate-saved></p><div class="collection-fields"><label>配置模板<select data-rate-preset aria-label="${esc(providerNames[rate.provider]||rate.provider)}限速模板"><option value="current">当前参数</option><option value="default">默认</option>${rate.faster?'<option value="faster">较快</option>':''}<option value="custom">手动调整</option></select></label>${Object.entries(rateFields).map(([name,label])=>`<label>${label}<input type="number" name="${name}" min="${rateBounds[name][0]}" max="${name==='max_concurrency'?rate.max_concurrency:rateBounds[name][1]}" step="${['interval','jitter','rest_min','rest_max'].includes(name)?'any':'1'}" value="${rate.current[name]}" required></label>`).join('')}<button type="submit">保存限速设置</button></div><p>滚动窗口固定60秒；拒绝后立即停止，冷却至少1小时并遵守更长 Retry-After；最多${rate.max_attempts}次尝试，重试仍等待60／120秒。支持同源并发上限：${rate.max_concurrency}。</p><p data-rate-status role="status" aria-live="polite"></p></form>`).join('')}</details>`;
+      return `<details data-task-rates><summary>限速设置</summary><p>按任务和提供方保存，手动与自动采集共用。保存不会启动采集或清空已有预算，下一次任务生效；有任务运行时请待结束后保存。同一来源仍跨任务、进程和重启共享锁、预算及冷却。并发为上限，串行分页不会因此并行。</p>${task.rate_limits.map(rate=>`<form data-task-rate-form data-rate-provider="${esc(rate.provider)}"><h4>${esc(providerNames[rate.provider]||rate.provider)}</h4><p data-rate-saved></p><div class="collection-fields"><label>配置模板<select data-rate-preset aria-label="${esc(providerNames[rate.provider]||rate.provider)}限速模板"><option value="current">当前参数</option><option value="default">默认</option>${rate.faster?'<option value="faster">较快</option>':''}<option value="custom">手动调整</option></select></label>${Object.entries(rateFields).map(([name,label])=>`<label>${label}<input type="number" name="${name}" min="${rateBounds[name][0]}" max="${name==='max_concurrency'?rate.max_concurrency:rateBounds[name][1]}" step="${['interval','jitter','rest_min','rest_max'].includes(name)?'any':'1'}" value="${rate.current[name]}" required></label>`).join('')}<button type="submit">保存限速设置</button></div><p>滚动窗口固定60秒；拒绝后立即停止，${rate.provider==='xueqiu'?'冷却5分钟，重复拒绝不翻倍，遵守更长的 Retry-After。每次请求只尝试1次，不自动重试。':`冷却至少1小时并遵守更长 Retry-After；最多${rate.max_attempts}次尝试，重试仍等待60／120秒。`}支持同源并发上限：${rate.max_concurrency}。</p><p data-rate-status role="status" aria-live="polite"></p></form>`).join('')}</details>`;
     }
     function updateRateForms(card,task){
       for(const rate of task.rate_limits||[]){
@@ -370,7 +395,7 @@
     const weekNames=['一','二','三','四','五','六','日'];
     function scheduleChoices(rule={},key) {
       const selected=rule.weekdays||[rule.weekday??0];
-      return `<label data-daily-mode>每日范围<select name="daily_mode"><option value="calendar" ${(!rule.daily_mode||rule.daily_mode==='calendar')?'selected':''}>日历日每天</option>${key==='trading_calendar'?'':`<option value="weekdays" ${rule.daily_mode==='weekdays'?'selected':''}>工作日（周一至周五）</option><option value="trading" ${rule.daily_mode==='trading'?'selected':''}>沪深交易日</option>`}</select></label><fieldset data-weekdays><legend>星期</legend>${weekNames.map((name,i)=>`<label><input type="checkbox" name="weekdays" value="${i}" ${selected.includes(i)?'checked':''}>周${name}</label>`).join('')}</fieldset>`;
+      return `<label data-daily-mode>每日范围<select name="daily_mode"><option value="calendar" ${(!rule.daily_mode||rule.daily_mode==='calendar')?'selected':''}>日历日每天</option>${['trading_calendar','xueqiu_heat'].includes(key)?'':`<option value="weekdays" ${rule.daily_mode==='weekdays'?'selected':''}>工作日（周一至周五）</option><option value="trading" ${rule.daily_mode==='trading'?'selected':''}>沪深交易日</option>`}</select></label><fieldset data-weekdays><legend>星期</legend>${weekNames.map((name,i)=>`<label><input type="checkbox" name="weekdays" value="${i}" ${selected.includes(i)?'checked':''}>周${name}</label>`).join('')}</fieldset>`;
     }
     function fillScheduleChoices(form,rule={}) {
       form.elements.daily_mode.value=rule.daily_mode||'calendar';
@@ -435,12 +460,14 @@
       const target=task.action?recentTargets(task)[0]:null;
       const shipping=key.startsWith('shipping_');
       return `<article class="${shipping?'collection-dataset':'panel collection-task'}" data-task="${key}"><h3>${key==='shipping_image_review'?'人工核验补正':esc(task.name)} <small>${esc(task.group)} · ${esc(task.providers.map(provider=>providerNames[provider]||provider).join(' / '))}</small></h3><div data-task-status></div>
+        ${key==='xueqiu_heat'?`<p>北京时间每日 07:00 截止，首次关注回溯可见历史。定时设置可单独保存名单。专用配置${task.session_present?'已找到，登录状态需手动检查':'尚未找到'}。${task.snapshot?' 最近'+(task.snapshot.official?'正式榜单':'非正式快照')+' '+esc(date(task.snapshot.obtained_at)):''}</p>`:''}
         ${key==='shipping_monthly'?'<p>同一次采集自动处理 HTML 表格和图片，校验后发布月度指数及已披露的吞吐量。不确定的图片保留缺口，可在下方人工核验补正。</p>':''}
         ${key==='market_financial'?'<p>补缺用于该期已普通采集之后：只请求本地已知A股范围的接口缺行，不重抓已有公司、不补字段空值；普通采集和修订核对保持原行为。补缺仅手动运行。</p>':''}
         ${key==='sovereign_yields'?'<p>本入口独立采集东方财富中美国债收益率。旧联合运行历史见指数采集，以下仅列国债独立运行。</p>':key==='indices'?'<p>本入口只采集所选指数来源；国债使用独立入口。所有批量采集统一在此管理。</p>':''}
         ${key==='trading_calendar'?'<p>按日历日独立检查。距末个交易日 45 天内或缺少日历时查询新浪，手动复核可强制联网。</p>':key==='etf_pcf'?'<p>首批 18 只主动 ETF，沪市历史仅可复用已有归档。建议交易日早间采集。</p>':key==='etf_shares'?'<p>全市场份额默认上个交易日，深市精确列表仅最新。</p>':key==='daily_snapshot'?'<p>按交易日采集全市场收盘快照，16 点前默认上个交易日。</p>':''}
         <form data-task-run><h4>手动采集</h4><div class="collection-fields"><label>模式<select name="mode">${task.modes.map(mode=>`<option value="${mode}">${esc(key==='etfs'?{incremental:'增量更新',full:'全量复核',resume:'按原范围续跑'}[mode]:modeNames[mode])}</option>`).join('')}</select></label>
         ${key==='etfs'?`${etfFields(task)}<label data-etf-resume hidden>原运行引用（可选）<input name="operation_ref" placeholder="留空续跑最近有待处理分段的运行"></label><label data-etf-announcement hidden>正式分红公告 PDF（单只 ETF，仅选历史分红）<input type="url" name="announcement_url" placeholder="交易所或巨潮公告链接" disabled></label>`:''}
+        ${key==='xueqiu_heat'?heatFields(task):''}
         ${key==='stocks'?stockFields(task):''}${task.action?targetPicker(task,target,'manual'):''}${task.manual_only&&!task.no_file?'<label>本地文件路径<input name="file" required placeholder="Excel原件或已核验JSON"></label>':''}
         ${key==='etf_shares'?'<label>仅回填深市历史份额（可选）<input name="sz_codes" placeholder="填深市 ETF 代码及起止日，留空全市场"></label>':''}
         ${['indices','shipping_monthly','etf_pcf','etf_shares','daily_snapshot'].includes(key)?`${key==='indices'?providerMenu(task,task.providers,'提供方'):''}<label>起始日（可选）<input type="date" name="start"></label><label>结束日（可选）<input type="date" name="end"></label>`:''}
@@ -448,8 +475,9 @@
         ${key==='stocks'?stockScheduleForm(task):task.manual_only?'<p>仅手动运行。</p>':`<details><summary>${key==='stocks'?'分组自动检查（选择分组编辑）':`自动检查：${schedule.enabled?'已开启':'已关闭'} · 北京时间 ${esc(schedule.local_time)}`}</summary><form data-task-schedule>
         <label>日程规则<select name="schedule_key" data-public-rule-select><option value="">新增规则</option>${(task.rules||[]).map(saved=>`<option value="${esc(saved.schedule_id)}" ${saved.schedule_id===schedule.schedule_id?'selected':''}>${esc(publicRuleLabel(task,saved))}</option>`).join('')}</select></label><button type="button" data-public-rule-delete>删除所选规则</button>
         <p>检查频率不等于数据频率。后台服务运行时自动检查，关闭网页不影响。服务晚启动时补做最近一次到期检查，多次漏跑合并为一次；例如18:00到期，次日09:00启动会补查前一次。首次保存启用从下一个计划时间开始，不立即采集。关闭仅阻止新调度，已运行任务继续。仅运行日按计划时点选择目标交易日，休市向前取，已有数据跳过。财务目标按所填范围检查。</p><div class="collection-fields">
-        <label><input name="enabled" type="checkbox" ${key!=='stocks'&&schedule.enabled?'checked':''}>启用自动检查</label><label>北京时间<input name="local_time" type="time" value="${esc(schedule.local_time)}" required></label>
-        <label>频率<select name="frequency" data-schedule-frequency>${Object.entries(frequencyNames).filter(([value])=>key==='trading_calendar'?value==='daily':!['etfs','etf_pcf','etf_shares','daily_snapshot'].includes(key)||value!=='financial_season').map(([value,label])=>`<option value="${value}" ${rule.frequency===value?'selected':''}>${label}</option>`).join('')}</select></label>
+        ${key==='xueqiu_heat'?heatFields(task):''}
+        <label><input name="enabled" type="checkbox" ${key!=='stocks'&&schedule.enabled?'checked':''}>启用自动检查</label><label>北京时间<input name="local_time" type="time" value="${esc(schedule.local_time)}" ${key==='xueqiu_heat'?'readonly':''} required></label>
+        <label>频率<select name="frequency" data-schedule-frequency>${Object.entries(frequencyNames).filter(([value])=>['trading_calendar','xueqiu_heat'].includes(key)?value==='daily':!['etfs','etf_pcf','etf_shares','daily_snapshot'].includes(key)||value!=='financial_season').map(([value,label])=>`<option value="${value}" ${rule.frequency===value?'selected':''}>${label}</option>`).join('')}</select></label>
         ${scheduleChoices(rule,key)}
         <label>月检查日（短月按月末）<input name="day" type="number" min="1" max="31" value="${rule.day||1}"></label>
         <label>月发布窗口起日（可选）<input name="window_start" type="number" min="1" max="31" value="${rule.window?.[0]||''}"></label><label>止日<input name="window_end" type="number" min="1" max="31" value="${rule.window?.[1]||''}"></label>
@@ -479,7 +507,12 @@
       form.elements.schedule_key.value=saved?.schedule_id||'';
       if(form.elements.mode) form.elements.mode.value=saved?.params.mode||'incremental';
       form.querySelector('[data-public-rule-delete]').disabled=!saved;
-      form.elements.enabled.checked=Boolean(saved?.enabled);form.elements.local_time.value=saved?.local_time||'18:00';
+      form.elements.enabled.checked=Boolean(saved?.enabled);form.elements.local_time.value=saved?.local_time||(task.task_key==='xueqiu_heat'?'07:00':'18:00');
+      if(task.task_key==='xueqiu_heat'){
+        for(const input of form.querySelectorAll('[name=heatCode]'))input.checked=!!saved?.params.codes?.includes(input.value);
+        for(const input of form.querySelectorAll('[name=heatGroup]'))input.checked=!!saved?.params.groups?.includes(Number(input.value));
+        heatPreview(form,task);
+      }
       form.elements.frequency.value=rule.frequency;fillScheduleChoices(form,rule);form.elements.day.value=rule.day||1;
       form.elements.days_before.value=rule.days_before??30;form.elements.days_after.value=rule.days_after??7;
       form.elements.window_start.value=rule.window?.[0]||'';form.elements.window_end.value=rule.window?.[1]||'';
@@ -509,6 +542,11 @@
           card.querySelector('[data-public-rule-delete]').disabled=!select.value;
         }
 
+        if(task.task_key==='xueqiu_heat') for(const preview of card.querySelectorAll('[data-heat-preview]')) {
+          const form=preview.closest('form');
+          form.onchange=()=>heatPreview(form,task);
+          heatPreview(form,task);
+        }
         if(task.task_key==='stocks') for(const select of card.querySelectorAll('select[name=group_id]')) {
           const signature=JSON.stringify(task.groups);
           if(select.dataset.groups!==signature) {
@@ -532,7 +570,7 @@
         const batchesOpen=Boolean(card.querySelector('[data-task-batches]')?.open);
         if(task.history[0]&&!previousRuns.has(task.history[0].operation_ref))opened.add(task.history[0].operation_ref);
         const latest=task.history[0],blocked=collectionTasks.some(other=>other.running&&taskConflict(other,task));
-        card.querySelector('[data-task-status]').innerHTML=`<p><strong>${task.running?'运行中':latest?esc(({complete:'执行完成',failed:'失败',cancelled:'已停止',pending:'待恢复'})[latest.status]||latest.status):'尚无运行记录'}</strong> · 最近检查 ${esc(date(task.last_check))} · 最近执行成功 ${esc(date(task.last_success))}</p><p>最近分段覆盖：${esc(({unknown:'未知',partial:'部分',complete:'完整（仅分段）',empty:'来源为空'})[task.coverage]||task.coverage)}。${esc(task.coverage_note||'仅最近运行的分段诊断；全历史及逐字段覆盖未知')}。${task.batches.length?`最近运行有 ${task.batches.length} 个分段。`:''}</p><p>自动检查${task.schedule.enabled?'已开启':'已关闭'} · 下次检查 ${esc(date(task.schedule.next_check))}</p>${task.cooldowns.filter(row=>row.cooldown_until).map(row=>`<p>来源 ${esc(row.source_system)} 冷却截止 ${esc(date(row.cooldown_until))} · ${esc(row.reason)}</p>`).join('')}${latest?.error?`<p class="collection-error">${esc(latest.error)}</p>`:''}${['etfs','etf_pcf','etf_shares','daily_snapshot','trading_calendar'].includes(task.task_key)&&latest?.result.message?`<p>${esc(latest.result.message)}</p>`:''}`;
+        card.querySelector('[data-task-status]').innerHTML=`<p><strong>${task.running?'运行中':latest?esc(({complete:'执行完成',failed:'失败',cancelled:'已停止',pending:'待恢复'})[latest.status]||latest.status):'尚无运行记录'}</strong> · 最近检查 ${esc(date(task.last_check))} · 最近执行成功 ${esc(date(task.last_success))}</p><p>最近分段覆盖：${esc(({unknown:'未知',partial:'部分',complete:'完整（仅分段）',empty:'来源为空'})[task.coverage]||task.coverage)}。${esc(task.coverage_note||'仅最近运行的分段诊断；全历史及逐字段覆盖未知')}。${task.batches.length?`最近运行有 ${task.batches.length} 个分段。`:''}</p><p>自动检查${task.schedule.enabled?'已开启':'已关闭'} · 下次检查 ${esc(date(task.schedule.next_check))}</p>${task.cooldowns.filter(row=>row.cooldown_until).map(row=>`<p>来源 ${esc(row.source_system)} 冷却截止 ${esc(date(row.cooldown_until))} · ${esc(row.reason)}</p>`).join('')}${latest?.error?`<p class="collection-error">${esc(latest.error)}</p>`:''}${['xueqiu_heat','etfs','etf_pcf','etf_shares','daily_snapshot','trading_calendar'].includes(task.task_key)&&latest?.result.message?`<p>${esc(latest.result.message)}</p>`:''}`;
         const missingRoutes=(latest?.result?.channels||[]).filter(channel=>channel.missing_routes?.length);
         if(missingRoutes.length)card.querySelector('[data-task-status]').insertAdjacentHTML('beforeend',missingRoutes.map(channel=>`<p>${esc(channel.index)}：来源本期未提供 ${channel.missing_routes.length} 条分航线（${esc(channel.missing_routes.join('、'))}）；已公布数据正常记录。</p>`).join(''));
         card.querySelector('[data-task-run] button[type=submit]').disabled=blocked;
@@ -619,6 +657,10 @@
         finally{button.disabled=collectionTasks.some(task=>task.running);}return;
       }
       const params={mode:values.get('mode')||'incremental'};
+      if(key==='xueqiu_heat') {
+        params.codes=values.getAll('heatCode');
+        params.groups=values.getAll('heatGroup').map(Number);
+      }
       if(key==='stocks') {
         params.datasets=values.getAll('dataset');
         if(values.get('group_id')) params.group_id=Number(values.get('group_id'));
@@ -639,7 +681,7 @@
       if(values.has('target'))params.target=values.get('target').trim();if(values.has('file'))params.file=values.get('file').trim();
       if(['indices','shipping_monthly','etf_pcf','etf_shares','daily_snapshot'].includes(key)){if(key==='indices')params.providers=values.getAll('provider');for(const field of ['start','end'])if(values.get(field))params[field]=values.get(field);}
       if(key==='etf_shares'&&values.get('sz_codes')?.trim())params.sz_codes=values.get('sz_codes').trim().split(/[,，\s]+/);
-      const scopes={trading_calendar:'仅检查沪深交易日历，不采集指数行情。',etf_pcf:'首批18只主动 ETF。沪市仅最新或本地归档，深市按清单日期。',etf_shares:params.sz_codes?`深市历史份额 ${params.sz_codes.join('、')}`:'沪深全市场 ETF 份额，默认上一交易日。',daily_snapshot:'沪深北全市场未复权收盘快照，16 点前默认上一交易日。',shipping_route_backfill:'仅复用本地正式财报与解析，按报告校验并补充航线明细，不联网。',stocks:`${params.group_id?'分组 '+collectionTasks.find(task=>task.task_key==='stocks').groups.find(group=>group.id===params.group_id)?.name:'股票 '+(params.codes||[]).join('、')}；数据：${(params.datasets||[]).map(key=>collectionTasks.find(task=>task.task_key==='stocks').datasets[key]).join('、')}。全量沿用各数据集建档历史范围，不下载正式财报。`,shipping_research_import:`按哈希复用已有研究Excel、14份正式报告及解析，文件：${params.file}。`,shipping_image_review:`发布明确核验的图片转录，保留图片及核验文件证据，文件：${params.file}。`,shipping_weekly:'官方可见CCFI全部航线及SCFI综合；只补当期和上期，不承诺历史完整。',shipping_monthly:`交通运输部月度指数及市场分析：${params.start||'2022-12'} 至 ${params.end||'最新'}。HTML表格与图片一起解析；校验未通过的图片保留缺口。`,market_financial:params.mode==='missing'?`财务补缺：报告期 ${params.target}，只补本地已知A股范围的接口缺行；已有行及字段空值不重抓。需该期已普通采集过；来源仍未披露的公司保留缺口。`:`全市场财务：全A股四表，报告期 ${params.target}。`,trade_snapshot:`季度交易快照：${params.target} 的季末交易日，完整分页校验后保存。`,indices:`指数估值与行情：${(params.providers||[]).map(provider=>providerNames[provider]||provider).join('、')}；${params.start||'按本地水位及所选模式'} 至 ${params.end||'最近已完成交易日'}。本入口不附带国债采集。`,market_congestion:'大盘拥挤度：乐咕来源。首次历史初始化包含API与HTML；后续更新只检查HTML。',sovereign_yields:'中美国债收益率：东方财富，独立运行；按本地水位补采，首次从2002年至今。'};
+      const scopes={xueqiu_heat:params.mode==='check'?'仅检查账户和榜单':key==='xueqiu_heat'?form.querySelector('[data-heat-preview] output').textContent+' '+form.querySelector('[data-heat-preview] details div').textContent+'；优先使用正式榜单，缺失时采用当日首次手动榜单。讨论固定统计至北京时间 07:00。':'',trading_calendar:'仅检查沪深交易日历，不采集指数行情。',etf_pcf:'首批18只主动 ETF。沪市仅最新或本地归档，深市按清单日期。',etf_shares:params.sz_codes?`深市历史份额 ${params.sz_codes.join('、')}`:'沪深全市场 ETF 份额，默认上一交易日。',daily_snapshot:'沪深北全市场未复权收盘快照，16 点前默认上一交易日。',shipping_route_backfill:'仅复用本地正式财报与解析，按报告校验并补充航线明细，不联网。',stocks:`${params.group_id?'分组 '+collectionTasks.find(task=>task.task_key==='stocks').groups.find(group=>group.id===params.group_id)?.name:'股票 '+(params.codes||[]).join('、')}；数据：${(params.datasets||[]).map(key=>collectionTasks.find(task=>task.task_key==='stocks').datasets[key]).join('、')}。全量沿用各数据集建档历史范围，不下载正式财报。`,shipping_research_import:`按哈希复用已有研究Excel、14份正式报告及解析，文件：${params.file}。`,shipping_image_review:`发布明确核验的图片转录，保留图片及核验文件证据，文件：${params.file}。`,shipping_weekly:'官方可见CCFI全部航线及SCFI综合；只补当期和上期，不承诺历史完整。',shipping_monthly:`交通运输部月度指数及市场分析：${params.start||'2022-12'} 至 ${params.end||'最新'}。HTML表格与图片一起解析；校验未通过的图片保留缺口。`,market_financial:params.mode==='missing'?`财务补缺：报告期 ${params.target}，只补本地已知A股范围的接口缺行；已有行及字段空值不重抓。需该期已普通采集过；来源仍未披露的公司保留缺口。`:`全市场财务：全A股四表，报告期 ${params.target}。`,trade_snapshot:`季度交易快照：${params.target} 的季末交易日，完整分页校验后保存。`,indices:`指数估值与行情：${(params.providers||[]).map(provider=>providerNames[provider]||provider).join('、')}；${params.start||'按本地水位及所选模式'} 至 ${params.end||'最近已完成交易日'}。本入口不附带国债采集。`,market_congestion:'大盘拥挤度：乐咕来源。首次历史初始化包含API与HTML；后续更新只检查HTML。',sovereign_yields:'中美国债收益率：东方财富，独立运行；按本地水位补采，首次从2002年至今。'};
       const historyWarning=['full','backfill','audit'].includes(params.mode)?'历史初始化／回填或核查可能耗时较长。':'';
       const etfScope=key==='etfs'?(params.mode==='resume'?`按原范围续跑${params.operation_ref?' '+params.operation_ref:''}`:`ETF ${params.codes.join('、')} · ${params.datasets.map(name=>collectionTasks.find(task=>task.task_key==='etfs').datasets[name]).join('、')}`):null;
       const scope=key==='portfolio_historical_closes'?'招商证券已清仓的 27 只沪深 A 股，从腾讯补采固定历史窗口的未复权收盘价。优先验证三个样本窗口，已验证完整的分段可复用。':etfScope||scopes[key];
