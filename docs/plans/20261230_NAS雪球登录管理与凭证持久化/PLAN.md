@@ -55,3 +55,7 @@
 ## 已获授权的镜像发布
 
 首次推送后，Actions 在产物构建完成后的镜像验证中止。已核对离线验证从独立目录导入 `compose_update`，缺少其新依赖 `xueqiu_init.py`。将依赖纳入离线测试夹具，并在 NAS 镜像构建的非 root、断网阶段运行现有 Chromium 兼容探针，让发布验证覆盖实际镜像里的浏览器。使用本机缓存镜像验证探针与离线夹具后，以普通追加提交触发 nas-stable 发布。实机预检与部署仍待确认。
+
+### NAS 采集管理限速保存
+
+维护页向既有采集管理接口发送 POST，当前在 `http/nas_access.py` 的采集写入白名单处被拦截。将精确保存路径加入现有采集能力，沿用同源、会话、JSON 和采集开关门禁。路由仍调用 `CollectionManagement.configure_rate`，限速事务继续由 `collection_rate_limits.save` 管理参数、运行中拒绝及下一任务生效。定向验证 NAS 门禁和限速保存，不连接正式 NAS。

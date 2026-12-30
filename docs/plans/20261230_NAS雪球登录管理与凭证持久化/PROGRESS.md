@@ -49,3 +49,7 @@
 用户已确认本机结果并授权提交、推送，以及等待 GitHub Actions 发布 nas-stable。正式 NAS 实机预检及部署仍待用户确认。
 
 首次推送 e8e562c 的 Actions 已构建镜像，但发布前验证失败并跳过发布。修复 CI 离线测试夹具缺少 `xueqiu_init.py`，并在镜像构建中增加禁网、非 root 的兼容模式启动探针。使用本机缓存基础镜像验证构建探针和 Actions 同一离线测试入口，120 项通过。
+
+兼容续修 `aa3cff2` 的 [GitHub Actions #25](https://github.com/kingfxx/a-stock-analysis/actions/runs/52767024238) 已确认验证及发布均成功。未连接群晖。
+
+发布后追加 NAS 限速保存支持。采集启用时，精确的限速保存 POST 走原同源与会话门禁。已有参数边界、运行中拒绝保存和来源预算保持。NAS 门禁、限速规则和 HTTP 保存验收共 53 项通过，1 项 Linux 权限测试在 Windows 跳过。两项受 Windows 默认临时路径过长影响的测试用工作区短路径复跑通过。用户已授权本次提交、推送和镜像发布核验，正式 NAS 预检与部署另行确认。

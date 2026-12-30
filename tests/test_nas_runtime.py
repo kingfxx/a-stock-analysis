@@ -212,18 +212,20 @@ def test_nas_collection_write_paths_require_opt_in_and_session(collection, sched
     replies = []
     handler = SimpleNamespace(headers=headers, _ai_reply=lambda data, code: replies.append(code))
     base = "/api/maintenance/collections/"
-    handler.path = base + "run"
-    assert not access.admit(handler, handler.path, "POST", False)
-    assert replies.pop() == 401
+    for action in ("run", "rate-limit"):
+        handler.path = base + action
+        assert not access.admit(handler, handler.path, "POST", False)
+        assert replies.pop() == 401
     headers["Cookie"] = f"{COOKIE}=synthetic"
     for action, allowed in (("run", collection), ("cancel", collection), ("schedule", schedules),
-                            ("rate-limit", False)):
+                            ("rate-limit", collection)):
         handler.path = base + action
         assert access.admit(handler, handler.path, "POST", False) == allowed
     headers.replace_header("Origin", "https://other.test")
-    handler.path = base + "run"
-    assert not access.admit(handler, handler.path, "POST", False)
-    assert replies[-1] == 403
+    for action in ("run", "rate-limit"):
+        handler.path = base + action
+        assert not access.admit(handler, handler.path, "POST", False)
+        assert replies[-1] == 403
 
 
 def test_wrong_instance_and_missing_database_fail_closed(volumes):

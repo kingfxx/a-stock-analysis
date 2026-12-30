@@ -108,7 +108,7 @@ operation仅保存必要摘要；指数results中的重复分段结果已移除�
 
 保存仅写collection_rate_limits；任何指数／拥挤度／国债／航运或行业operation运行时均禁止保存，避免中途更换策略。下一次手动和定时任务共用保存值，仍读写同一collection_provider_state，预算和冷却不清零。公共批次在第一次请求时记录实际自定义策略快照，不复制到事实行。个股与未注册历史CLI不套用管理页覆盖值。辅助分类／日历等非该任务已登记提供方保持原策略。本地导入说明无需网络限速。
 
-接口：列表GET /api/maintenance/collections包含rate_limits；POST /api/maintenance/collections/rate-limit只接受task_key、provider、settings，沿用同源及维护门禁。存储为v42迁移。2026-10-25用户明确本轮完成后不要重启后台，故本次只做隔离库验收，原8765及正在运行的采集保持不动；正式库迁移与真实页面验收待后续允许重启。
+接口：列表GET /api/maintenance/collections包含rate_limits；POST /api/maintenance/collections/rate-limit只接受task_key、provider、settings，沿用同源及维护门禁。NAS 启用采集后，已登录的管理员可在同一入口保存限速。存储为v42迁移。2026-10-25用户明确本轮完成后不要重启后台，故本次只做隔离库验收，原8765及正在运行的采集保持不动；正式库迁移与真实页面验收待后续允许重启。
 
 
 后续历史航运解析修复中，用户明确允许重启原8765并恢复。2026-10-25已完成该次重启，正式库v42迁移随启动应用，前述“待后续允许重启”状态至此解除；航运原范围归档恢复成功，既有配置保留且航运自动检查仍关闭。记录见docs/plans/20261024_ccfi海控利润预测/ACCEPTANCE.md。
