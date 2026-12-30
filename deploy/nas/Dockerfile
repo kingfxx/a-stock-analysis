@@ -37,5 +37,7 @@ assert engine() is not None
 assert all((Path("stock_analysis/infrastructure/migrations") / name).is_file() for _, name in MIGRATIONS)
 assert Path("web/pages/index.html").is_file()
 PY
+RUN --network=none INVESTMENT_XUEQIU_CHROMIUM_MODE=compat python -c \
+    'from stock_analysis.domains.xueqiu.browser import probe_chromium; probe_chromium()'
 ENTRYPOINT ["python", "/app/nas.py"]
 CMD ["serve"]

@@ -47,3 +47,5 @@
 本机实际 Docker 升级验证 10 项通过，包含同镜像配置升级、迁移前仅创建候选的回退和迁移写入后保护。定向升级器和 NAS 鉴权 51 项通过。已核对解压交付目录 `deploy/nas/production/release-xueqiu-compat/investment/` 的模板和 SHA256，保留 AI、代理和调度配置。详见本机验收报告 `data/verification/reports/20261230_nas_xueqiu_compat.md`。未连接正式 NAS，未提交或发布。
 
 用户已确认本机结果并授权提交、推送，以及等待 GitHub Actions 发布 nas-stable。正式 NAS 实机预检及部署仍待用户确认。
+
+首次推送 e8e562c 的 Actions 已构建镜像，但发布前验证失败并跳过发布。修复 CI 离线测试夹具缺少 `xueqiu_init.py`，并在镜像构建中增加禁网、非 root 的兼容模式启动探针。使用本机缓存基础镜像验证构建探针和 Actions 同一离线测试入口，120 项通过。

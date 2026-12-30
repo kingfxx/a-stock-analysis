@@ -19,7 +19,7 @@ def run(image, *, p6=False):
         tests = root / 'tests'
         tests.mkdir()
         for name in ('release.py', 'ghcr.py', 'nas.py', 'release_state.py', 'maintenance_docker.py',
-                     'compose_update.py', 'synology.py', 'synology_docker.py', 'smoke.py'):
+                     'compose_update.py', 'synology.py', 'synology_docker.py', 'xueqiu_init.py', 'smoke.py'):
             shutil.copyfile(NAS / 'tools' / name, tools / name)
         (tools.parent / 'test').mkdir()
         for name in ('test/compose.yaml', '.env.example'):
