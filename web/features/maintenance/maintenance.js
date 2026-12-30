@@ -299,7 +299,7 @@
     window.addEventListener('stock-cleanup-complete',()=>{storageDirty=true;unfollowedLoaded=false;if(!panel.hidden)loadActiveTab();});
     el('maintenance-search').addEventListener('input',renderRows);el('maintenance-category').addEventListener('change',renderRows);
     panel.querySelector('thead').addEventListener('click',event=>{const button=event.target.closest('[data-maintenance-sort]');if(!button)return;const key=button.dataset.maintenanceSort;direction=key===sort?-direction:(['rows','table_bytes','index_bytes','total_bytes','updated_at'].includes(key)?-1:1);sort=key;renderRows();});
-    let collectionBusy=false,collectionTimer=null,collectionTasks=[];
+    let accountRunning=false,collectionBusy=false,collectionTimer=null,collectionTasks=[];
     const operationDetails=new Map();
     const overview=window.initCollectionOverview({root:el('collection-overview-panel'),post:collectionPost,reload:loadCollections,makeEditor(task,rule){
       const source=el('maintenance-collection-list').querySelector(`[data-task="${task.task_key}"] [data-task-schedule]`).closest('details');
@@ -460,7 +460,7 @@
       const target=task.action?recentTargets(task)[0]:null;
       const shipping=key.startsWith('shipping_');
       return `<article class="${shipping?'collection-dataset':'panel collection-task'}" data-task="${key}"><h3>${key==='shipping_image_review'?'人工核验补正':esc(task.name)} <small>${esc(task.group)} · ${esc(task.providers.map(provider=>providerNames[provider]||provider).join(' / '))}</small></h3><div data-task-status></div>
-        ${key==='xueqiu_heat'?`<p>北京时间每日 07:00 截止，首次关注回溯可见历史。定时设置可单独保存名单。专用配置${task.session_present?'已找到，登录状态需手动检查':'尚未找到'}。${task.snapshot?' 最近'+(task.snapshot.official?'正式榜单':'非正式快照')+' '+esc(date(task.snapshot.obtained_at)):''}</p>`:''}
+        ${key==='xueqiu_heat'?`<p>北京时间每日 07:00 截止，首次关注回溯可见历史。定时设置可单独保存名单。${task.account?'':task.session_present?'专用配置已找到，登录状态需手动检查。':'专用配置尚未找到。'}${task.snapshot?' 最近'+(task.snapshot.official?'正式榜单':'非正式快照')+' '+esc(date(task.snapshot.obtained_at)):''}</p>`:''}
         ${key==='shipping_monthly'?'<p>同一次采集自动处理 HTML 表格和图片，校验后发布月度指数及已披露的吞吐量。不确定的图片保留缺口，可在下方人工核验补正。</p>':''}
         ${key==='market_financial'?'<p>补缺用于该期已普通采集之后：只请求本地已知A股范围的接口缺行，不重抓已有公司、不补字段空值；普通采集和修订核对保持原行为。补缺仅手动运行。</p>':''}
         ${key==='sovereign_yields'?'<p>本入口独立采集东方财富中美国债收益率。旧联合运行历史见指数采集，以下仅列国债独立运行。</p>':key==='indices'?'<p>本入口只采集所选指数来源；国债使用独立入口。所有批量采集统一在此管理。</p>':''}
@@ -524,7 +524,7 @@
       }
       updateScheduleFrequency(form);
     }
-    function renderCollections(){
+    function renderCollections(accountSession,accountBusy){
       const list=el('maintenance-collection-list');
       const shipping=collectionTasks.filter(task=>task.task_key.startsWith('shipping_'));
       if(shipping.length){const module=shippingModule(list);module.querySelector('[data-shipping-status]').textContent=shipping.some(task=>task.running)?`运行中：${shipping.filter(task=>task.running).map(task=>task.name).join('、')}。切换数据类型可查看进度或请求停止。`:'各类数据独立保留运行记录与定时设置。';}
@@ -534,6 +534,7 @@
           const scheduleForm=card.querySelector('[data-task-schedule]');
           if(scheduleForm)updateScheduleFrequency(scheduleForm);
         }
+        if(task.account)window.renderXueqiuAccount(card,task,accountSession,accountBusy,loadCollections);
         updateRateForms(card,task);
         if(task.task_key!=='stocks'&&!task.manual_only){
           const select=card.querySelector('[data-public-rule-select]'),value=select.value;
@@ -588,9 +589,9 @@
         for(const task of data.tasks)for(const rate of task.rate_limits||[]){
           for(const name of ['default','faster'])if(Number.isInteger(rate[name]))rate[name]=data.rate_presets[rate[name]];
         }
-        collectionTasks=data.tasks;renderCollections();overview.update(collectionTasks);el('maintenance-collection-status').textContent='';
+        accountRunning=Boolean(data.account_busy);collectionTasks=data.tasks;renderCollections(data.account_session,data.account_busy);overview.update(collectionTasks);el('maintenance-collection-status').textContent='';
       }catch(error){el('maintenance-collection-status').textContent='采集状态未更新：'+error.message;}
-      finally{collectionBusy=false;if(collectionVisible()&&collectionTasks.some(task=>task.running))collectionTimer=setTimeout(loadCollections,3000);}
+      finally{collectionBusy=false;if(collectionVisible()&&(collectionTasks.some(task=>task.running)||accountRunning))collectionTimer=setTimeout(loadCollections,3000);}
     }
     async function collectionPost(action,command){
       const response=await fetch('/api/maintenance/collections/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)}),data=await response.json();

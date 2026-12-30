@@ -46,6 +46,7 @@
   "investment-notes.css": "features/notes/investment-notes.css",
   "investment-notes.js": "features/notes/investment-notes.js",
   "maintenance.css": "features/maintenance/maintenance.css",
+  "xueqiu-account.js": "features/maintenance/xueqiu-account.js",
   "maintenance.js": "features/maintenance/maintenance.js",
   "research-layout.css": "shared/research-layout.css",
   "research-theme.css": "shared/research-theme.css",

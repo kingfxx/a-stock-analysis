@@ -173,8 +173,11 @@ class MaintenanceRoutes:
         if parsed.path=='/api/maintenance/collections':
             try:
                 management = app.collection_management()
-                self._ai_reply(management.read() if self.headers.get('X-Collection-Compact')=='1'
-                               else management.read(compact=False))
+                result = management.read() if self.headers.get('X-Collection-Compact')=='1' else management.read(compact=False)
+                if getattr(self.server, 'nas_access', None):
+                    result['account_session'] = app.LOCAL_SESSION_TOKEN
+                    result['account_busy'] = app.xueqiu_account.active()
+                self._ai_reply(result)
             except (ValueError,TypeError,OSError,StorageError,sqlite3.DatabaseError) as exc:
                 self._ai_reply({'error':str(exc)},400)
             return True
@@ -239,6 +242,12 @@ class MaintenanceRoutes:
         return False
 
     def _post_maintenance_collections(self, path, command):
+        if path.endswith('/xueqiu-account'):
+            access = getattr(self.server, 'nas_access', None)
+            if not access:
+                raise ValueError('仅 NAS 管理员可操作')
+            self._maintenance_auth()
+            return app.xueqiu_account.command(app.collection_management().db, access.token(self.headers), command)
         if not isinstance(command, dict) or set(command) - {'task_key', 'params', 'schedule', 'provider', 'settings'}:
             raise ValueError('采集管理请求无效')
         management = app.collection_management()

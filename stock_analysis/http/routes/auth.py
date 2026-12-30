@@ -44,7 +44,10 @@ class AuthRoutes:
         elif (method, path) == ('GET', ACCOUNT):
             self._nas_form('nas-account.html')
         elif (method, path) == ('POST', LOGOUT):
-            access.auth.revoke(access.token(self.headers))
+            from stock_analysis import application
+            owner = access.token(self.headers)
+            access.auth.revoke(owner)
+            application.xueqiu_account.revoke(owner)
             self._nas_redirect(LOGIN, '')
         elif (method, path) == ('POST', LOGIN):
             self._nas_login(access)

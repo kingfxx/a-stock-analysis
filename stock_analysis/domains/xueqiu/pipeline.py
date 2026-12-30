@@ -121,6 +121,8 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
         while oldest < boundary(cursor):
             http.check_cancelled()
             with db.connection(write=True) as conn:
+                from .profile_guard import validate_version
+                validate_version(conn, version)
                 segment = publish(conn,ticker,cursor,batch,followed,records,oldest,newest,version)
                 for key,value in segment.items():
                     totals[key] += value

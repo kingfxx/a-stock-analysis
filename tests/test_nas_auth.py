@@ -114,3 +114,25 @@ def test_database_checks_post_keeps_nas_https_origin_and_session_requirements(se
         handler = SimpleNamespace(path=path, headers=headers, _ai_reply=lambda payload, status: replies.append(status))
         assert access.admit(handler, path, 'POST', False) == (expected == 200)
         assert replies == ([] if expected == 200 else [expected])
+
+
+def test_xueqiu_requires_nas_session_origin_and_collection(sessions):
+    from types import SimpleNamespace
+    auth, _ = sessions
+    cookie, _ = auth.login('valid')
+    path = '/api/maintenance/collections/xueqiu-account'
+    for collection, origin, token, status in (
+        (True,'https://intranet.test',cookie,200), (True,'https://other.test',cookie,403),
+        (True,'https://intranet.test','invalid',401), (False,'https://intranet.test',cookie,403)):
+        access = NasAccess('https://intranet.test',auth,collection=collection)
+        headers=Message()
+        headers['Host']=headers['X-Forwarded-Host']=access.host
+        headers['X-Forwarded-Proto']='https'
+        headers['Origin']=origin
+        headers['Cookie']=f'{COOKIE}={token}'
+        headers['Content-Length']='18'
+        headers['Content-Type']='application/json'
+        replies=[]
+        handler=SimpleNamespace(path=path,headers=headers,_ai_reply=lambda body,code:replies.append(code))
+        assert access.admit(handler,path,'POST',False)==(status==200)
+        assert replies==([] if status==200 else [status])

@@ -6,6 +6,7 @@ import secrets
 from functools import partial
 from pathlib import Path
 from stock_analysis.infrastructure.storage import Database, StorageError
+from stock_analysis.domains.xueqiu.account import Account
 from stock_analysis.infrastructure.startup_timing import checkpoint
 from stock_analysis.domains.industries.industry_service import IndustryService
 from stock_analysis.domains.indices.index_collection import recover_operations
@@ -87,6 +88,9 @@ def aluminum_forecast():
 def stock_collections():
     from stock_analysis.domains.stocks.collection_operations import StockCollections
     return StockCollections(Database(settings.DATABASE_PATH), data, _STOCK_PROCESSES)
+
+
+xueqiu_account = Account()
 
 
 def collection_management(db=None):
@@ -178,7 +182,7 @@ def _initialize_runtime(db, skip_legacy=False, *, integrity=True, prepared=None)
 
 def _runtime_worker_activity():
     """Check in-memory workers without opening SQLite during exclusive maintenance."""
-    if _STOCK_PROCESSES.active():
+    if xueqiu_account.active() or _STOCK_PROCESSES.active():
         return True
     with _SERVICE_LOCK:
         for service in _INDUSTRY_SERVICES.values():
@@ -211,6 +215,7 @@ def _release_activity():
 
 def _cancel_runtime_work():
     from stock_analysis.maintenance.runtime_activity import cancel_collections
+    xueqiu_account.stop()
     cancel_collections(Database(settings.DATABASE_PATH))
     with _SERVICE_LOCK:
         service = _AI_SERVICES.get(str(Path(settings.DATABASE_PATH).resolve()))

@@ -2,7 +2,6 @@
 import asyncio
 
 from stock_analysis.collection.collection import parsed_source
-from .browser import LoginRequired
 from .parser import discussion, ranking
 
 
@@ -129,9 +128,30 @@ class Source:
         return result,sid
 
     async def require_login(self):
+        if getattr(self.browser, "account_only", False):
+            # Only return a verdict from the official homepage. No account data crosses the boundary.
+            verdict = await self.browser.page.evaluate("""()=>{
+                const flag=window.SNOWMAN_LOGIN, id=window.SNOWMAN_USER?.id;
+                if(location.protocol!=='https:' || !['www.xueqiu.com','xueqiu.com'].includes(location.host)
+                    || location.pathname!=='/')return 'unknown';
+                if(flag===1 && Number.isSafeInteger(id) && id>0)return 'valid';
+                if(flag===0 && !id)return 'expired';
+                return 'unknown';
+            }""")
+            if verdict == "expired":
+                from .browser import LoginRequired
+                raise LoginRequired("登录已失效，请人工重新登录")
+            if verdict != "valid":
+                raise RuntimeError("首页未提供明确的登录证明")
+            self.browser.verified = True
+            return
         valid=await self.browser.page.evaluate("""()=>Boolean(
             window.SNB?.user?.id>0 || window.SNB?.isLogin===true ||
             document.querySelector('a[href*="/logout"]') ||
             (document.body.innerText.includes('退出') && document.querySelector('a[href*="/u/"] img')))""")
         if not valid:
-            raise LoginRequired("未确认账户登录，请人工核实")
+            if await self.browser.page.evaluate("()=>window.SNB?.isLogin===false"):
+                from .browser import LoginRequired
+                raise LoginRequired("登录已失效，请人工重新登录")
+            raise RuntimeError("未确认账户登录，请人工核实")
+        self.browser.verified = True

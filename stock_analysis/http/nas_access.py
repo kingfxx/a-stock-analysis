@@ -23,7 +23,7 @@ _LOCAL_WRITES = {
 _LOCAL_ONLY = {'/auth/callback'}
 _MODEL_WRITES = {'/api/analysis', '/api/business-judgment', '/api/ai/preferences'}
 _MODEL_CANCEL = re.compile(r'/api/(?:analysis|business-judgment)/runs/[a-f0-9]{32}/cancel')
-_COLLECTION_WRITES = {'/api/maintenance/collections/run', '/api/maintenance/collections/cancel'}
+_COLLECTION_WRITES = {'/api/maintenance/collections/xueqiu-account', '/api/maintenance/collections/run', '/api/maintenance/collections/cancel'}
 _SCHEDULE_WRITE = '/api/maintenance/collections/schedule'
 
 

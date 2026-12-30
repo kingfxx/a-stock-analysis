@@ -1,11 +1,14 @@
 services:
   investment:
+    environment:
+      INVESTMENT_XUEQIU: "1"
     security_opt:
       - no-new-privileges:true
       - seccomp=${XUEQIU_SECCOMP:?Set the absolute host path to the validated seccomp JSON}
     volumes:
-      - type: volume
-        source: xueqiu
+      - type: bind
+        source: ${NAS_ROOT:-/volume1/docker/investment/instance}/secrets/xueqiu
         target: /var/lib/investment-xueqiu
-volumes:
-  xueqiu: {}
+        read_only: false
+        bind:
+          create_host_path: false

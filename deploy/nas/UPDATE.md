@@ -53,3 +53,16 @@ DSM 以 root 手动执行 `/bin/sh /volume1/docker/investment/update.sh restart`
 ## 容器内部启动耗时
 
 安装含计时功能的镜像后，用 `docker logs --since 10m investment-app 2>&1 | grep -F "[NAS启动]"` 查看。每行 + 秒数表示上一打点至当前打点的耗时，累计从放行后的业务初始化开始，至服务循环前结束。放行前的迁移事务与副本校验可查 `[NAS发布准备]`。主机的就绪等待还包含进程通信及轮询。自动备份到期时，副本校验有单独的起止标记。
+
+## 同时更新 Compose 配置
+
+只使用可信的本站模板和升级包。保留正在使用的 compose.yaml 和 .env，复制 compose.yaml 为同目录的 compose.next.yaml，编辑副本。不要把含展开后环境变量的 config 输出保存成模板。限制待用文件和 .nas-update 的访问权限。
+
+1. 允许调整已有 investment 日志轮转 max-size（1m 至 99m）、max-file（1 至 9），或首次完整启用下述雪球配置。其他有效配置须保持一致，包括代理、网络、用户、权限、调度、数据卷及 NAS_IMAGE 插值。
+2. 执行 `/bin/sh update.sh check`。脚本对照当前环境、候选镜像与探测镜像下的 Compose 解析结果，检查现有容器仍与现场配置匹配。存在待用文件期间 scheduled 暂缓，restart 忽略待用文件。
+3. 执行 `/bin/sh update.sh update`。即使镜像未变，也会冻结服务、停机复核并原子切换配置。旧模板保存为 `.nas-update/<运行号>.compose.yaml`。验证并放行成功后清除内容仍匹配的待用文件。
+4. 普通升级放行前失败，自动尝试恢复旧模板及原镜像，保留待用文件供修正。查看 status 确认 rolled-back，取消变更时移走待用文件。中断后按上文 recover 操作。配置漂移、旧引用失效、备份不符、迁移已写库或进入放行阶段时，不强制降级。
+
+### 可选雪球挂载
+
+P9 工具读取实际站点的单个 compose.yaml。不能只在启动命令中临时追加叠加文件，否则升级器重建时可能遗漏。启用前将 [雪球挂载说明](README.md#雪球账户本机验收阶段) 中的环境开关、独立读写绑定与 seccomp 一并合入 compose.next.yaml。先执行 `python3 tools/xueqiu_init.py /volume1/docker/investment/instance`（按现场替换实例路径），保留升级包中 compose.xueqiu.yaml 和 test/xueqiu-seccomp.json。待用模板中的 seccomp 使用该 JSON 在宿主的绝对路径。放行前在新容器内检查专用目录身份和权限。确认已更新反代配置、实例身份、现有日程和镜像引用。升级时若账户窗口仍活动，先完成或取消并等待浏览器释放。新版维护检查会核对启用实例的绑定来源、读写属性和安全选项。旧归档包未自动替换，应由更新后的 tools/updater_bundle.py 生成新包后再验收。恢复到新根目录时保留旧实例，另行核对密钥与数据库，重新登录，不自动拷贝 secrets。

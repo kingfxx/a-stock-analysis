@@ -244,4 +244,21 @@ python -m deploy.nas.tools.maintenance restore --bundle SNAPSHOT --manifest-sha2
 
 ## 雪球热度
 
-使用支持 RUN --mount 的 BuildKit 默认前端。镜像内置 Debian Chromium、中文字体和 Playwright 1.58.0。验证阶段使用 compose.xueqiu.yaml 叠加文件。XUEQIU_SECCOMP 为宿主机 test/xueqiu-seccomp.json 的绝对路径，保留 no-new-privileges、非 root、只读根和 cap_drop。该策略作用于整个业务容器，需在目标群晖隔离验证。专用卷挂载 /var/lib/investment-xueqiu，属主 65532:65532，权限 0700。升级需保留密钥，重新登录，检查 NAS_SCHEDULES、采集授权和雪球计划开关，勿默认开启。尚未完成群晖会话初始化及实机验收。详见[雪球热度](../../docs/xueqiu-heat.md)。
+使用支持 RUN --mount 的 BuildKit 默认前端。镜像内置 Debian Chromium、中文字体和 Playwright 1.58.0。验证阶段使用 compose.xueqiu.yaml 叠加文件。XUEQIU_SECCOMP 为宿主机 test/xueqiu-seccomp.json 的绝对路径，保留 no-new-privileges、非 root、只读根和 cap_drop。该策略作用于整个业务容器，需在目标群晖隔离验证。专用目录绑定到 /var/lib/investment-xueqiu。升级保留 profile 和密钥，重建后先验证登录，检查 NAS_SCHEDULES、采集授权和雪球计划开关，勿默认开启。尚未完成群晖会话初始化及实机验收。详见[雪球热度](../../docs/xueqiu-heat.md)。
+
+### 雪球账户（本机验收阶段）
+
+基础模板无需新增目录。启用时先完成现有实例登记，再在 Linux 宿主以有权创建目录和设置属主的身份执行 `python3 tools/xueqiu_init.py /volume1/docker/investment/instance`。参数为实际 NAS_ROOT 的绝对路径。工具校验 instance-id 与三份 .nas-target，只创建缺失的 secrets/xueqiu 和 profile，不代为生成密钥或递归修改权限。发现链接、错误权限或属主时停止，需核查 DSM ACL。
+
+| 宿主目录 | 容器路径 | 权限 |
+| --- | --- | --- |
+| secrets | /run/secrets | 原有只读 |
+| secrets/xueqiu | /var/lib/investment-xueqiu | 独立读写，65532:65532，0700 |
+| secrets/xueqiu/profile | 上述挂载内的 profile | 65532:65532，0700 |
+| secrets/xueqiu/author-v1.key | 上述挂载内的同名文件 | 65532:65532，0600 |
+
+compose.xueqiu.yaml 设置 INVESTMENT_XUEQIU=1 和 seccomp，嵌套绑定不自动创建宿主目录。业务容器用匿名管道与临时登录进程通信，无 VNC、调试端口或额外容器。代理配置禁止将大响应缓冲到临时文件。既有实例按[配置升级说明](UPDATE.md#同时更新-compose-配置)在 compose.next.yaml 逐项合并站点配置，核对调度、代理、实际绑定和自定义 seccomp。不得直接覆盖现场 compose.yaml。旧命名卷不自动迁移或删除。
+
+普通业务备份不包含专用目录。历史库迁移前单独加密备份原匿名化密钥，解密后在受保护目录校验历史版本，密钥不匹配禁止采集。禁止复制 Windows profile。重建后重新检查登录，必要时在 NAS 独立扫码。回退保留目录及密钥，不将旧 Chromium 强行指向不兼容的配置。
+
+隔离实验使用 test/account.Dockerfile 叠加本地已有的 investment-local:xueqiu-integration 镜像。test/xueqiu_account.py 仅供离线临时 Linux 绑定目录，要求专用 xq-offline-test 标记。test/xueqiu_live.py 会访问真实官方登录入口，只在本人准备扫码时执行，使用 Windows Docker Desktop、临时 Edge、合成管理员、回环 HTTPS 和一次性实例，默认结束后清理临时容器及凭据。显式指定 --rebuild-601919 会重建业务容器并仅验证 SH601919 默认讨论第 1、2 页，保留隔离的凭证卷及实例卷。该模式只记录脱敏来源与统计，不发布整日覆盖。每次启动此脚本会创建新的随机测试实例。真实登录及采集需要事先授权。

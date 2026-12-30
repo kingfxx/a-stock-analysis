@@ -149,6 +149,95 @@ def test_p9_update_with_isolated_engine(project, images, candidate, tmp_path):
     assert not list(work.rglob('snapshot'))
 
 
+def test_synology_xueqiu_template(tmp_path):
+    from deploy.nas.tools.compose_update import preflight
+    from deploy.nas.tools.synology_docker import Synology
+
+    nas = ROOT / 'deploy/nas'
+    (tmp_path / 'test').mkdir()
+    for name in ('compose.xueqiu.yaml', 'test/xueqiu-seccomp.json'):
+        shutil.copyfile(nas / name, tmp_path / name)
+    root = tmp_path / 'instance'
+    (root / 'secrets/xueqiu').mkdir(parents=True)
+    (tmp_path / '.env').write_text(f'NAS_ROOT={root.as_posix()}\nNAS_ORIGIN=https://investment.test\n')
+    original = (nas / 'compose.synology.yaml').read_text()
+    (tmp_path / 'compose.yaml').write_text(original)
+    docker = Synology(tmp_path)
+    overlay = (nas / 'compose.xueqiu.yaml').read_text()
+    policy = tmp_path / 'test/xueqiu-seccomp.json'
+    candidate = original.replace('    environment:', '    environment:\n      INVESTMENT_XUEQIU: "1"', 1)
+    candidate = candidate.replace('    stop_grace_period:', f'      - seccomp={policy}\n    stop_grace_period:', 1)
+    candidate = candidate.replace('    healthcheck:', overlay.split('    volumes:\n')[1] + '    healthcheck:', 1)
+    path = tmp_path / 'compose.next.yaml'
+    path.write_text(candidate)
+    assert preflight(docker, 'investment-local:next')['activate']
+    path.write_text(candidate.replace(f'seccomp={policy}', 'seccomp=unconfined'))
+    with pytest.raises(ValueError, match='未授权'):
+        preflight(docker, 'investment-local:next')
+
+
+@pytest.mark.parametrize('mode', ['upgrade', 'rollback', 'same'])
+def test_staged_compose(project, images, tmp_path, mode):
+    from deploy.nas.tools.synology import Update
+    from deploy.nas.tools.synology_docker import Synology
+
+    operator, _ = project
+    docker = operator.compose
+    docker.root = operator.root
+    old = docker.reference = images['baseline']
+    target = old if mode == 'same' else images['rehearsal']
+    docker.template = tmp_path / 'compose.yaml'
+    original = docker.templates[0].read_bytes()
+    docker.template.write_bytes(original)
+    docker.base[-1] = str(docker.template)
+    docker.env_file = tmp_path / '.env'
+    docker.env_file.touch()
+    docker.env.update(NAS_ROOT=str(operator.root), NAS_IMAGE=old)
+    docker.plan = Synology.plan.__get__(docker)
+    docker.persist = Synology.persist.__get__(docker)
+    docker.retain = lambda image: None
+    docker.pull = lambda: (target, target)
+    docker.verify = lambda image: docker.wait(operator.root, image, 'ready')
+    work = tmp_path / 'journal'
+    work.mkdir()
+    update = Update(docker, work)
+    staged = tmp_path / 'compose.next.yaml'
+    staged.write_bytes(original.replace(b'read_only: true', b'read_only: false'))
+    assert '手动' in update.upgrade(scheduled=True)
+    with pytest.raises(ValueError, match='未授权'):
+        update.upgrade(check=True)
+    candidate = original.replace(b'10m', b'12m')
+    staged.write_bytes(candidate)
+    assert update.upgrade(check=True) == '预检通过'
+    assert not update.latest.exists()
+    failed = mode == 'rollback'
+    if failed:
+        wait = docker.wait
+
+        def fail_after_start(root, image, status):
+            wait(root, image, status)
+            if image == target and status == 'prepared':
+                assert docker.template.read_bytes() == candidate
+                raise RuntimeError('synthetic failure')
+
+        docker.wait = fail_after_start
+        with pytest.raises(RuntimeError, match='synthetic failure'):
+            update.upgrade()
+        assert docker.env_file.read_bytes() == b''
+    else:
+        assert update.upgrade() == '升级完成'
+    expected = old if failed else target
+    assert update.state['phase'] == ('rolled-back' if failed else 'released')
+    assert docker.reference == expected
+    assert not update.marker.exists()
+    assert staged.exists() == failed
+    assert docker.template.read_bytes() == (original if failed else candidate)
+    assert (work / (update.state['run'] + '.compose.yaml')).read_bytes() == original
+    item = update.current(expected)
+    assert item['HostConfig']['LogConfig']['Config']['max-size'] == ('10m' if failed else '12m')
+    assert docker.control(operator.root, expected, 'ready') == 'ok'
+
+
 def test_success_and_published_writes_block_rollback(project, images, tmp_path):
     operator, source_id = project
     root, compose = operator.root, operator.compose

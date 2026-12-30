@@ -14,6 +14,7 @@ def directory():
 
 def options(conn):
     from .browser import profile
+    from .account import status
     existing = {r[0] for r in conn.execute("""SELECT DISTINCT c.ticker FROM xueqiu_coverage c
         JOIN collection_batches b ON b.id=c.batch_id WHERE c.followed AND b.status='complete'
         AND b.dataset='xueqiu.history' AND (b.coverage_status='complete' OR c.reason='达到可见页上限')""")}
@@ -27,7 +28,7 @@ def options(conn):
            AND i.code GLOB '[603]*' AND NOT EXISTS(SELECT 1 FROM stock_unfollowed u WHERE u.instrument_id=i.id)
            GROUP BY g.id""")]
     latest = conn.execute("SELECT obtained_at,day,official FROM xueqiu_rankings ORDER BY source_id DESC LIMIT 1").fetchone()
-    return dict(candidates=stocks, groups=groups, session_present=profile().is_dir(),
+    return dict(account=status(conn), candidates=stocks, groups=groups, session_present=profile().is_dir(),
                 snapshot=dict(latest) if latest else None)
 
 
@@ -46,6 +47,8 @@ def validate(params, scheduled=False):
 
 
 def reserve(conn, params, now=None):
+    from .profile_guard import admit
+    admit(conn)
     opts = options(conn)
     codes = set(params["codes"])
     groups = {g["id"]:g["codes"] for g in opts["groups"]}

@@ -65,6 +65,10 @@ class ProviderBlocked(RuntimeError):
     pass
 
 
+class LoginExpired(ProviderBlocked):
+    """Explicit session expiration without evidence of rate refusal."""
+
+
 RECOVERY_PENDING = object()
 
 
@@ -825,10 +829,17 @@ class RequestCollector:
                 # an HTML block page only when the body is HTML or is not valid JSON.
                 html=html_body or (html_content_type and not json_valid)
                 unexpected_html = expect == 'json' and response.status_code in (200, 203) and html
-                if provider=='xueqiu' and getattr(response,'login_required',False):
+                if (provider=='xueqiu' and getattr(response,'login_required',False)
+                        and response.status_code not in (403,429,567) and not anti_bot and not response.headers.get('Retry-After')):
                     parsed_source(self.db,source_id,error='雪球要求登录')
-                    release(refusal='雪球要求登录',response=response)
-                    raise ProviderBlocked('雪球要求登录，停止本轮')
+                    if probe:
+                        with self.provider_lock(provider):
+                            current = self.state(provider)
+                            if current["reason"] == f"recovery_pending:{probe_token}":
+                                current["reason"] = "登录失效，待恢复验证"
+                                self.save_state(current)
+                    release()
+                    raise LoginExpired('雪球登录失效，请人工重新登录')
                 if response.status_code in (401,403,429) or (provider == 'xueqiu' and response.status_code == 567) or anti_bot or unexpected_html:
                     if response.status_code in (401, 403, 429, 567):
                         reason = f'HTTP {response.status_code}'

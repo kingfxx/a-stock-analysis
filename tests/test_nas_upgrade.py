@@ -158,6 +158,35 @@ def upgrade(tmp_path):
     return Update(docker, work)
 
 
+@pytest.mark.parametrize('tamper', ['none', 'backup', 'template', 'env'])
+def test_compose_recovery_after_interrupted_switch(upgrade, monkeypatch, tamper):
+    from deploy.nas.tools import compose_update as changes
+
+    docker = upgrade.docker
+    docker.template.write_bytes(b'original')
+    changes.staged(docker).write_bytes(b'candidate')
+    change = dict(old=changes.fingerprint(docker), new=changes.digest(b'candidate', docker))
+    monkeypatch.setattr(changes, 'preflight', lambda *args: change)
+    docker.start.side_effect = KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        upgrade.upgrade()
+    assert docker.template.read_bytes() == b'candidate'
+    docker.start.side_effect = None
+    resumed = Update(docker, upgrade.work)
+    if tamper != 'none':
+        backup = upgrade.work / (resumed.state['run'] + '.compose.yaml')
+        dict(backup=backup, template=docker.template, env=docker.env_file)[tamper].write_bytes(b'unexpected')
+        with pytest.raises(RuntimeError, match='保留现场'):
+            resumed.recover()
+        assert resumed.marker.exists()
+        assert docker.stop.call_count == 1
+    else:
+        resumed.recover()
+        assert resumed.state['phase'] == 'rolled-back'
+        assert docker.template.read_bytes() == b'original'
+        assert not resumed.marker.exists()
+
+
 def test_same_version_and_busy_never_stop(upgrade):
     docker = upgrade.docker
     docker.pull.return_value = ('old-ref', 'old')

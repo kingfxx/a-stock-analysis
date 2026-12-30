@@ -41,6 +41,11 @@ def executable():
 
 
 
+def desktop_user_agent(native):
+    """Keep the installed browser's actual platform and version."""
+    return native.replace("HeadlessChrome/", "Chrome/")
+
+
 def allowed(url, kind):
     u = urlsplit(url)
     if u.scheme != 'https' or u.netloc not in ('www.xueqiu.com','xueqiu.com','xqimg.imedao.com',
@@ -87,6 +92,7 @@ class Browser:
         self.http = RequestCollector(db,session=self,cancelled=lambda: self.closing or cancelled())
         self.loop = asyncio.new_event_loop()
         self.thread = Thread(target=self.loop.run_forever,daemon=True)
+        self.account_only = False
         self.failure = None
         self.batch = None
         self.observed = []
@@ -139,7 +145,7 @@ class Browser:
             safe_env = {k:os.environ[k] for k in ("HOME","PATH","LANG","TZ","TMPDIR") if k in os.environ}
             root=self.path.parent
             if not any(line.split()[4]==str(root) for line in Path("/proc/self/mountinfo").read_text().splitlines()) or root.stat().st_mode & 0o077 or root.stat().st_uid!=os.getuid():
-                raise LoginRequired("请检查雪球专用卷挂载、属主和权限")
+                raise ValueError("雪球挂载、属主或权限异常")
         self.ctx = await self.pw.chromium.launch_persistent_context(str(self.path),env=safe_env,
             executable_path=executable(),headless=True,chromium_sandbox=True,service_workers='block',
             args=['--disable-background-networking','--disable-extensions','--disk-cache-size=1'])
@@ -151,7 +157,7 @@ class Browser:
         await self.ctx.route_web_socket("**/*",lambda ws:ws.close())
         self.cdp = await self.ctx.new_cdp_session(self.page)
         ua = await self.page.evaluate('navigator.userAgent')
-        await self.cdp.send('Network.setUserAgentOverride',dict(userAgent=ua.replace('HeadlessChrome','Chrome')))
+        await self.cdp.send('Network.setUserAgentOverride',dict(userAgent=desktop_user_agent(ua)))
         await self.cdp.send('Network.setCacheDisabled',dict(cacheDisabled=True))
         await self.cdp.send('Network.setBypassServiceWorker',dict(bypass=True))
         self.cdp.on('Fetch.requestPaused',self.paused)
@@ -215,6 +221,9 @@ class Browser:
                 self.failure=exc
         if kind=='Document' and re.search(r'/login|/passport',parts.path):
             self.failure=LoginRequired("页面要求重新登录")
+        if self.account_only and (kind != 'Document' or parts.path != '/'):
+            await abort()
+            return
         if not self.active or not self.batch or req['method']!='GET' or not allowed(url,kind):
             await abort()
             return
@@ -237,7 +246,9 @@ class Browser:
                 r,sid=await asyncio.to_thread(self.http.get,self.batch,'xueqiu','xueqiu.'+kind,
                     'https://'+parts.netloc+path,params,expect='html' if kind in ('Document','Script') else 'json',
                     evidence_mode='metadata_only',healthy_response=lambda r: r.status_code==200 and
-                        kind=='Document' and '雪球' in r.text and 'SNB.user' in r.text)
+                        kind=='Document' and '雪球' in r.text and (
+                            'SNB.user' in r.text or (self.account_only and 'SNOWMAN_LOGIN' in r.text
+                                                     and 'SNOWMAN_USER' in r.text)))
                 self.resources.append((kind,parts.netloc,path,r.status_code))
                 if self.closing:
                     parsed_source(self.http.db,sid,error='已停止')

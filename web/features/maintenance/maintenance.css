@@ -100,3 +100,15 @@
 .collection-fields [data-heat-preview] details{margin:0}
 [data-heat-preview] summary{color:var(--cyan)}
 [data-heat-preview] details div{max-height:8em;overflow:auto;padding:6px 0}
+
+.xq-account{margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text)}
+.xq-account h4{display:inline-block;margin:0 18px 8px 0}
+.xq-account strong{color:var(--cyan)}
+.xq-account div,.xq-window footer{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.xq-window{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;width:min(1440px,94vw,calc((100dvh - 180px) * 16 / 9));padding:14px;box-sizing:border-box;max-height:98dvh}
+.xq-window.xq-card-only{width:min(548px,94vw,calc((100dvh - 160px) * 52 / 54))}
+.xq-window.xq-card-only img{aspect-ratio:52/54}
+.xq-window::backdrop{background:rgb(0 0 0 / .56)}
+.xq-window img{display:block;width:100%;aspect-ratio:16/9;touch-action:none}
+.xq-window h3,.xq-window p{margin:0 0 8px}
+.xq-window footer{justify-content:flex-end;margin-bottom:0}

@@ -75,6 +75,12 @@ class Compose:
             if (mount.get('Type') != 'bind' or mount.get('RW') != writable
                     or engine_path(mount.get('Source', '')) != engine_path((root / role).as_posix())):
                 raise ValueError(f'运行实例的 {role} 挂载与预期不一致')
+        if 'INVESTMENT_XUEQIU=1' in inspected['Config'].get('Env', []):
+            mount = mounts.get('/var/lib/investment-xueqiu', {})
+            if (mount.get('Type') != 'bind' or not mount.get('RW')
+                    or engine_path(mount.get('Source', '')) != engine_path((root / 'secrets/xueqiu').as_posix())
+                    or not any(opt.startswith('seccomp=') for opt in inspected['HostConfig'].get('SecurityOpt') or [])):
+                raise ValueError('雪球挂载或沙箱策略不匹配')
         if inspected['HostConfig']['NetworkMode'] != self.network_mode:
             raise ValueError('应用实例网络模式不匹配')
         return inspected

@@ -9,7 +9,9 @@ import shutil
 from time import monotonic
 from uuid import uuid4
 
-from .release_state import sync_directory, write_json
+from . import compose_update as changes
+from .compose_update import fingerprint
+from .release_state import sync_directory, write_bytes, write_json
 from .synology_docker import Synology
 
 
@@ -29,10 +31,6 @@ def classify(old, target, plan):
             or old['protocol'] == 2 and old.get('history') != history[:applied]):
         raise ValueError('实际迁移历史与镜像不匹配')
     return 'migration' if applied < len(history) else 'ordinary'
-
-
-def fingerprint(docker):
-    return hashlib.sha256(docker.template.read_bytes() + b'\0' + docker.env_file.read_bytes()).hexdigest()
 
 
 class Update:
@@ -104,6 +102,9 @@ class Update:
         self.check_owner()
         if fingerprint(self.docker) != self.state['config']:
             raise RuntimeError('升级过程中部署配置已改变')
+        if final == 'released' and (self.state.get('compose_change') or {}).get('activate'):
+            self.docker.compose(self.root, ref, 'exec', '-T', 'investment', 'python', '-c',
+                                'from stock_analysis.domains.xueqiu.profile_guard import check_mount; check_mount()')
         self.save('admitting', active=image, reference=ref, final=final, write_intent=True)
         self.finish()
 
@@ -128,6 +129,12 @@ class Update:
             docker.control(self.root, image, 'resume')
         self.progress('解除维护并请求恢复')
         docker.verify(image)
+        change = state.get('compose_change')
+        if change and state['final'] == 'released':
+            path = changes.staged(docker)
+            if path.is_file() and not path.is_symlink() and path.read_bytes() == docker.template.read_bytes():
+                path.unlink()
+                sync_directory(path.parent)
         self.save(state['final'])
 
     def rollback(self):
@@ -135,11 +142,14 @@ class Update:
         state, docker = self.state, self.docker
         if (state.get('write_intent') or state.get('legacy') or state['kind'] != 'ordinary'
                 or state['phase'] not in ('stopped', 'candidate', 'recovering')
-                or state['config'] != fingerprint(docker)):
+                or not state.get('compose_change') and state['config'] != fingerprint(docker)):
             raise RuntimeError('不允许自动回退，保留现场')
         self.check_owner()
         old = state['old']
-        ref = 'investment-local:nas-previous'
+        change = state.get('compose_change')
+        if change:
+            changes.original(docker, self.work, state)
+        ref = state['old_ref'] if change else 'investment-local:nas-previous'
         if docker.image(ref, require_pin=False) != old:
             raise RuntimeError('回退镜像已变更')
         item = docker.inspect_container(self.root, old)
@@ -150,6 +160,9 @@ class Update:
             docker.stop(self.root, item['Image'])
         if docker.plan(old, stopped=True) != dict(applied=state['applied'], pending=[]):
             raise RuntimeError('旧镜像无法读取当前数据库')
+        if change:
+            write_bytes(docker.template, changes.original(docker, self.work, state))
+            self.save('recovering', config=change['old'])
         self.start(ref, old)
         self.admit(old, ref, 'rolled-back')
 
@@ -171,10 +184,14 @@ class Update:
         if docker.control(root, old, 'ready') != 'ok':
             raise RuntimeError('应用尚未就绪')
         self.progress('当前实例检查')
+        pending = not restart and os.path.lexists(changes.staged(docker))
+        if pending and scheduled:
+            return '待升级 Compose 需手动预检和更新'
         ref, image = (docker.reference, old) if restart else docker.pull()
         if not restart:
             self.progress('拉取并核对镜像')
-        if not restart and old == image:
+        change = changes.preflight(docker, ref) if pending else None
+        if not restart and old == image and not change:
             docker.verify(old)
             return '已是当前版本'
         old_info = docker.info(old)
@@ -213,6 +230,9 @@ class Update:
                           instance=self.instance, container=item['Id'], config=fingerprint(docker), legacy=legacy,
                           applied=plan['applied'], schema=target['schema'], kind=kind,
                           backup='pending' if kind == 'migration' else 'skipped', write_intent=False)
+        if change:
+            self.state['compose_change'] = change
+            changes.backup(docker, self.work, self.state)
         self.save('freeze-requested')
         try:
             if docker.control(root, old, 'freeze') != 'ok':
@@ -231,18 +251,22 @@ class Update:
             return self.restart_held(light=True)
         if docker.plan(image, stopped=True) != plan or fingerprint(docker) != self.state['config']:
             raise RuntimeError('停机复核不一致，保留现场')
-        self.save('candidate')
+        self.save('candidate', config=change['new'] if change else self.state['config'])
         try:
+            if change:
+                changes.switch(docker, change)
             self.start(ref, image, light=kind == 'ordinary' and not legacy)
             if kind == 'migration':
                 self.verify_backup()
+            self.admit(image, ref, 'released')
         except Exception:
+            if self.state.get('write_intent'):
+                raise
             if kind == 'migration':
                 self.check_failed_backup()
             if self.state['kind'] == 'ordinary' and not legacy:
                 self.rollback()
             raise
-        self.admit(image, ref, 'released')
         return '升级完成'
 
     def check_failed_backup(self):

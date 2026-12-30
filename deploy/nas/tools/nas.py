@@ -177,6 +177,13 @@ def run(volumes):
                                                 models=policy.models),
                             proxy_socket=PROXY_ROOT / "http.sock", notes_root=volumes.notes)
 
+    if os.getenv("INVESTMENT_XUEQIU") == "1":
+        from stock_analysis.domains.xueqiu.profile_guard import check_mount
+        try:
+            check_mount()
+        except (ValueError, OSError):
+            print("雪球专用目录未就绪，请在采集管理检查挂载和权限", file=sys.stderr)
+
     def check_ready():
         check_container()
         volumes.check(DEFAULT_DATABASE)

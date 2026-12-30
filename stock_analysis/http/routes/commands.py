@@ -7,7 +7,7 @@ from stock_analysis.infrastructure.storage import StorageError
 
 
 def command_post(self, path):
-    if path not in {'/api/stock-collection', '/api/stock-groups', '/api/maintenance/unfollowed', '/api/industry/refresh', '/api/indices/collect', '/api/indices/cancel', '/api/indices/congestion/schedule', '/api/maintenance/collections/run', '/api/maintenance/collections/cancel', '/api/maintenance/collections/schedule', '/api/maintenance/collections/rate-limit'}:
+    if path not in {'/api/maintenance/collections/xueqiu-account', '/api/stock-collection', '/api/stock-groups', '/api/maintenance/unfollowed', '/api/industry/refresh', '/api/indices/collect', '/api/indices/cancel', '/api/indices/congestion/schedule', '/api/maintenance/collections/run', '/api/maintenance/collections/cancel', '/api/maintenance/collections/schedule', '/api/maintenance/collections/rate-limit'}:
         self.send_error(404)
         return
     status = 200
@@ -19,6 +19,8 @@ def command_post(self, path):
         size = int(self.headers.get('Content-Length', '0'))
         if not 0 < size <= 65536:
             raise ValueError('分组请求大小无效')
+        if path.endswith('/xueqiu-account') and size > 4096:
+            raise ValueError('操作数据过大')
         command = json.loads(self.rfile.read(size).decode('utf-8'))
         if path.startswith('/api/maintenance/collections/'):
             data = self._post_maintenance_collections(path, command)
