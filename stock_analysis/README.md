@@ -102,4 +102,4 @@ domains/etfs/active_funds.py 维护主动 ETF 代码及简称，供采集名单�
 
 ## 雪球热度
 
-domains/xueqiu 下 account 管 NAS 登录会话与子进程，profile_guard 管挂载、互斥和密钥版本，login_worker 管官方页面交互与重新验证，login_landing 将入口导航接入公共请求预算。operations 管范围，worker 和 pipeline 编排，browser 和 source 管浏览器与分页，parser 和 metrics 纯计算，storage 与 read 管事实和查询，codec 管帖子编码，schema_upgrade 迁移旧版事实。详见[雪球热度](../docs/xueqiu-heat.md)。
+domains/xueqiu 下 account 管 NAS 登录会话与子进程，profile_guard 管挂载、互斥和密钥版本，login_worker 管官方页面交互与重新验证，login_landing 将入口导航接入公共请求预算。operations 管范围，worker 和 pipeline 编排，browser 统一持久化浏览器启动参数并管理采集会话，source 管页面响应与分页，parser 和 metrics 纯计算，storage 与 read 管事实和查询，codec 管帖子编码，schema_upgrade 迁移旧版事实。详见[雪球热度](../docs/xueqiu-heat.md)。

@@ -7,7 +7,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 FILES = ('update.sh', 'UPDATE.md', 'compose.synology.yaml', 'tools/release.py',
          'tools/release_state.py', 'tools/maintenance_docker.py',
          'tools/compose_update.py', 'tools/synology.py', 'tools/synology_docker.py', 'tools/xueqiu_init.py',
-         'compose.xueqiu.yaml', 'test/xueqiu-seccomp.json')
+         'compose.xueqiu.yaml', 'compose.xueqiu-compat.yaml', 'test/xueqiu-seccomp.json')
 
 
 def build(destination):

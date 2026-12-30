@@ -1,0 +1,12 @@
+services:
+  investment:
+    environment:
+      INVESTMENT_XUEQIU: "1"
+      INVESTMENT_XUEQIU_CHROMIUM_MODE: compat
+    volumes:
+      - type: bind
+        source: ${NAS_ROOT:-/volume1/docker/investment/instance}/secrets/xueqiu
+        target: /var/lib/investment-xueqiu
+        read_only: false
+        bind:
+          create_host_path: false

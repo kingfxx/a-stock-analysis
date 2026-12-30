@@ -124,7 +124,9 @@ class Synology(Compose):
         return item
 
     def pull(self):
-        result = self.run([*self.docker, 'pull', '--platform', 'linux/amd64', IMAGE + ':nas-stable'], timeout=1800)
+        self.progress('开始拉取 nas-stable')
+        result = self.run([*self.docker, 'pull', '--platform', 'linux/amd64', IMAGE + ':nas-stable'], timeout=1800,
+                          heartbeat=lambda: self.progress('Docker 仍在拉取 nas-stable'))
         digests = re.findall(r'(?m)^Digest: (sha256:[0-9a-f]{64})$', result)
         if len(digests) != 1:
             raise RuntimeError('无法确定 nas-stable 摘要')

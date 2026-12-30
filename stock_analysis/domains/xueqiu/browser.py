@@ -5,6 +5,7 @@ import re
 from threading import Thread
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit, parse_qs
 
 import requests
@@ -14,6 +15,40 @@ from stock_analysis.collection.collection import RequestCollector, SourceRequest
 
 class LoginRequired(RuntimeError):
     pass
+
+
+CHROMIUM_MODE = 'INVESTMENT_XUEQIU_CHROMIUM_MODE'
+
+
+def chromium_options(home):
+    """Shared options for sync and async persistent browser contexts."""
+    options = dict(executable_path=executable(), headless=True, chromium_sandbox=True,
+                   service_workers='block', accept_downloads=False)
+    if os.environ.get('INVESTMENT_MODE') == 'nas':
+        mode = os.environ.get(CHROMIUM_MODE, 'sandbox')
+        if mode not in ('sandbox', 'compat'):
+            raise ValueError('雪球 Chromium 模式无效')
+        options['chromium_sandbox'] = mode == 'sandbox'
+        options['env'] = {key: os.environ[key] for key in ('PATH', 'LANG', 'TZ') if key in os.environ}
+        options['env'].update(HOME=home, TMPDIR=home, XDG_CONFIG_HOME=home, XDG_CACHE_HOME=home,
+                              XDG_DATA_HOME=home, XDG_RUNTIME_DIR=home)
+    return options
+
+
+def probe_chromium():
+    """Boot the image's actual browser offline with an empty, disposable profile."""
+    from playwright.sync_api import sync_playwright
+
+    with TemporaryDirectory(prefix='xueqiu-probe-') as home, sync_playwright() as pw:
+        context = pw.chromium.launch_persistent_context(
+            str(Path(home) / 'profile'), **chromium_options(home), offline=True, timeout=15000)
+        try:
+            page = context.new_page()
+            page.goto('data:text/html,<title>chromium-ready</title>')
+            if page.title() != 'chromium-ready':
+                raise RuntimeError('Chromium 未通过离线页面检查')
+        finally:
+            context.close()
 
 
 def profile():
@@ -128,11 +163,17 @@ class Browser:
         for future in self.pending.values():
             if not future.done():
                 future.set_exception(ConnectionError())
-        if hasattr(self,'ctx'):
-            await self.ctx.close()
-        if hasattr(self,'pw'):
-            await self.pw.stop()
-        await self.loop.shutdown_default_executor()
+        try:
+            if hasattr(self,'ctx'):
+                await self.ctx.close()
+        finally:
+            try:
+                if hasattr(self,'pw'):
+                    await self.pw.stop()
+                await self.loop.shutdown_default_executor()
+            finally:
+                if hasattr(self, 'browser_home'):
+                    self.browser_home.cleanup()
 
     async def open(self):
         from playwright.async_api import async_playwright
@@ -140,14 +181,14 @@ class Browser:
             raise LoginRequired("请先登录雪球专用浏览器")
         self.pw = await async_playwright().start()
         self.lock = asyncio.Lock()
-        safe_env = None
+        home = None
         if os.environ.get("INVESTMENT_MODE") == "nas":
-            safe_env = {k:os.environ[k] for k in ("HOME","PATH","LANG","TZ","TMPDIR") if k in os.environ}
             root=self.path.parent
             if not any(line.split()[4]==str(root) for line in Path("/proc/self/mountinfo").read_text().splitlines()) or root.stat().st_mode & 0o077 or root.stat().st_uid!=os.getuid():
                 raise ValueError("雪球挂载、属主或权限异常")
-        self.ctx = await self.pw.chromium.launch_persistent_context(str(self.path),env=safe_env,
-            executable_path=executable(),headless=True,chromium_sandbox=True,service_workers='block',
+            self.browser_home = TemporaryDirectory(prefix='xueqiu-browser-')
+            home = self.browser_home.name
+        self.ctx = await self.pw.chromium.launch_persistent_context(str(self.path), **chromium_options(home),
             args=['--disable-background-networking','--disable-extensions','--disk-cache-size=1'])
         self.page = self.ctx.pages[0] if self.ctx.pages else await self.ctx.new_page()
         if not {'xq_a_token','u'} <= {c['name'] for c in await self.ctx.cookies('https://www.xueqiu.com')}:

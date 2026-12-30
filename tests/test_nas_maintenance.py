@@ -13,7 +13,7 @@ from deploy.nas.tools import migration
 from deploy.nas.tools.maintenance import Maintenance
 from deploy.nas.tools.maintenance_docker import Compose
 from stock_analysis.collection.collection import read_source
-from stock_analysis.infrastructure.storage import Database
+from stock_analysis.infrastructure.storage import Database, MIGRATIONS
 from test_nas_migration import group_name, sample
 
 
@@ -65,17 +65,21 @@ def images(tmp_path_factory):
                                                       '        raise RuntimeError("synthetic post-migration validation failure")'),
                                       encoding='utf-8')
     storage = (ROOT / 'stock_analysis/infrastructure/storage.py').read_text(encoding='utf-8')
-    (folder / 'storage.py').write_text(storage.replace('(66, "066_etf_daily.sql"))',
-                                                      '(66, "066_etf_daily.sql"), (67, "067_p7_test.sql"))'),
+    version, last = MIGRATIONS[-1]
+    migration_name = f'{version + 1:03d}_p7_test.sql'
+    tail = f'({version}, "{last}"))'
+    assert storage.count(tail) == 1
+    (folder / 'storage.py').write_text(storage.replace(tail, f'{tail[:-1]}, ({version + 1}, "{migration_name}"))'),
                                       encoding='utf-8')
-    (folder / '067_p7_test.sql').write_text('CREATE TABLE p7_test_migration (id INTEGER PRIMARY KEY);\n')
+    (folder / migration_name).write_text('CREATE TABLE p7_test_migration (id INTEGER PRIMARY KEY);\n')
+    migration_copy = f'COPY {migration_name} /app/stock_analysis/infrastructure/migrations/{migration_name}'
     build('failed-migration', 'investment-local:p7-baseline', [
         'COPY failed.py /app/nas.py', 'COPY storage.py /app/stock_analysis/infrastructure/storage.py',
-        'COPY 067_p7_test.sql /app/stock_analysis/infrastructure/migrations/067_p7_test.sql',
+        migration_copy,
     ])
     build('migration', 'investment-local:p7-baseline', [
         'COPY storage.py /app/stock_analysis/infrastructure/storage.py',
-        'COPY 067_p7_test.sql /app/stock_analysis/infrastructure/migrations/067_p7_test.sql',
+        migration_copy,
     ])
     yield tags
     compose.run([*compose.docker, 'image', 'rm', 'investment-local:p7-failed-start',
@@ -142,20 +146,21 @@ def test_p9_update_with_isolated_engine(project, images, candidate, tmp_path):
     backups = list((operator.root / 'data' / 'backups').glob('pre-migration-*.sqlite3'))
     assert len(backups) == int(candidate == 'migration')
     if backups:
-        assert Database(backups[0]).check()['schema_version'] == 66
+        assert Database(backups[0]).check()['schema_version'] == MIGRATIONS[-1][0]
         assert update.state['backup'] == backups[0].name
     else:
         assert update.state['backup'] == 'skipped'
     assert not list(work.rglob('snapshot'))
 
 
-def test_synology_xueqiu_template(tmp_path):
+@pytest.mark.parametrize('mode', ['sandbox', 'compat'])
+def test_synology_xueqiu_template(tmp_path, mode):
     from deploy.nas.tools.compose_update import preflight
     from deploy.nas.tools.synology_docker import Synology
 
     nas = ROOT / 'deploy/nas'
     (tmp_path / 'test').mkdir()
-    for name in ('compose.xueqiu.yaml', 'test/xueqiu-seccomp.json'):
+    for name in ('compose.xueqiu.yaml', 'compose.xueqiu-compat.yaml', 'test/xueqiu-seccomp.json'):
         shutil.copyfile(nas / name, tmp_path / name)
     root = tmp_path / 'instance'
     (root / 'secrets/xueqiu').mkdir(parents=True)
@@ -166,17 +171,22 @@ def test_synology_xueqiu_template(tmp_path):
     overlay = (nas / 'compose.xueqiu.yaml').read_text()
     policy = tmp_path / 'test/xueqiu-seccomp.json'
     candidate = original.replace('    environment:', '    environment:\n      INVESTMENT_XUEQIU: "1"', 1)
-    candidate = candidate.replace('    stop_grace_period:', f'      - seccomp={policy}\n    stop_grace_period:', 1)
+    if mode == 'sandbox':
+        candidate = candidate.replace('    stop_grace_period:', f'      - seccomp={policy}\n    stop_grace_period:', 1)
+    else:
+        candidate = candidate.replace('      INVESTMENT_XUEQIU: "1"',
+                                      '      INVESTMENT_XUEQIU: "1"\n      INVESTMENT_XUEQIU_CHROMIUM_MODE: compat')
     candidate = candidate.replace('    healthcheck:', overlay.split('    volumes:\n')[1] + '    healthcheck:', 1)
     path = tmp_path / 'compose.next.yaml'
     path.write_text(candidate)
     assert preflight(docker, 'investment-local:next')['activate']
-    path.write_text(candidate.replace(f'seccomp={policy}', 'seccomp=unconfined'))
+    path.write_text(candidate.replace(f'seccomp={policy}', 'seccomp=unconfined') if mode == 'sandbox' else
+                    candidate.replace('    stop_grace_period:', '      - seccomp=unconfined\n    stop_grace_period:', 1))
     with pytest.raises(ValueError, match='未授权'):
         preflight(docker, 'investment-local:next')
 
 
-@pytest.mark.parametrize('mode', ['upgrade', 'rollback', 'same'])
+@pytest.mark.parametrize('mode', ['upgrade', 'rollback', 'same', 'migration-created'])
 def test_staged_compose(project, images, tmp_path, mode):
     from deploy.nas.tools.synology import Update
     from deploy.nas.tools.synology_docker import Synology
@@ -185,7 +195,7 @@ def test_staged_compose(project, images, tmp_path, mode):
     docker = operator.compose
     docker.root = operator.root
     old = docker.reference = images['baseline']
-    target = old if mode == 'same' else images['rehearsal']
+    target = {'same': old, 'migration-created': images['migration']}.get(mode, images['rehearsal'])
     docker.template = tmp_path / 'compose.yaml'
     original = docker.templates[0].read_bytes()
     docker.template.write_bytes(original)
@@ -208,10 +218,26 @@ def test_staged_compose(project, images, tmp_path, mode):
         update.upgrade(check=True)
     candidate = original.replace(b'10m', b'12m')
     staged.write_bytes(candidate)
-    assert update.upgrade(check=True) == '预检通过'
+    migrating = mode == 'migration-created'
+    assert update.upgrade(check=True) == ('仅预检，未冻结。迁移需手动更新' if migrating else '预检通过')
     assert not update.latest.exists()
-    failed = mode == 'rollback'
-    if failed:
+    failed = mode == 'rollback' or migrating
+    if migrating:
+        start = docker.start
+
+        def fail_after_create(root, image):
+            if image == target:
+                docker.compose(root, image, 'create', '--force-recreate', 'investment')
+                assert docker.inspect_container(root, image)['State']['Status'] == 'created'
+                raise RuntimeError('failed before container start')
+            start(root, image)
+
+        docker.start = fail_after_create
+        with pytest.raises(RuntimeError, match='failed before container start'):
+            update.upgrade()
+        assert update.state['backup'] == 'candidate-never-started'
+        assert Database(operator.root / 'data' / 'stock_analysis.sqlite3').applied_migrations() == MIGRATIONS[-1][0]
+    elif failed:
         wait = docker.wait
 
         def fail_after_start(root, image, status):
@@ -304,13 +330,13 @@ def test_candidate_failure_recovers_without_overwriting_failed_root(project, ima
         assert active != operator.root
         import sqlite3
         with sqlite3.connect(original) as conn:
-            assert conn.execute('PRAGMA user_version').fetchone()[0] == 67
+            assert conn.execute('PRAGMA user_version').fetchone()[0] == MIGRATIONS[-1][0] + 1
             assert conn.execute('SELECT count(*) FROM p7_test_migration').fetchone()[0] == 0
         assert (operator.root / 'config' / '.nas-release-hold').is_file()
     else:
         assert active == operator.root
     restored = Database(active / 'data' / migration.DATABASE)
-    assert restored.check()['schema_version'] == 66
+    assert restored.check()['schema_version'] == MIGRATIONS[-1][0]
     assert read_source(restored, source_id)[0] == b'synthetic response'
     assert ledger(restored) == ['p5']
     assert not (active / 'config' / '.nas-release-hold').exists()

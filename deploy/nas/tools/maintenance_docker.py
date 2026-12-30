@@ -10,6 +10,25 @@ from time import monotonic, sleep
 IMAGE_ID = re.compile(r'sha256:[a-f0-9]{64}')
 PINNED_IMAGE = re.compile(r'[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}')
 NAS = Path(__file__).resolve().parents[1]
+CHROMIUM_MODE = 'INVESTMENT_XUEQIU_CHROMIUM_MODE'
+
+
+def seccomp_options(options):
+    return [re.split(r'[:=]', option, maxsplit=1)[-1].strip() for option in options
+            if re.split(r'[:=]', option, maxsplit=1)[0].strip() == 'seccomp']
+
+
+def check_xueqiu_security(mode, options, *, user, read_only, cap_drop, cap_add, privileged):
+    policies = seccomp_options(options)
+    if (mode not in ('sandbox', 'compat')
+            or mode == 'compat' and policies
+            or mode == 'sandbox' and (len(policies) != 1 or policies[0] in ('', 'seccomp', 'unconfined'))):
+        raise ValueError('雪球 Chromium 模式与 seccomp 配置不匹配')
+    if (user != '65532:65532' or not read_only or privileged or cap_add or 'ALL' not in cap_drop
+            or not set(options).intersection({'no-new-privileges', 'no-new-privileges:true',
+                                             'no-new-privileges=true'})
+            or set(options).intersection({'no-new-privileges:false', 'no-new-privileges=false'})):
+        raise ValueError('雪球业务容器安全限制不匹配')
 
 
 def engine_path(value):
@@ -45,9 +64,12 @@ class Compose:
             if path.suffix == '.yaml':
                 self.base.extend(['-f', str(path)])
 
-    def run(self, command, *, env=None, timeout=40, optional=False):
+    def run(self, command, *, env=None, timeout=40, optional=False, heartbeat=None):
         try:
-            result = subprocess.run(command, env=env or self.env, capture_output=True, timeout=timeout)
+            if heartbeat is None:
+                result = subprocess.run(command, env=env or self.env, capture_output=True, timeout=timeout)
+            else:
+                result = self.run_with_heartbeat(command, env or self.env, timeout, heartbeat)
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError('Docker 操作超时，请查看发布状态') from exc
         if result.returncode:
@@ -56,6 +78,26 @@ class Compose:
             detail = (result.stderr or result.stdout).decode('utf-8', errors='replace').strip().splitlines()
             raise RuntimeError(detail[-1] if detail else 'Docker 操作失败')
         return result.stdout.decode('utf-8', errors='replace').strip()
+
+    @staticmethod
+    def run_with_heartbeat(command, env, timeout, heartbeat):
+        deadline = monotonic() + timeout
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                while True:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    try:
+                        stdout, stderr = child.communicate(timeout=min(20, remaining))
+                        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+                    except subprocess.TimeoutExpired:
+                        if monotonic() < deadline:
+                            heartbeat()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate()
 
     def compose(self, root, image, *args, timeout=40, optional=False):
         env = dict(self.env, NAS_ROOT=str(root), NAS_IMAGE=image)
@@ -75,12 +117,17 @@ class Compose:
             if (mount.get('Type') != 'bind' or mount.get('RW') != writable
                     or engine_path(mount.get('Source', '')) != engine_path((root / role).as_posix())):
                 raise ValueError(f'运行实例的 {role} 挂载与预期不一致')
-        if 'INVESTMENT_XUEQIU=1' in inspected['Config'].get('Env', []):
+        environment = dict(entry.split('=', 1) for entry in inspected['Config'].get('Env', []) or [])
+        if environment.get('INVESTMENT_XUEQIU') == '1':
             mount = mounts.get('/var/lib/investment-xueqiu', {})
             if (mount.get('Type') != 'bind' or not mount.get('RW')
-                    or engine_path(mount.get('Source', '')) != engine_path((root / 'secrets/xueqiu').as_posix())
-                    or not any(opt.startswith('seccomp=') for opt in inspected['HostConfig'].get('SecurityOpt') or [])):
-                raise ValueError('雪球挂载或沙箱策略不匹配')
+                    or engine_path(mount.get('Source', '')) != engine_path((root / 'secrets/xueqiu').as_posix())):
+                raise ValueError('雪球挂载不匹配')
+            host = inspected['HostConfig']
+            check_xueqiu_security(environment.get(CHROMIUM_MODE, 'sandbox'), host.get('SecurityOpt') or [],
+                                  user=inspected['Config'].get('User'), read_only=host.get('ReadonlyRootfs'),
+                                  cap_drop=host.get('CapDrop') or [], cap_add=host.get('CapAdd'),
+                                  privileged=host.get('Privileged'))
         if inspected['HostConfig']['NetworkMode'] != self.network_mode:
             raise ValueError('应用实例网络模式不匹配')
         return inspected

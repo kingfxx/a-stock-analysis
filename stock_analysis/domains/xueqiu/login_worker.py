@@ -7,6 +7,7 @@ import re
 import select
 import socket
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -14,7 +15,7 @@ from stock_analysis.collection.collection import begin_batch, finish_batch, Logi
 from stock_analysis.infrastructure.runtime_settings import require_collection
 from stock_analysis.infrastructure.storage import Database
 from . import profile_guard as guard
-from .browser import Browser, LoginRequired, executable, challenge, desktop_user_agent
+from .browser import Browser, LoginRequired, challenge, chromium_options, desktop_user_agent
 from .login_landing import open_landing
 from .source import Source
 
@@ -216,9 +217,8 @@ def run(db, action):
     args = ["--disable-background-networking","--disable-extensions","--disable-quic","--no-proxy-server",
             "--disk-cache-size=1", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--host-resolver-rules=MAP * ~NOTFOUND" if offline else resolver()]
-    with sync_playwright() as pw:
-        ctx = pw.chromium.launch_persistent_context(str(folder), executable_path=executable(),
-            chromium_sandbox=True, headless=True, accept_downloads=False, service_workers="block",
+    with TemporaryDirectory(prefix='xueqiu-browser-') as home, sync_playwright() as pw:
+        ctx = pw.chromium.launch_persistent_context(str(folder), **chromium_options(home),
             viewport=dict(width=WIDTH,height=HEIGHT), args=args, offline=offline)
         try:
             if offline:

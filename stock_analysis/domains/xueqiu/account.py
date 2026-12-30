@@ -9,6 +9,7 @@ import threading
 import time
 
 from . import profile_guard as guard
+from .browser import CHROMIUM_MODE
 
 
 def status(conn):
@@ -98,7 +99,7 @@ class Account:
                 if action != "logout" and guard.cooldown(conn):
                     raise ValueError("来源冷却中，请稍后再试")
             env = {k: os.environ[k] for k in ("HOME","PATH","LANG","TZ","TMPDIR","INVESTMENT_MODE",
-                   "INVESTMENT_COLLECTION","INVESTMENT_XUEQIU","PYTHONDONTWRITEBYTECODE") if k in os.environ}
+                   "INVESTMENT_COLLECTION","INVESTMENT_XUEQIU",CHROMIUM_MODE,"PYTHONDONTWRITEBYTECODE") if k in os.environ}
             self.child = subprocess.Popen([sys.executable, "-m", "stock_analysis.domains.xueqiu.login_worker",
                                            str(db.path), action], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                           stderr=subprocess.DEVNULL, pass_fds=(fd,), start_new_session=True, env=env)

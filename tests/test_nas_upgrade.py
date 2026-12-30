@@ -187,6 +187,37 @@ def test_compose_recovery_after_interrupted_switch(upgrade, monkeypatch, tamper)
         assert not resumed.marker.exists()
 
 
+@pytest.mark.parametrize('mutation', ['none', 'source', 'writable', 'duplicate', 'seccomp', 'missing'])
+def test_synology_compose_220_merge(mutation):
+    from copy import deepcopy
+    from deploy.nas.tools.compose_update import validate
+
+    flag = 'no-new-privileges:true'
+    service = dict(security_opt=[flag, flag, 'seccomp=/test/profile.json'],
+                   volumes=[dict(type='bind', source='/nas/config', target='/config', read_only=True),
+                            dict(type='bind', source='/nas/notes', target='/notes')])
+    current = dict(services=dict(investment=service))
+    candidate = deepcopy(current)
+    new = candidate['services']['investment']
+    new['security_opt'].pop(0)
+    new['volumes'].reverse()
+    if mutation == 'none':
+        validate(current, candidate)
+        return
+    if mutation == 'source':
+        new['volumes'][0]['source'] = '/other'
+    elif mutation == 'writable':
+        new['volumes'][1]['read_only'] = False
+    elif mutation == 'duplicate':
+        new['volumes'].append(new['volumes'][0].copy())
+    elif mutation == 'seccomp':
+        new['security_opt'][1] = 'seccomp=unconfined'
+    else:
+        new['security_opt'].pop(0)
+    with pytest.raises(ValueError):
+        validate(current, candidate)
+
+
 def test_same_version_and_busy_never_stop(upgrade):
     docker = upgrade.docker
     docker.pull.return_value = ('old-ref', 'old')
@@ -306,3 +337,101 @@ def test_migration_post_write_failure_forbids_rollback(upgrade):
     with pytest.raises(RuntimeError, match='回退'):
         upgrade.rollback()
     docker.start.assert_called_once()
+
+
+@pytest.mark.parametrize('case', ['created', 'recover', 'ran', 'restarted', 'receipt', 'changed-db'])
+def test_migration_candidate_never_started(upgrade, case):
+    docker = upgrade.docker
+    target = release_info()
+    old = dict(target, history=target['history'][:-1], schema=target['schema'] - 1)
+    original_plan = dict(applied=old['schema'], pending=[])
+    candidate_plan = dict(applied=old['schema'], pending=target['history'][-1:])
+    docker.info.side_effect = [old, target]
+    docker.plan.side_effect = lambda image, **kw: (candidate_plan if image == 'new' else
+                                                   original_plan if case != 'changed-db' else candidate_plan)
+    zero = '0001-01-01T00:00:00Z'
+    state = dict(Status='created', StartedAt=zero, FinishedAt=zero, Pid=0, Dead=False,
+                 Running=False, Paused=False, Restarting=False, OOMKilled=False)
+    old_item = docker.inspect_container.return_value
+
+    def start(root, ref):
+        if ref == 'ref':
+            if case == 'ran':
+                state['StartedAt'] = '2026-12-30T09:00:01Z'
+            if case == 'receipt':
+                backup = upgrade.root / 'data' / 'backups'
+                backup.mkdir()
+                (backup / f"upgrade-{upgrade.state['run']}.json").touch()
+            docker.inspect_container.return_value = dict(Image='new', Id='candidate', State=state,
+                                                         RestartCount=int(case == 'restarted'))
+            if case == 'recover':
+                raise KeyboardInterrupt()
+            raise RuntimeError('start failed')
+        docker.inspect_container.return_value = old_item
+
+    docker.start.side_effect = start
+    if case == 'recover':
+        with pytest.raises(KeyboardInterrupt):
+            upgrade.upgrade()
+        upgrade = Update(docker, upgrade.work)
+        upgrade.recover()
+    else:
+        with pytest.raises(RuntimeError, match='旧库校验失败' if case == 'changed-db' else 'start failed'):
+            upgrade.upgrade()
+    if case in ('created', 'recover'):
+        assert upgrade.state['phase'] == 'rolled-back'
+        assert upgrade.state['backup'] == 'candidate-never-started'
+        assert not upgrade.marker.exists()
+        docker.verify.assert_called_once_with('old')
+    else:
+        assert upgrade.state['phase'] == 'candidate'
+        assert upgrade.marker.exists()
+        docker.start.assert_called_once()
+
+
+@pytest.mark.parametrize('mode,policies,engine,expected', [
+    ('compat', [], [], 'probe'),
+    ('compat', ['seccomp=unconfined'], ['name=seccomp,profile=default'], 'reject'),
+    ('sandbox', ['seccomp=/test/known.json'], ['name=apparmor'], 'host'),
+    ('sandbox', ['seccomp=/test/known.json'], ['name=seccomp,profile=default'], 'probe'),
+])
+def test_xueqiu_preflight_security(upgrade, monkeypatch, mode, policies, engine, expected):
+    from deploy.nas.tools import compose_update
+
+    service = dict(environment={'INVESTMENT_XUEQIU': '1', compose_update.CHROMIUM_MODE: mode},
+                   security_opt=['no-new-privileges:true', *policies], user='65532:65532',
+                   read_only=True, cap_drop=['ALL'])
+    monkeypatch.setattr(compose_update, 'render', lambda *args: dict(services=dict(investment=service)))
+    check = Mock()
+    monkeypatch.setattr(compose_update, 'check_credentials', check)
+    docker = upgrade.docker
+    docker.docker = ['docker']
+    docker.run.return_value = json.dumps(engine)
+    if expected == 'probe':
+        compose_update.check_runtime(docker, docker.template, 'target', 'image-id')
+        check.assert_called_once_with(docker.root / 'secrets/xueqiu')
+        command = docker.run.call_args.args[0]
+        assert command[1] == 'run' and f'{compose_update.CHROMIUM_MODE}={mode}' in command
+        assert '--mount' not in command and '--volume' not in command
+        assert command[command.index('--network') + 1] == 'none'
+    else:
+        with pytest.raises(ValueError, match='宿主未启用' if expected == 'host' else '模式与 seccomp'):
+            compose_update.check_runtime(docker, docker.template, 'target', 'image-id')
+        check.assert_not_called()
+
+
+def test_docker_pull_heartbeat_preserves_digest(monkeypatch):
+    import subprocess
+    from deploy.nas.tools import maintenance_docker
+
+    child = Mock(returncode=0)
+    child.communicate.side_effect = [subprocess.TimeoutExpired('docker', 20), (b'Digest: x\n', b'')]
+    process = Mock()
+    process.__enter__ = Mock(return_value=child)
+    process.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(maintenance_docker.subprocess, 'Popen', Mock(return_value=process))
+    compose = maintenance_docker.Compose.__new__(maintenance_docker.Compose)
+    compose.env = {}
+    tick = Mock()
+    assert compose.run(['docker', 'pull'], heartbeat=tick) == 'Digest: x'
+    tick.assert_called_once()

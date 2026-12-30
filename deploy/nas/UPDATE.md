@@ -31,7 +31,7 @@ DSM 控制面板 → 任务计划程序 → 用户定义的脚本。创建“更
 /bin/sh /volume1/docker/investment/update.sh update
 ```
 
-无需手动停止或重启容器。下载与预检期间旧应用继续工作。无更新时只核对当前服务。任务忙碌则暂缓，最终以 freeze 成功为准。脚本只重建应用，保留 investment-local:nas-previous 和原卷。切换时短暂不可用。首次验收请核对登录、个股、持仓、笔记、采集计划、应用镜像及代理。实机验证后如需自动检查，可将独立定时任务的参数改成 scheduled，仅处理普通升级，遇迁移提示手动运行。
+无需手动停止或重启容器。下载与预检期间旧应用继续工作。镜像下载未完成时约每 20 秒输出等待提示，完成后核对摘要和镜像身份。无更新时只核对当前服务。任务忙碌则暂缓，最终以 freeze 成功为准。脚本只重建应用，保留 investment-local:nas-previous 和原卷。切换时短暂不可用。首次验收请核对登录、个股、持仓、笔记、采集计划、应用镜像及代理。实机验证后如需自动检查，可将独立定时任务的参数改成 scheduled，仅处理普通升级，遇迁移提示手动运行。
 
 ## 安全重启
 
@@ -47,7 +47,7 @@ DSM 以 root 手动执行 `/bin/sh /volume1/docker/investment/update.sh restart`
 - 不复制 Source、PDF、笔记附件、凭据或其他业务目录。涉及外部文件迁移要单独处理。所有存量批量变更必须登记为新增的编号迁移，禁止修改已发布脚本。启动或迁移相关代码变更按 CI 提示更新 upgrade-review.txt，声明不兼容或外部变更还须同步修改 nas_upgrade.release_info。
 - 执行 /bin/sh update.sh status 查看 .nas-update/latest.json，按运行号查看同目录历史记录。保留该目录、旧镜像及对应升级副本，不要直接删除 .nas-release-hold、清理卷或强制重建。冻结结果不明时先核对实际容器、任务和标记归属。
 - 已确认放行意图但命令中断时，使用 /bin/sh update.sh finish 复核镜像、解除本次维护并检查就绪。若仅 HTTPS 检查失败，先排查 DNS、端口、证书和代理。不要恢复旧库。
-- 放行前普通候选失败时会尝试旧镜像配原库。中断后检查状态，再手动执行 /bin/sh update.sh recover。该命令可能继续放行已验证的迁移候选，或切回兼容旧镜像。备份失败只有在明确记录尚未写库且旧库校验通过时才允许自动切回。首次接入、配置变化、无法确认归属或库状态的情况保留现场。
+- 放行前普通候选失败时会尝试旧镜像配原库。中断后检查状态，再手动执行 /bin/sh update.sh recover。该命令可能继续放行已验证的迁移候选，或切回兼容旧镜像。备份失败只有在明确记录尚未写库且旧库校验通过时才允许自动切回。若 Docker 证明本次迁移候选已创建且从未启动，模板、镜像及维护标记匹配，没有迁移备份登记，且旧镜像检查当前数据库通过，也可以自动恢复。首次接入、配置变化、无法确认归属或库状态的情况保留现场。
 - 迁移已写入而候选失败时，先停止有问题的候选并隔离故障库及其 WAL、SHM。核对运行号、实例、旧版和副本 SHA256，用旧版在独立路径验证副本完整性与业务数据。确认没有放行后的新增写入，再由管理员安排恢复和旧版重建。不要将旧 WAL 或 SHM 与副本混用。升级备份不能恢复库外变更。
 
 ## 容器内部启动耗时
@@ -58,11 +58,16 @@ DSM 以 root 手动执行 `/bin/sh /volume1/docker/investment/update.sh restart`
 
 只使用可信的本站模板和升级包。保留正在使用的 compose.yaml 和 .env，复制 compose.yaml 为同目录的 compose.next.yaml，编辑副本。不要把含展开后环境变量的 config 输出保存成模板。限制待用文件和 .nas-update 的访问权限。
 
-1. 允许调整已有 investment 日志轮转 max-size（1m 至 99m）、max-file（1 至 9），或首次完整启用下述雪球配置。其他有效配置须保持一致，包括代理、网络、用户、权限、调度、数据卷及 NAS_IMAGE 插值。
+1. 允许调整已有 investment 日志轮转 max-size（1m 至 99m）、max-file（1 至 9），或完整启用下述雪球配置。已启用沙箱的实例也可显式切换到兼容模式。其他有效配置须保持一致，包括代理、网络、用户、权限、调度、数据卷及 NAS_IMAGE 插值。
 2. 执行 `/bin/sh update.sh check`。脚本对照当前环境、候选镜像与探测镜像下的 Compose 解析结果，检查现有容器仍与现场配置匹配。存在待用文件期间 scheduled 暂缓，restart 忽略待用文件。
 3. 执行 `/bin/sh update.sh update`。即使镜像未变，也会冻结服务、停机复核并原子切换配置。旧模板保存为 `.nas-update/<运行号>.compose.yaml`。验证并放行成功后清除内容仍匹配的待用文件。
 4. 普通升级放行前失败，自动尝试恢复旧模板及原镜像，保留待用文件供修正。查看 status 确认 rolled-back，取消变更时移走待用文件。中断后按上文 recover 操作。配置漂移、旧引用失效、备份不符、迁移已写库或进入放行阶段时，不强制降级。
 
 ### 可选雪球挂载
 
-P9 工具读取实际站点的单个 compose.yaml。不能只在启动命令中临时追加叠加文件，否则升级器重建时可能遗漏。启用前将 [雪球挂载说明](README.md#雪球账户本机验收阶段) 中的环境开关、独立读写绑定与 seccomp 一并合入 compose.next.yaml。先执行 `python3 tools/xueqiu_init.py /volume1/docker/investment/instance`（按现场替换实例路径），保留升级包中 compose.xueqiu.yaml 和 test/xueqiu-seccomp.json。待用模板中的 seccomp 使用该 JSON 在宿主的绝对路径。放行前在新容器内检查专用目录身份和权限。确认已更新反代配置、实例身份、现有日程和镜像引用。升级时若账户窗口仍活动，先完成或取消并等待浏览器释放。新版维护检查会核对启用实例的绑定来源、读写属性和安全选项。旧归档包未自动替换，应由更新后的 tools/updater_bundle.py 生成新包后再验收。恢复到新根目录时保留旧实例，另行核对密钥与数据库，重新登录，不自动拷贝 secrets。
+在 Linux 宿主执行 `python3 tools/xueqiu_init.py /volume1/docker/investment/instance`，参数使用现场实例路径。将对应叠加文件中的环境开关和独立读写绑定合入站点的 compose.next.yaml。保留现场 AI 开关、HTTPS_PROXY、ai-private 挂载、反代、调度和镜像引用。
+
+- 无 seccomp 的群晖使用 `compose.xueqiu-compat.yaml`。设置 `INVESTMENT_XUEQIU_CHROMIUM_MODE=compat`，保留原 `no-new-privileges:true`，移除应用服务的任何显式 seccomp 配置。候选镜像也须包含兼容模式。
+- 支持自定义 seccomp 且已验证 Chromium 沙箱的主机可使用 `compose.xueqiu.yaml`。默认 Chromium 沙箱开启，自定义 JSON 使用 `test/xueqiu-seccomp.json` 的宿主绝对路径。
+
+预检使用 Docker 报告的安全选项检查 seccomp，核对专用目录属主及权限，并在禁网且无业务挂载的临时容器内用候选镜像启动 Chromium。通过后才能冻结旧容器。放行前再次检查业务容器内绑定与权限。账户窗口活动时先完成或取消并等待浏览器释放。详见[雪球账户与隔离范围](README.md#雪球账户本机验收阶段)。恢复到新根目录时保留旧实例，另行核对密钥与数据库，再重新登录。

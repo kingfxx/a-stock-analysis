@@ -42,3 +42,8 @@
 ## Compose 配置升级
 
 使用独立待用模板，不直接修改运行模板。定时任务暂缓配置变更，迁移和放行后的回退限制保持不变。不推送，不访问正式 NAS。
+
+
+挂载按唯一 target 排序，重复目标拒绝。只在预期模型消除完全相同的 no-new-privileges:true，其他安全选项及挂载属性保持严格比较。
+
+群晖无 seccomp 时显式设置 `INVESTMENT_XUEQIU_CHROMIUM_MODE=compat`，其余环境默认 `sandbox`。兼容只改变 Chromium 内部沙箱开关，Compose 不指定 seccomp；保留原容器约束。NAS 浏览器使用最小环境与临时 HOME，仍与业务共享 UID 和挂载，不能作为机密文件或业务数据库的独立权限边界。

@@ -14,17 +14,20 @@ def sync_directory(path):
             os.close(fd)
 
 
-def write_json(path, value):
-    write_bytes(path, (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8'))
+def write_json(path, value, *, mode=None):
+    write_bytes(path, (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8'),
+                mode=mode)
 
 
-def write_bytes(path, payload):
+def write_bytes(path, payload, *, mode=None):
     temporary = None
     try:
         with NamedTemporaryFile(dir=path.parent, prefix='.state-', delete=False) as stream:
             temporary = Path(stream.name)
             stream.write(payload)
             stream.flush()
+            if mode is not None:
+                temporary.chmod(mode)
             os.fsync(stream.fileno())
         os.replace(temporary, path)
         sync_directory(path.parent)

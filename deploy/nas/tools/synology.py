@@ -138,7 +138,7 @@ class Update:
         self.save(state['final'])
 
     def rollback(self):
-        """Only a held, compatible ordinary candidate can be replaced automatically."""
+        """Only a held release with a verified compatible database can be rolled back."""
         state, docker = self.state, self.docker
         if (state.get('write_intent') or state.get('legacy') or state['kind'] != 'ordinary'
                 or state['phase'] not in ('stopped', 'candidate', 'recovering')
@@ -191,6 +191,11 @@ class Update:
         if not restart:
             self.progress('拉取并核对镜像')
         change = changes.preflight(docker, ref) if pending else None
+        config = fingerprint(docker)
+        if isinstance(docker, Synology) and not restart:
+            changes.check_runtime(docker, changes.staged(docker) if change else docker.template, ref, image)
+        if change:
+            changes.staged_payload(docker, change)
         if not restart and old == image and not change:
             docker.verify(old)
             return '已是当前版本'
@@ -226,11 +231,14 @@ class Update:
             docker.retain(old)
         if self.current(old)['Id'] != item['Id']:
             raise RuntimeError('预检期间容器已变化')
+        if fingerprint(docker) != config or (change and change['old'] != config):
+            raise RuntimeError('预检期间部署配置已改变')
         self.state = dict(run=uuid4().hex, old=old, old_ref=docker.reference, target=image, target_ref=ref,
-                          instance=self.instance, container=item['Id'], config=fingerprint(docker), legacy=legacy,
+                          instance=self.instance, container=item['Id'], config=config, legacy=legacy,
                           applied=plan['applied'], schema=target['schema'], kind=kind,
                           backup='pending' if kind == 'migration' else 'skipped', write_intent=False)
         if change:
+            changes.staged_payload(docker, change)
             self.state['compose_change'] = change
             changes.backup(docker, self.work, self.state)
         self.save('freeze-requested')
@@ -264,6 +272,8 @@ class Update:
                 raise
             if kind == 'migration':
                 self.check_failed_backup()
+                if self.state['kind'] == 'migration':
+                    self.check_unstarted_candidate()
             if self.state['kind'] == 'ordinary' and not legacy:
                 self.rollback()
             raise
@@ -280,9 +290,42 @@ class Update:
             if self.docker.plan(record['old'], stopped=True) != dict(applied=record['applied'], pending=[]):
                 raise RuntimeError('旧库校验失败')
             request = json.loads(self.marker.read_bytes())
-            write_json(self.marker, dict(request, schema=record['applied'], target=record['old']))
-            self.marker.chmod(0o644)
+            write_json(self.marker, dict(request, schema=record['applied'], target=record['old']), mode=0o644)
             self.save('recovering', kind='ordinary', backup='failed-before-migration')
+
+    def check_unstarted_candidate(self):
+        """Retarget the hold only after proving a migration candidate never executed."""
+        record, docker = self.state, self.docker
+        if (record['phase'] != 'candidate' or record['backup'] != 'pending' or record['legacy']
+                or record['write_intent'] or fingerprint(docker) != record['config']):
+            return
+        self.check_owner()
+        if record.get('compose_change'):
+            changes.original(docker, self.work, record)
+        item = docker.inspect_container(self.root, record['target'])
+        if (not item or not item.get('Id') or item['Id'] == record['container']
+                or item['Image'] != record['target'] or item.get('RestartCount') != 0):
+            return
+        state = item['State']
+        zero = '0001-01-01T00:00:00Z'
+        if (state.get('Status') != 'created' or state.get('Pid') != 0
+                or state.get('StartedAt') != zero or state.get('FinishedAt') != zero
+                or any(state.get(flag) is not False for flag in ('Running', 'Paused', 'Restarting', 'OOMKilled', 'Dead'))):
+            return
+        docker.check_template(self.root, item)
+        backup = self.root / 'data' / 'backups' / ('upgrade-' + record['run'])
+        if (backup.parent.is_symlink() or any(os.path.lexists(backup.with_suffix(ext))
+                                             for ext in ('.json', '.aborted'))):
+            return
+        request = dict(run=record['run'], instance=self.instance, applied=record['applied'],
+                       schema=record['schema'], target=record['target'])
+        restored = dict(request, schema=record['applied'], target=record['old'])
+        if json.loads(self.marker.read_bytes()) not in (request, restored):
+            raise RuntimeError('维护标记与迁移候选不匹配，保留现场')
+        if docker.plan(record['old'], stopped=True) != dict(applied=record['applied'], pending=[]):
+            raise RuntimeError('旧库校验失败，保留现场')
+        write_json(self.marker, restored, mode=0o644)
+        self.save('recovering', kind='ordinary', backup='candidate-never-started')
 
     def verify_backup(self):
         directory = self.root / 'data' / 'backups'
@@ -323,6 +366,8 @@ class Update:
                     return self.restart_held()
         if state.get('phase') == 'candidate' and state['kind'] == 'migration':
             self.check_failed_backup()
+            if state['kind'] == 'migration':
+                self.check_unstarted_candidate()
             if state['kind'] == 'migration':
                 self.check_owner()
                 self.current(state['target'])
