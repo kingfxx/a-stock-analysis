@@ -128,9 +128,10 @@ def test_nas_business_does_not_open_desktop_industry_source(volumes, monkeypatch
 
 
 @pytest.mark.parametrize('models', [False, True])
-def test_research_admission_keeps_nas_cookie_origin_and_endpoint_limits(models):
+@pytest.mark.parametrize('collection', [False, True])
+def test_research_admission_keeps_nas_cookie_origin_and_endpoint_limits(models, collection):
     access = NasAccess('https://investment.test:8768', SimpleNamespace(valid=lambda token: token == 'synthetic'),
-                       models=models)
+                       models=models, collection=collection)
     headers = Message()
     for name, value in {'Host': access.host, 'X-Forwarded-Host': access.host, 'X-Forwarded-Proto': 'https',
                         'Origin': access.origin, 'Content-Length': '2', 'Content-Type': 'application/json'}.items():
@@ -143,6 +144,7 @@ def test_research_admission_keeps_nas_cookie_origin_and_endpoint_limits(models):
         return access.admit(handler, path, method, False)
 
     assert not admit('/api/analysis', 'POST') and replies.pop() == 401
+    assert not admit('/api/analysis/prepare', 'POST') and replies.pop() == 401
     headers['Cookie'] = f'{COOKIE}=synthetic'
     assert admit('/api/ai/models', 'GET') == models
     assert admit('/api/analysis/runs/' + uuid4().hex + '/cancel', 'POST') == models
@@ -150,13 +152,174 @@ def test_research_admission_keeps_nas_cookie_origin_and_endpoint_limits(models):
     assert admit('/api/business-judgment', 'POST') == models
     assert admit('/api/business-judgment/runs/' + uuid4().hex + '/cancel', 'POST') == models
     assert admit('/api/ai/preferences', 'POST') == models
-    for path in ('/api/analysis/prepare', '/api/analysis/history/delete', '/api/ai/connect',
-                 '/api/ai/disconnect', '/api/business-judgment/history/delete', '/api/business-judgment/prepare'):
+    assert admit('/api/analysis/prepare', 'POST') == (models and collection)
+    for path in ('/api/analysis/history/delete', '/api/business-judgment/history/delete'):
+        assert admit(path, 'POST')
+    for path in ('/api/stock-collection', '/api/shipping-forecast/prepare-report', '/api/aluminum-forecast/refresh-quotes'):
+        assert admit(path, 'POST') == collection
+    for path in ('/api/ai/connect', '/api/ai/disconnect', '/api/business-judgment/prepare',
+                 '/api/industry/refresh', '/api/indices/collect', '/api/indices/cancel', '/api/indices/congestion/schedule',
+                 '/api/notes/settings/apply'):
         assert not admit(path, 'POST') and replies.pop() == 403
     assert not admit('/auth/callback', 'GET') and replies.pop() == 403
     headers.replace_header('Origin', 'https://other.test')
     assert not admit('/api/analysis', 'POST') and replies.pop() == 403
+    assert not admit('/api/analysis/prepare', 'POST') and replies.pop() == 403
     assert not admit('/api/business-judgment', 'POST') and replies.pop() == 403
+
+
+def test_nas_maintenance_routes_and_scoped_backup_upload():
+    from stock_analysis.maintenance.database_restore import MAX_UPLOAD
+
+    access = NasAccess('https://investment.test', SimpleNamespace(valid=lambda token: token == 'synthetic'))
+    origin_headers = {'Host': access.host, 'X-Forwarded-Host': access.host, 'X-Forwarded-Proto': 'https',
+                      'Origin': access.origin, 'Cookie': f'{COOKIE}=synthetic'}
+    upload = '/api/maintenance/restore/upload'
+
+    def admit(path, content_type='application/json', length=2, **overrides):
+        headers = Message()
+        for name, value in {**origin_headers, 'Content-Type': content_type,
+                            'Content-Length': str(length), **overrides}.items():
+            headers[name] = value
+        replies = []
+        handler = SimpleNamespace(path=path, headers=headers, _ai_reply=lambda data, status: replies.append(status))
+        return 200 if access.admit(handler, path, 'POST', False) else replies[0]
+
+    for route in ('compact', 'unfollowed', 'stock-cleanup/preview', 'stock-cleanup/execute',
+                  'source-archive/run', 'source-archive/schedule', 'source-archive/restore',
+                  'restore/preview', 'restore/confirm', 'restore/cancel'):
+        path = '/api/maintenance/' + route
+        assert admit(path) == 200
+        assert admit(path, Origin='https://other.test') == 403
+        assert admit(path, Cookie='') == 401
+    assert admit(upload, 'application/octet-stream', MAX_UPLOAD) == 200
+    assert admit(upload, 'application/octet-stream', MAX_UPLOAD + 1) == 413
+    assert admit(upload, 'application/octet-stream', 16, **{'Transfer-Encoding': 'chunked'}) == 400
+    assert admit(upload) == 415
+    assert admit('/api/maintenance/restore/preview', 'application/octet-stream', 16) == 415
+    assert admit('/api/maintenance/restore/preview', length=8 * 1024**2 + 1) == 413
+
+
+def test_nas_stock_page_only_starts_single_stock(monkeypatch):
+    calls = []
+    monkeypatch.setattr(app, 'stock_collections', lambda: SimpleNamespace(start=lambda params, **flags: calls.append((params, flags))))
+    handler = server.Handler.__new__(server.Handler)
+    handler.server = SimpleNamespace(nas_access=NasAccess('https://investment.test', None, collection=True))
+    for initial, mode in ((True, 'incremental'), (False, 'incremental'), (False, 'full')):
+        params = {'codes': ['600900'], 'mode': mode}
+        handler._command_stock_collection({'initial': initial, 'params': params})
+        assert calls[-1] == (params, {'initial': initial})
+    with pytest.raises(ValueError, match='一只股票'):
+        handler._command_stock_collection({'params': {'codes': ['600900', '601919'], 'mode': 'full'}})
+    with pytest.raises(ValueError, match='一只股票'):
+        handler._command_stock_collection({'params': {'group_id': 1, 'mode': 'full'}})
+    assert len(calls) == 3
+
+
+def test_nas_manual_checklist_reports_download_cache_refresh_and_cooldown(volumes, monkeypatch):
+    from contextlib import nullcontext
+    from datetime import datetime, timezone
+    from io import BytesIO
+    from nas_pdf_fixture import synthetic_pdf
+    from stock_analysis.domains.research.reports import nas_report_source
+    from stock_analysis.domains.research.reports.company_report_service import CompanyReportService
+
+    monkeypatch.setenv('INVESTMENT_COLLECTION', '1')
+    db = Database(volumes.data / 'checklist.sqlite')
+    tmp_path = volumes.data
+    db.initialize()
+    annual = tmp_path / 'annual.pdf'
+    interim = tmp_path / 'interim.pdf'
+    synthetic_pdf(annual)
+    synthetic_pdf(interim, title='2026 半年度报告')
+    reports = CompanyReportService(db)
+    assert [doc['state'] for doc in reports.cached_documents('600900')] == ['missing', 'missing']
+    now = datetime(2026, 12, 31, tzinfo=timezone.utc).timestamp()
+    calls = []
+    denied = False
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    def response(payload=None, *, status=200, headers=None, body=None):
+        result = requests.Response()
+        result.status_code = status
+        result._content = json.dumps(payload).encode() if body is None else body
+        result.headers.update(headers or {'Content-Type': 'application/json'})
+        result._content_consumed = True
+        return result
+
+    def fetch(url, **args):
+        assert args['allow_redirects'] is False and args['stream'] is True
+        calls.append(url)
+        if denied:
+            reply = response(status=429, headers={'Retry-After': '7200'})
+        elif url.endswith('.json'):
+            reply = response({'stockList': [{'code': '600900', 'orgId': 'test-id'}]})
+        elif url.endswith('/query'):
+            half_year = args['data']['searchkey'] == '半年度报告'
+            reply = response({'announcements': [{
+                'secCode': '600900', 'announcementTitle': '2026半年度报告' if half_year else '2025年度报告',
+                'announcementTime': 1787961600000 if half_year else 1775001600000,
+                'adjunctUrl': 'interim.pdf' if half_year else 'annual.pdf',
+            }]})
+        else:
+            reply = response(body=(interim if url.endswith('interim.pdf') else annual).read_bytes(),
+                             headers={'Content-Type': 'application/pdf'})
+        return args['hooks']['response'][0](reply)
+
+    session = SimpleNamespace(get=fetch, post=fetch)
+    monkeypatch.setattr(nas_report_source, 'create_data_session', lambda: nullcontext(session))
+    monkeypatch.setattr(nas_report_source, 'RequestCollector', lambda db, **kwargs: RequestCollector(
+        db, clock=lambda: now, sleep=advance, **kwargs))
+
+    access = NasAccess('https://investment.test', SimpleNamespace(valid=lambda token: token == 'synthetic'),
+                       models=True, collection=True)
+    monkeypatch.setattr(app, 'ai_service', lambda: SimpleNamespace(db=db, overview=lambda code: {
+        'company_reports': reports.cached_documents(code),
+    }))
+
+    def request(path, command=None):
+        handler = server.Handler.__new__(server.Handler)
+        handler.server = SimpleNamespace(nas_access=access)
+        handler.path = path
+        handler.headers = Message()
+        body = json.dumps(command).encode()
+        handler.rfile = BytesIO(body)
+        for key, value in {'Host': access.host, 'X-Forwarded-Host': access.host, 'X-Forwarded-Proto': 'https',
+                           'Cookie': f'{COOKIE}=synthetic', 'Origin': access.origin,
+                           'Content-Type': 'application/json', 'Content-Length': str(len(body))}.items():
+            handler.headers[key] = value
+        replies = []
+        handler._ai_reply = lambda data, status=200: replies.append((status, data))
+        handler._dispatch('GET' if command is None else 'POST')
+        return replies[0]
+
+    assert request('/api/analysis?code=600900')[1]['can_prepare_reports'] is True
+    assert not calls
+    prepare = '/api/analysis/prepare'
+    status, first = request(prepare, {'code': '600900'})
+    assert status == 200
+    assert not first['cached'] and len(calls) == 5
+    assert [doc['state'] for doc in reports.cached_documents('600900')] == ['ready', 'ready']
+    assert request(prepare, {'code': '600900'})[1]['cached'] and len(calls) == 5
+
+    synthetic_pdf(annual, company_name='合成公司修订')
+    status, refreshed = request(prepare, {'code': '600900', 'refresh': True})
+    assert status == 200
+    assert len(calls) == 10
+    assert refreshed['documents'][0]['supersedes_id'] == first['documents'][0]['id']
+    assert refreshed['documents'][1]['id'] == first['documents'][1]['id']
+    denied = True
+    for _ in range(2):
+        status, result = request(prepare, {'code': '600900', 'refresh': True})
+        assert status == 503 and '冷却' in result['error']
+    assert len(calls) == 11
+    with db.connection() as conn:
+        assert conn.execute("SELECT count(*) FROM collection_sources WHERE source_system='cninfo' AND file_path IS NOT NULL").fetchone()[0] == 11
+        cooldown = conn.execute("SELECT cooldown_until FROM collection_provider_state WHERE source_system='cninfo'").fetchone()[0]
+        assert datetime.fromisoformat(cooldown).timestamp() == now + 7200
 
 
 @pytest.mark.skipif(os.name != 'posix', reason='NAS file permissions require Linux')

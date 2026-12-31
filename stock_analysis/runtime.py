@@ -24,7 +24,7 @@ def run_server(port, open_browser, *, database_path, handler, server_factory,
     if policy.isolated:
         nas_check(database_path)
     db = Database(database_path)
-    manager = RestoreManager(db, activity_check=activity_check)
+    manager = RestoreManager(db, activity_check=activity_check, preserve_source_state=policy.isolated)
     container = control if policy.isolated else None
     reloaded = False
     while True:

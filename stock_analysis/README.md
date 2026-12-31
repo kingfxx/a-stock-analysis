@@ -24,6 +24,8 @@
 | `application.py` | 唯一数据服务、行业/AI/维护实例组装，以及初始化和恢复清理 |
 | `http/` | server 保留协议/鉴权/门禁，routes 按功能分发；rendering 负责侧栏、页面模板与安全插值 |
 | `http/nas_access.py` · `http/routes/auth.py` | NAS 专用 Unix 上游、可信 HTTPS Origin 与 Cookie 准入；登录、会话页及注销 |
+| `http/routes/maintenance.py` · `maintenance/database_restore.py` | NAS 管理员数据库维护和恢复使用既有预览、请求门禁与重载；备份文件独立流式上传，替换库时保留本机来源预算与冷却 |
+| `http/routes/research.py` · `domains/research/reports/nas_report_source.py` | NAS Checklist 财报准备能力与显式请求分发；巨潮目录及 PDF 通过公共 `cninfo` 预算和原文归档，财报筛选与解析复用 `CompanyReportService` |
 | `infrastructure/nas_auth.py` | 独立卷的本地管理员凭据、登录限速和进程内多设备会话，恢复重绑时统一撤销 |
 | `infrastructure/` | SQLite 连接、事务、版本检查及网络基础；SQL 历史在 `migrations/` |
 | `collection/` | 公共运行控制、来源归档、预算、锁、限速、调度及已注册任务适配；publication_counts提供不含IO的发布计数，collection_progress只读汇总公共批次 |

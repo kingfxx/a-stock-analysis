@@ -213,7 +213,7 @@ db.complete_sync(run, SyncResult(1, period, period, period),
                 assert settings['model'] == model
             overview = json.loads(expect(200, f'{endpoint}?code=600900', **headers)[1])
             assert overview['nas_authorization'] and not overview.get('read_only')
-            for route in ('/api/analysis/prepare', '/api/ai/connect', f'{endpoint}/history/delete'):
+            for route in ('/api/analysis/prepare', '/api/ai/connect'):
                 expect(403, route, 'POST', '{}', **headers, Origin=origin, **{'Content-Type': 'application/json'})
             for retry in range(generation_attempts):
                 saved = generate(headers, model)
@@ -235,7 +235,7 @@ db.complete_sync(run, SyncResult(1, period, period, period),
                 compose('restart', 'investment')
                 ready()
         history = json.loads(expect(200, f'{endpoint}/history?code=600900', Cookie=cookie)[1])
-        assert history['read_only'] and set(ids) <= {row['id'] for row in history['items']}
+        assert set(ids) <= {row['id'] for row in history['items']}
         other_history = json.loads(expect(200, f'{other_endpoint}/history?code=600900', Cookie=cookie)[1])
         assert not other_history['items']
         print(f'Passed ({checklist}): one authorization import, {generations} saved {feature} run(s).', flush=True)
@@ -307,10 +307,13 @@ db.complete_sync(run, SyncResult(1, period, period, period),
         expect(415, '/api/stock-groups', 'POST', 'form=body', Cookie=first, Origin=origin)
         expect(413, '/api/stock-groups', 'POST', b'x' * (8 * 1024**2 + 1), Cookie=first, Origin=origin)
         headers = {'Content-Type': 'application/json', 'Origin': origin, 'Cookie': first}
-        for path in ('/api/stocks/initialize', '/api/maintenance/collections/run',
-                     '/api/maintenance/restore/upload', '/api/ai/connect',
+        for path in ('/api/stocks/initialize', '/api/maintenance/collections/run', '/api/ai/connect',
                      '/api/notes/settings/apply', '/api/aluminum-forecast/refresh-quotes'):
             expect(403, path, 'POST', '{}', **headers)
+        expect(415, '/api/maintenance/restore/upload', 'POST', '{}', **headers)
+        backup_session = json.loads(expect(200, '/api/maintenance/backups', Cookie=first)[1])['session_token']
+        expect(400, '/api/maintenance/restore/upload', 'POST', b'not a valid SQLite backup', **{
+            **headers, 'Content-Type': 'application/octet-stream', 'X-Local-Session': backup_session})
         expect(403, '/auth/callback', Cookie=first)
         expect(405, '/api/stock-groups', 'PUT', '{}', **headers)
         expect(200, '/api/stock-groups', 'POST', '{"action":"create","name":"P4 rehearsal"}', **headers)
@@ -339,11 +342,36 @@ db.complete_sync(run, SyncResult(1, period, period, period),
         ready()
         expect(401, '/api/notes', Cookie=second)
         login(password, 401)
-        expect(200, '/api/notes', Cookie=login(replacement))
+        restored_from = login(replacement)
+        expect(200, '/api/notes', Cookie=restored_from)
+        compose('exec', '-T', 'investment', 'python', '-c', '''
+from stock_analysis.infrastructure.app_settings import AppSettings
+from stock_analysis.infrastructure.storage import Database
+db = Database(AppSettings().DATABASE_PATH)
+candidate = Database(db.backup(db.path.parent / 'proxy-restore-fixture.sqlite3'))
+with candidate.connection(write=True) as conn:
+    conn.execute('CREATE TABLE synthetic_padding (data BLOB)')
+    conn.execute('INSERT INTO synthetic_padding VALUES(zeroblob(9 * 1024 * 1024))')
+    conn.execute('DROP TABLE synthetic_padding')
+''')
+        source = (root / 'data' / 'proxy-restore-fixture.sqlite3').read_bytes()
+        assert len(source) > 8 * 1024**2
+        restore_headers = {**headers, 'Cookie': restored_from, 'X-Local-Session': json.loads(expect(
+            200, '/api/maintenance/backups', Cookie=restored_from)[1])['session_token']}
+        upload = json.loads(expect(200, '/api/maintenance/restore/upload', 'POST', source, **{
+            **restore_headers, 'Content-Type': 'application/octet-stream'})[1])
+        preview = json.loads(expect(200, '/api/maintenance/restore/preview', 'POST',
+                                    json.dumps({'upload': upload['upload']}), **restore_headers)[1])
+        expect(202, '/api/maintenance/restore/confirm', 'POST',
+               json.dumps({'token': preview['token'], 'confirm': '恢复'}), **restore_headers)
+        ready()
+        expect(401, '/api/maintenance/restore/status', Cookie=restored_from)
+        state = json.loads(expect(200, '/api/maintenance/restore/status', Cookie=login(replacement))[1])
+        assert state['phase'] == 'complete' and (root / 'data' / 'backups' / state['rollback_backup']).is_file()
         logs = compose('logs')
         assert not any(value in logs for value in (password, replacement, second, 'synthetic-private-note-file'))
         print('Passed: TLS and loopback, private paths, origin, body size and concurrency, local writes, '
-              'freeze, two devices, logout, password rotation and log redaction.', flush=True)
+              'freeze, two devices, logout, password rotation, streaming database restore and log redaction.', flush=True)
     finally:
         compose('down', '--volumes', '--remove-orphans')
 

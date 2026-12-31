@@ -812,7 +812,8 @@ class RequestCollector:
                     if attempt==policy.max_attempts:
                         raise RuntimeError(f'{provider} 网络请求失败：{network_error}')
                     continue
-                text=response.text[:100000].lower()
+                is_pdf = expect == 'pdf' and response.content.startswith(b'%PDF')
+                text='' if is_pdf else response.text[:100000].lower()
                 anti_bot=any(marker in text for marker in ('captcha','验证码','访问过于频繁','访问频率','too many requests','access denied'))
                 if provider == 'xueqiu':
                     anti_bot = getattr(response,'challenge',False) or (expect=='json' and anti_bot and not text.lstrip().startswith(('{','[')))
@@ -828,7 +829,7 @@ class RequestCollector:
                 # Some upstreams label a JSON API response as text/html. Treat it as
                 # an HTML block page only when the body is HTML or is not valid JSON.
                 html=html_body or (html_content_type and not json_valid)
-                unexpected_html = expect == 'json' and response.status_code in (200, 203) and html
+                unexpected_html = expect in ('json', 'pdf') and response.status_code in (200, 203) and html and not is_pdf
                 if (provider=='xueqiu' and getattr(response,'login_required',False)
                         and response.status_code not in (403,429,567) and not anti_bot and not response.headers.get('Retry-After')):
                     parsed_source(self.db,source_id,error='雪球要求登录')

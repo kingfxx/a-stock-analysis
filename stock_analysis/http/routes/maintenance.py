@@ -58,6 +58,8 @@ class MaintenanceRoutes:
             self._ai_host()
             query = parse_qs(parsed.query)
             data = self.server.source_archive.state()
+            if getattr(self.server, 'nas_access', None):
+                data['scheduling_available'] = self.server.expect_scheduler
             if 'cutoff' in query:
                 data['preview'] = self.server.source_archive.preview(query['cutoff'][0])
             data['session_token'] = app.LOCAL_SESSION_TOKEN
@@ -77,6 +79,8 @@ class MaintenanceRoutes:
             command = json.loads(self.rfile.read(size).decode('utf-8'))
             if path.endswith('/schedule'):
                 data = self.server.source_archive.configure(command)
+                if getattr(self.server, 'nas_access', None):
+                    data['scheduling_available'] = self.server.expect_scheduler
             elif path.endswith('/restore'):
                 if not isinstance(command,dict) or set(command) != {'source_id'}:
                     raise ValueError('恢复参数无效')

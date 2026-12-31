@@ -70,7 +70,13 @@ class StocksRoutes:
     def _command_stock_collection(self, command):
         if not isinstance(command, dict) or set(command) - {'initial', 'params'} or type(command.get('initial', False)) is not bool:
             raise ValueError('个股采集请求无效')
-        return app.stock_collections().start(command.get('params', {}), initial=command.get('initial', False))
+        params = command.get('params', {})
+        if getattr(self.server, 'nas_access', None):
+            if (not isinstance(params, dict) or set(params) != {'codes', 'mode'}
+                    or not isinstance(params['codes'], list) or len(params['codes']) != 1
+                    or params['mode'] not in ('incremental', 'full')):
+                raise ValueError('个股页只允许刷新一只股票，批量任务请使用采集管理')
+        return app.stock_collections().start(params, initial=command.get('initial', False))
 
     def _get_business_segments(self, parsed):
         if parsed.path == '/api/business-segments':

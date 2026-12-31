@@ -449,6 +449,7 @@ window.initAIChecklist = function(state) {
     dialog.replaceChildren(); header(dialog,'投资 checklist · '+(state.name || '')+' '+state.code);
     const toolbar=el('div',undefined,'ai-toolbar');
     toolbar.append(button('历史记录',openHistory));
+    const canPrepare=overview.can_prepare_reports ?? (!overview.read_only && !overview.nas_authorization);
     if (overview.read_only) {
       toolbar.append(el('span','NAS 仅供查看本地历史，暂未启用联网准备和生成。','ai-meta'));
     } else {
@@ -457,7 +458,7 @@ window.initAIChecklist = function(state) {
       prepare.disabled=update.disabled=preparing || Boolean(overview.active);
       const generateButton=button(overview.report ? '重新生成' : '生成 checklist',()=>generate(Boolean(overview.report)));
       generateButton.disabled=preparing || Boolean(overview.active || updating || overview.quality?.updating || overview.data_error);
-      if (!overview.nas_authorization) toolbar.append(prepare,update);
+      if (canPrepare) toolbar.append(prepare,update);
       toolbar.append(generateButton,el('span','生成时使用 ChatGPT 额度','ai-meta'));
     }
     dialog.append(toolbar);
@@ -467,7 +468,7 @@ window.initAIChecklist = function(state) {
       const type=doc.report_type==='annual' ? '年报' : '中报';
       const states={ready:'已解析，可复用',unparsed:'已下载，待解析',missing_file:'原件缺失',missing:'尚未下载'};
       const row=el('p',type+'：'+(doc.report_period || '尚未下载')+(doc.version ? ' · '+doc.version : '')+' · '+states[doc.state],'ai-meta');
-      if (doc.outdated) row.append(el('span','；早于本地财务期 '+doc.expected_period+(overview.read_only || overview.nas_authorization ? '' : '，请准备或刷新财报'),'ai-message'));
+      if (doc.outdated) row.append(el('span','；早于本地财务期 '+doc.expected_period+(canPrepare ? '，请准备或刷新财报' : ''),'ai-message'));
       if (doc.report_period && /^https:\/\//.test(doc.source_url || '')) {const link=el('a',' 来源公告');link.href=doc.source_url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);}
       cached.append(row);
     }
@@ -480,7 +481,8 @@ window.initAIChecklist = function(state) {
       if (overview.read_only) dialog.append(el('p','暂无保存的 checklist。'));
       else {
         const ready=overview.company_reports?.every(doc=>doc.state==='ready' && !doc.outdated);
-        dialog.append(el('p',ready ? '财报资料已准备好，可点击生成 checklist。' : '先准备年报和中报资料，再点击生成。已有解析结果会直接复用。'));
+        const guidance=canPrepare ? '先准备年报和中报资料，再点击生成。已有解析结果会直接复用。' : '此 NAS 未启用财报准备。生成时使用 NAS 已有资料。';
+        dialog.append(el('p',ready ? '财报资料已准备好，可点击生成 checklist。' : guidance));
         dataRange(dialog);
       }
       return;
@@ -569,7 +571,6 @@ window.initAIChecklist = function(state) {
     const toolbar=el('div',undefined,'ai-toolbar');
     toolbar.append(button('本次报告',() => {view='report'; currentReport=overview.report; renderReport();}));
     dialog.append(toolbar);
-    if (overview.read_only || overview.nas_authorization) {await moreHistory();return;}
     historyCount=el('span','已选 0 条','ai-meta');
     historyDeleteButton=button('删除所选',deleteHistory);
     toolbar.append(button('全选已加载',() => {

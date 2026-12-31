@@ -1,4 +1,5 @@
 from stock_analysis import application as app
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -40,7 +41,7 @@ def execute(service, categories, codes=None):
 
 def tables(db, names):
     with db.connection() as conn:
-        return {name:[tuple(r) for r in conn.execute('SELECT * FROM "'+name+'" ORDER BY rowid')] for name in names}
+        return {name: Counter(map(tuple, conn.execute('SELECT * FROM "'+name+'"'))) for name in names}
 
 
 def document(db, tmp_path, code='600900', body=b'%PDF-test'):

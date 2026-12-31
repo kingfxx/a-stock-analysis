@@ -237,7 +237,9 @@
       for(let attempt=0;attempt<300;attempt++){
         await new Promise(resolve=>setTimeout(resolve,2000));
         try{
-          const response=await fetch('/api/maintenance/restore/status',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)continue;
+          const response=await fetch('/api/maintenance/restore/status',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+          if(response.status===401){location.assign('/nas/login');return;}
+          if(!response.ok)continue;
           const data=await response.json();if(id&&data.id!==id)continue;
           if(!id&&data.phase==='idle'){restoreStatus('恢复请求未提交，当前数据未替换；可重新校验备份。');restoreControls(false);return;}
           if(data.phase==='complete'){restoreStatus(`恢复完成，后台已重新加载。恢复前备份：${data.rollback_backup}。即将刷新页面…`);invalidatePreview();await new Promise(resolve=>setTimeout(resolve,1500));location.reload();return;}
@@ -788,7 +790,7 @@
     el('archive-cutoff').oninput=()=>{archivePreview='';archivePreviewToken='';el('archive-run').disabled=true;el('archive-preview-result').textContent='';};
     el('archive-preview').onclick=()=>archiveLoad(true);
     el('archive-run').onclick=async()=>{if(!archivePreview||archivePreview!==el('archive-cutoff').value||!confirm('执行预览范围内的响应归档？'))return;el('archive-run').disabled=true;try{await archivePost('run',{cutoff:archivePreview,token:archivePreviewToken});archivePreview='';el('archive-status').textContent='归档已启动';await archiveLoad();}catch(error){el('archive-status').textContent=error.message;}};
-    el('archive-save').onclick=async()=>{try{await archivePost('schedule',{enabled:el('archive-enabled').checked,day:Number(el('archive-day').value),local_time:el('archive-time').value});el('archive-status').textContent='计划已保存';await archiveLoad();}catch(error){el('archive-status').textContent=error.message;}};
+    el('archive-save').onclick=async()=>{try{const data=await archivePost('schedule',{enabled:el('archive-enabled').checked,day:Number(el('archive-day').value),local_time:el('archive-time').value});el('archive-status').textContent=data.scheduling_available===false?'计划已保存。NAS 尚未启用定时执行。':'计划已保存';await archiveLoad();}catch(error){el('archive-status').textContent=error.message;}};
     el('archive-restore').onclick=async()=>{try{const result=await archivePost('restore',{source_id:Number(el('archive-source-id').value)});el('archive-status').textContent=(result.restored?'已恢复：':'原文件已存在：')+result.path;}catch(error){el('archive-status').textContent=error.message;}};
     const tabs=[el('maintenance-collection-tab'),el('maintenance-database-tab'),el('maintenance-stocks-tab'),el('maintenance-archive-tab')];
     function loadActiveTab(){

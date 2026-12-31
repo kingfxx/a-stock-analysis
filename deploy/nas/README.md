@@ -113,7 +113,9 @@ docker compose -f deploy/nas/test/compose.yaml -f deploy/nas/test/compose.proxy.
 
 首次管理员密码由本地终端双次输入，至少 15 字符，无初始默认值。登录后点主页面侧栏的「NAS 会话」可注销本设备。会话闲置 30 分钟或登录满 12 小时失效，重启或恢复重绑撤销全部会话。需更换或找回密码时停止应用，使用相同 Compose 配置运行 `auth-reset`，再启动服务。管理员密码与令牌不写入真实 `.env`、命令参数或镜像。
 
-代理限制 16 个并发请求、8 MiB 请求体，剥除客户端转发头。仅允许浏览器私有缓存返回 200 且版本校验通过的持仓脚本和样式、公共主题与布局、Plotly，期限一天。其他响应（包括页面、登录和持仓接口）均为 no-store。更新时需同步替换挂载的 nginx.synology.conf 并重新加载代理。NAS 开放登录后的本地查询、笔记、分组和部分持仓及预测保存入口。数据库恢复、笔记目录修改、模型和采集的远程写入保持关闭。业务版本、凭据与真实 TLS 私钥各自管理。
+代理限制 16 个并发请求，一般请求体上限为 8 MiB。数据库备份上传端点使用 4 GiB 上限并流式转发，代理剥除客户端转发头。仅允许浏览器私有缓存返回 200 且版本校验通过的持仓脚本和样式、公共主题与布局、Plotly，期限一天。其他响应（包括页面、登录和持仓接口）均为 no-store。更新时需同步替换挂载的 nginx.synology.conf 并重新加载代理。业务版本、凭据与真实 TLS 私钥各自管理。
+
+登录管理员可在后台维护恢复数据库、整理空间、清理个股资料、管理取消关注并执行、配置或恢复来源归档。数据库恢复先校验备份，再确认替换并生成回退备份。恢复保留本实例现有巨潮等来源的限速和冷却记录，重载后需要重新登录。定时归档计划可保存，实际执行取决于 `NAS_SCHEDULES`。笔记目录使用部署挂载。
 
 ## P5 一次性快照迁移与本机演练
 
@@ -154,7 +156,7 @@ docker compose -f deploy/nas/test/compose.yaml up --pull never -d
 
 群晖独立采集使用 `compose.synology.yaml`。把 `nginx.synology.conf` 放到 `NAS_NGINX_CONFIG` 指定的位置，使用本机导入的应用和 Nginx 镜像。设置 `NAS_ORIGIN` 和 `NAS_HTTPS_PORT` 以匹配访问地址，按需设置 `NAS_ROOT` 和 `NAS_TLS_ROOT`。模板启用手动采集，核对迁移库中的计划后可设置 `NAS_SCHEDULES=1`。群晖的实际域名和配置留在本地。
 
-登录后的 NAS 页面可以查看已保存的 Checklist、经营判断历史、本地财报状态和研报 HTML。Checklist 和经营判断的手动生成可按下节启用。Linux 航运 OCR 使用镜像内 RapidOCR，识别有冲突时保留原始证据供人工核验。
+登录后的 NAS 页面可以查看或删除已保存的 Checklist 和经营判断历史，也可查看本地财报状态和研报 HTML。Checklist 和经营判断的手动生成可按下节启用。开启采集后，个股页支持首次建档、单股手动和全量刷新，航运预测支持按报告期准备财报，铝专题支持刷新报价。行业和指数任务统一从采集管理运行。Linux 航运 OCR 使用镜像内 RapidOCR，识别有冲突时保留原始证据供人工核验。
 
 ### 启用 ChatGPT 套餐、Checklist 和经营判断
 
@@ -175,6 +177,8 @@ python -m deploy.nas.tools.authorize_chatgpt -- ssh -T my-nas "cd /volume1/docke
 ```
 
 在 Windows 浏览器确认授予套餐额度。授权工具通过标准输入交接令牌，群晖再用 `docker compose up --pull never -d investment` 启动。登录 NAS 后进入个股的 AI 设置，选择并保存模型，再手动生成 Checklist 或经营判断。两者共用已保存的授权和模型选择。经营判断所选模型需支持联网检索和严格结构化输出，生成历史可在各自入口查看。容器重启后重新登录 NAS 页面即可继续使用已保存的 ChatGPT 授权。若需要重新授权，先停止应用再执行同一导入流程。可在 ChatGPT 的应用授权管理中撤回权限。
+
+`INVESTMENT_COLLECTION` 和 `INVESTMENT_MODELS` 同时为 `"1"` 时，登录后可在 Checklist 点击「准备财报资料」或「刷新财报版本」。点击后按单股向巨潮查询、下载和解析年报及中报。请求复用 NAS 的巨潮限速、冷却及来源归档。「生成 checklist」才消耗 ChatGPT 套餐额度。
 
 本地 Docker 叠加 `test/compose.yaml`、`test/compose.proxy.yaml` 和 `test/compose.ai.yaml`。授权工具的 `--` 后可直接使用这组本机 Compose 参数加 `run --pull never --rm --no-deps -T investment ai-import`。本地使用独立 Docker 命名卷保存令牌，以便 Linux 在 Windows 宿主上仍能执行私有文件权限校验。验收用独立实例、端口和测试库。
 

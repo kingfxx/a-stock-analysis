@@ -1,4 +1,5 @@
 """Explicit report preparation; local reads never fetch or invoke models."""
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
@@ -10,6 +11,7 @@ import shutil
 from urllib.parse import urlparse
 import requests
 from stock_analysis.infrastructure.storage import utc_now
+from stock_analysis.domains.research.reports.nas_report_source import tracked_source
 from stock_analysis.domains.research.reports.report_business_metrics import business_metrics
 from stock_analysis.domains.stocks.source_parsers import normalize_code
 
@@ -223,15 +225,15 @@ class CompanyReportService:
         (directory/"quality.json").write_text(json.dumps(quality,ensure_ascii=False,indent=2),encoding="utf-8")
         return {"id":parse_id,"page_count":len(pages),"relative_path":self._relative(target),"cache_hit":False}
 
-    def discover(self, code):
+    def discover(self, code, source=requests):
         headers={"User-Agent":"Mozilla/5.0", "Referer":"https://www.cninfo.com.cn/"}
-        response=requests.get("https://www.cninfo.com.cn/new/data/szse_stock.json",headers=headers,timeout=20)
+        response=source.get("https://www.cninfo.com.cn/new/data/szse_stock.json",headers=headers,timeout=20)
         response.raise_for_status()
         org=next((x["orgId"] for x in response.json().get("stockList",[]) if x["code"]==code),None)
         if not org: raise ValueError("未找到正式公告股票索引")
         records=[]
         for term,kind in [("年度报告","annual"),("半年度报告","interim")]:
-            response=requests.post("https://www.cninfo.com.cn/new/hisAnnouncement/query",data={"stock":f"{code},{org}","tabName":"fulltext","pageSize":30,"pageNum":1,"column":"","category":"","plate":"","seDate":"","searchkey":term,"isHLtitle":"false"},headers=headers,timeout=20)
+            response=source.post("https://www.cninfo.com.cn/new/hisAnnouncement/query",data={"stock":f"{code},{org}","tabName":"fulltext","pageSize":30,"pageNum":1,"column":"","category":"","plate":"","seDate":"","searchkey":term,"isHLtitle":"false"},headers=headers,timeout=20)
             response.raise_for_status()
             for item in response.json().get("announcements",[]) or []:
                 title=re.sub("<[^>]+>","",item.get("announcementTitle", ""))
@@ -295,35 +297,48 @@ class CompanyReportService:
             result.append({'id':doc['id'],'report_type':kind,'report_period':doc['report_period'],'published_on':doc['published_on'],'version':Path(doc['relative_path']).parent.name,'source_url':doc['source_url'],'state':'ready' if parsed else 'unparsed' if file_exists else 'missing_file','page_count':doc['page_count'],'expected_period':expected,'outdated':bool(expected and doc['report_period']<expected)})
         return result
 
-    def prepare(self, code, *, refresh=False):
+    def prepare(self, code, *, refresh=False, tracked=False):
         code=normalize_code(code)
         if not _PREPARE_LOCK.acquire(blocking=False):raise ValueError("已有财报资料正在准备，请稍候")
         try:
             with self.db.connection() as conn:
                 saved=[dict(r) for r in conn.execute("SELECT d.*,i.code FROM company_report_documents d JOIN instruments i ON i.id=d.instrument_id WHERE i.code=? ORDER BY report_period DESC,id DESC",(code,))]
             cached=self.cached_documents(code)
-            if saved and not refresh and all(d.get("report_period") and not d.get("outdated") for d in cached):
+            if saved and not refresh and all(d['state'] in ('ready', 'unparsed') and not d.get('outdated') for d in cached):
                 docs=[]
                 for kind in ('annual','interim'):
                     doc=next((d for d in saved if d['report_type']==kind),None)
                     if doc:docs.append({**doc,"parse":self.parse(doc)})
                 return {"documents":docs,"cached":True}
             docs=[]
-            for record in self.discover(code):
-                host=urlparse(record['url']).hostname
-                if host!='static.cninfo.com.cn':raise ValueError("公告下载地址无效")
-                with requests.get(record['url'],timeout=30,stream=True,allow_redirects=False) as response:
-                    response.raise_for_status();data=bytearray()
-                    for chunk in response.iter_content(65536):
-                        data.extend(chunk)
-                        if len(data)>100*1024*1024:raise ValueError("财报超过100MiB")
-                with tempfile.TemporaryDirectory() as temporary:
-                    file=Path(temporary)/'report.pdf';file.write_bytes(data)
-                    doc=self.import_report(code,record['period'],file,url=record['url'],published_on=record['published'])
-                    doc['code']=code;docs.append({**doc,"parse":self.parse(doc)})
-            if not docs:raise ValueError("未找到可用完整年报或中报，可稍后刷新资料")
+            with (tracked_source(self.db, code, refresh, PARSER_VERSION) if tracked else nullcontext()) as source:
+                records = self.discover(code, source) if source else self.discover(code)
+                for record in records:
+                    url, period = record['url'], record['period']
+                    if urlparse(url).hostname != 'static.cninfo.com.cn':
+                        raise ValueError('公告下载地址无效')
+                    with (source.pdf(url, period) if source else _download_pdf(url)) as data:
+                        with tempfile.TemporaryDirectory() as temporary:
+                            file = Path(temporary) / 'report.pdf'
+                            file.write_bytes(data)
+                            doc = self.import_report(code, period, file, url=url, published_on=record['published'])
+                        docs.append({**doc, 'parse': self.parse(doc)})
+                if not docs:
+                    raise ValueError('未找到可用完整年报或中报，可稍后刷新资料')
             return {"documents":docs,"cached":False}
         finally:_PREPARE_LOCK.release()
+
+
+@contextmanager
+def _download_pdf(url):
+    with requests.get(url, timeout=30, stream=True, allow_redirects=False) as response:
+        response.raise_for_status()
+        data = bytearray()
+        for chunk in response.iter_content(65536):
+            data.extend(chunk)
+            if len(data) > 100 * 1024 * 1024:
+                raise ValueError('财报超过100MiB')
+    yield data
 
 
 def main():

@@ -148,6 +148,9 @@ def test_startup_restore_and_rebind(tmp_path, monkeypatch, stop_when, capsys):
     db.initialize()
     db.backup(tmp_path / 'backups' / 'empty.sqlite3')
     db.ensure_instrument('600000', 'sample')
+    provider_state = ('cninfo', '2027-01-02T00:00:00+00:00', 'HTTP 429', 1, '{"count":2}', '2026-12-31T00:00:00+00:00')
+    with db.connection(write=True) as conn:
+        conn.execute('INSERT INTO collection_provider_state VALUES(?,?,?,?,?,?)', provider_state)
     seen, closed = [], []
     control = ContainerControl(lambda: None, lambda: None)
     original = RestoreManager.execute
@@ -203,6 +206,8 @@ def test_startup_restore_and_rebind(tmp_path, monkeypatch, stop_when, capsys):
     assert '等待个股工作锁' in logs
     with instance_lock(db.path):
         assert db.check()['instruments'] == int(stop_when == 'startup')
+        with db.connection() as conn:
+            assert tuple(conn.execute('SELECT * FROM collection_provider_state').fetchone()) == provider_state
     if stop_when != 'startup':
         assert not application._PORTFOLIO_SERVICES and application.LOCAL_SESSION_TOKEN != 'previous'
 

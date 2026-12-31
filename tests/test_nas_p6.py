@@ -26,6 +26,7 @@ from stock_analysis.infrastructure.storage import Database
 
 from stock_analysis.collection.collection import ProviderBlocked
 from test_collection_provider_pacing import Response, call, setup
+from nas_pdf_fixture import synthetic_pdf
 
 
 pytestmark = pytest.mark.skipif(sys.platform != 'linux', reason='P6 Docker acceptance')
@@ -45,6 +46,7 @@ def test_saved_cooldown_survives_process_restart_without_contacting_source(tmp_p
 import sys
 from stock_analysis.collection import collection
 from test_collection_provider_pacing import Response, call, setup
+from nas_pdf_fixture import synthetic_pdf
 from pathlib import Path
 
 collection.require_collection = lambda: None
@@ -77,41 +79,7 @@ def test_linux_ocr_matches_archived_rows_and_rejects_ambiguous_sample(monkeypatc
         shipping_ocr.extract_month_table((FIXTURES / '2026-09.png').read_bytes(), '2026-09')
 
 
-def synthetic_pdf(path, company_name='合成公司'):
-    """Write an extractable one-page PDF with UTF-16 mapped glyphs."""
-    lines = [f'600900 2025 年度报告 公司名称 {company_name}'] + ['主要业务 市场布局 供应链 核心竞争力 ' * 2] * 20
-    codepoints = sorted(set(''.join(lines)))
-    mappings = '\n'.join(f'<{ord(char):04x}> <{ord(char):04x}>' for char in codepoints)
-    cmap = (f'begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n'
-            f'{len(codepoints)} beginbfchar\n{mappings}\nendbfchar\nendcmap').encode('ascii')
-    content = 'BT /F1 10 Tf 12 TL 72 720 Td\n' + '\n'.join(
-        f'<{line.encode("utf-16-be").hex()}> Tj T*' for line in lines) + '\nET'
-
-    def stream(data):
-        return f'<< /Length {len(data)} >>\nstream\n'.encode() + data + b'\nendstream'
-
-    objects = [
-        b'<< /Type /Catalog /Pages 2 0 R >>',
-        b'<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
-        b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>',
-        b'<< /Type /Font /Subtype /Type0 /BaseFont /Fixture /Encoding /Identity-H /DescendantFonts [5 0 R] /ToUnicode 6 0 R >>',
-        b'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Fixture /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 >>',
-        stream(cmap),
-        stream(content.encode('ascii')),
-    ]
-    pdf = bytearray(b'%PDF-1.4\n')
-    offsets = []
-    for index, item in enumerate(objects, 1):
-        offsets.append(len(pdf))
-        pdf.extend(f'{index} 0 obj\n'.encode() + item + b'\nendobj\n')
-    start = len(pdf)
-    pdf.extend(f'xref\n0 {len(offsets)+1}\n0000000000 65535 f \n'.encode())
-    pdf.extend(''.join(f'{offset:010d} 00000 n \n' for offset in offsets).encode())
-    pdf.extend(f'trailer\n<< /Size {len(offsets)+1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode())
-    path.write_bytes(pdf)
-
-
-def test_authenticated_nas_reads_local_pdf_and_ai_history_only(tmp_path, monkeypatch):
+def test_authenticated_nas_manages_ai_history_without_models(tmp_path, monkeypatch):
     db = Database(app.settings.DATABASE_PATH)
     db.initialize()
     instrument = db.ensure_instrument('600900')
@@ -158,7 +126,7 @@ def test_authenticated_nas_reads_local_pdf_and_ai_history_only(tmp_path, monkeyp
     origin = 'https://investment.test'
     access = NasAccess(origin, SimpleNamespace(valid=lambda token: token == 'synthetic-session'))
 
-    def request(route, *, authenticated=True, method='GET'):
+    def request(route, *, authenticated=True, method='GET', command=None):
         headers = {'Host': access.host, 'X-Forwarded-Host': access.host, 'X-Forwarded-Proto': 'https'}
         if authenticated:
             headers['Cookie'] = f'{COOKIE}=synthetic-session'
@@ -169,7 +137,7 @@ def test_authenticated_nas_reads_local_pdf_and_ai_history_only(tmp_path, monkeyp
             sock.connect(str(path))
             client = HTTPConnection(access.host)
             client.sock = sock
-            client.request(method, route, body='{}' if method == 'POST' else None, headers=headers)
+            client.request(method, route, body=json.dumps(command or {}) if method == 'POST' else None, headers=headers)
             response = client.getresponse()
             raw = response.read()
             return response.status, json.loads(raw) if response.headers.get_content_type() == 'application/json' else raw
@@ -180,7 +148,7 @@ def test_authenticated_nas_reads_local_pdf_and_ai_history_only(tmp_path, monkeyp
         try:
             assert request('/api/analysis?code=600900', authenticated=False)[0] == 401
             status, info = request('/api/ai/status')
-            assert status == 200 and info['read_only'] and 'session_token' not in info
+            assert status == 200 and info['read_only'] and info['nas_authorization'] and 'session_token' not in info
             for prefix, run_id in saved.items():
                 base = f'/api/{prefix}'
                 status, overview = request(base + '?code=600900')
@@ -190,13 +158,19 @@ def test_authenticated_nas_reads_local_pdf_and_ai_history_only(tmp_path, monkeyp
                     annual = overview['company_reports'][0]
                     assert (annual['state'], annual['version'], annual['published_on']) == ('ready', 'v2', '2026-04-02')
                 status, history = request(base + '/history?code=600900')
-                assert status == 200 and history['read_only']
+                assert status == 200 and not history.get('read_only')
                 assert [item['id'] for item in history['items']] == [run_id]
                 assert request(base + '/runs/' + run_id)[1]['result']['items'] == []
                 other, = set(saved.values()) - {run_id}
                 assert request(base + '/runs/' + other)[0] == 400
-                for route in (base, base + '/history/delete', base + '/runs/' + run_id + '/cancel'):
+                for route in (base, base + '/runs/' + run_id + '/cancel'):
                     assert request(route, method='POST')[0] == 403
+                assert request(base + '/history/delete', method='POST', command={'code': '600900', 'run_ids': [other]})[0] == 400
+            for prefix, run_id in saved.items():
+                base = f'/api/{prefix}'
+                assert request(base + '/history/delete', method='POST', command={'code': '600900', 'run_ids': [run_id]})[0] == 200
+                assert request(base + '/history?code=600900')[1]['items'] == []
+            assert reports.resolve(revision['relative_path']).is_file()
             for route in ('/api/analysis/prepare', '/api/ai/connect', '/api/ai/preferences'):
                 assert request(route, method='POST')[0] == 403
             for route in ('/api/ai/models', '/auth/callback?code=synthetic'):

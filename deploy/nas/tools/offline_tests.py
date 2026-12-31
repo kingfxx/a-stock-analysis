@@ -25,7 +25,7 @@ def run(image, *, p6=False):
         for name in ('test/compose.yaml', '.env.example'):
             shutil.copyfile(NAS / name, tools.parent / name)
         source_tests = NAS.parents[1] / 'tests'
-        names = ['conftest.py', 'test_nas_runtime.py', 'test_nas_auth.py']
+        names = ['conftest.py', 'test_nas_runtime.py', 'test_nas_auth.py', 'nas_pdf_fixture.py']
         if p6:
             names += ['test_collection_provider_pacing.py', 'test_shipping_ocr.py', 'test_nas_p6.py']
             fixtures = tests / 'fixtures' / 'shipping'

@@ -5,6 +5,7 @@ import html
 import json
 import secrets
 from urllib.parse import parse_qs, unquote
+from stock_analysis.collection.collection import ProviderBlocked
 from stock_analysis.infrastructure.storage import StorageError
 from stock_analysis.domains.research.reports.company_report_service import CompanyReportService
 from stock_analysis.domains.research.reports.research_reports import list_reports, resolve_report
@@ -29,7 +30,7 @@ class ResearchRoutes:
                 query = parse_qs(parsed.query)
                 if parsed.path == "/api/ai/status":
                     data = service.status()
-                    if nas and not read_only:
+                    if nas:
                         data = {**data, "nas_authorization": True}
                     elif not read_only:
                         data = {**data, "session_token": app.LOCAL_SESSION_TOKEN}
@@ -39,11 +40,11 @@ class ResearchRoutes:
                     data = service.overview(query.get("code", [""])[0])
                     if nas and not read_only:
                         data['nas_authorization'] = True
+                    if not business:
+                        data['can_prepare_reports'] = not nas or nas.report_prepare
                     data['display_version'] = rendering.CHECKLIST_DISPLAY_VERSION
                 elif parsed.path == "/api/analysis/history":
                     data = service.repository.history(normalize_code(query.get("code", [""])[0]), query.get("cursor", [None])[0])
-                    if nas:
-                        data["read_only"] = True
                 elif parsed.path.startswith("/api/analysis/runs/"):
                     data = service.repository.run(parsed.path.rsplit("/", 1)[-1])
                 else:
@@ -72,8 +73,11 @@ class ResearchRoutes:
                 if not isinstance(command, dict):
                     raise ValueError("AI 请求必须为对象")
                 business = path.startswith('/api/business-judgment')
-                service = app.business_service() if business else app.ai_service()
                 path = path.replace('/api/business-judgment', '/api/analysis', 1)
+                if path == '/api/analysis/history/delete' and nas and not nas.models:
+                    service = app.analysis_history(business=business)
+                else:
+                    service = app.business_service() if business else app.ai_service()
                 status = 200
                 if path == "/api/analysis":
                     data = service.create(command)
@@ -83,7 +87,8 @@ class ResearchRoutes:
                         raise ValueError('经营判断无需准备财报')
                     if set(command) - {"code", "refresh"} or type(command.get("refresh", False)) is not bool:
                         raise ValueError("财报准备请求无效")
-                    data = CompanyReportService(service.db).prepare(command.get("code", ""), refresh=command.get("refresh", False))
+                    data = CompanyReportService(service.db).prepare(
+                        command.get("code", ""), refresh=command.get("refresh", False), tracked=nas is not None)
                 elif path == "/api/analysis/history/delete":
                     if set(command) != {'code', 'run_ids'}:
                         raise ValueError("历史删除请求字段无效")
@@ -108,6 +113,8 @@ class ResearchRoutes:
                 self._ai_reply(data, status)
             except (ValueError, UnicodeError, StorageError) as exc:
                 self._ai_reply({"error": str(exc)}, 400)
+            except ProviderBlocked as exc:
+                self._ai_reply({"error": str(exc)}, 503)
             except Exception:
                 self._ai_reply({"error": "AI 操作失败，请检查网络和本地存储"}, 503)
 

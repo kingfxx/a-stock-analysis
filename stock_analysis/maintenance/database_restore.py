@@ -59,9 +59,10 @@ class RequestGate:
 
 
 class RestoreManager:
-    def __init__(self, db, activity_check=lambda:False):
+    def __init__(self, db, activity_check=lambda:False, *, preserve_source_state=False):
         self.db=db;self.lock=Lock();self.pending=None;self.prepared={};self.uploads={}
         self.activity_check=activity_check
+        self.preserve_source_state=preserve_source_state
         self.root=db.path.parent/'restore_staging'
         self.report=db.path.parent/'verification'/'reports'/'database_restore'
         self.state={'phase':'idle'}
@@ -222,6 +223,14 @@ class RestoreManager:
                 backup=self.db.backup(self.db.path.parent/'backups'/
                     ('before-restore-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')+'.sqlite3'))
                 self.state['rollback_backup']=backup.name;self._save_state()
+                if self.preserve_source_state:
+                    # These rows describe recent requests made by this instance, even if
+                    # the corresponding business data is being replaced by an older backup.
+                    with self.db.connection() as current, Database(preview['path']).connection(write=True) as staged:
+                        staged.executemany(
+                            'INSERT OR REPLACE INTO collection_provider_state VALUES(?,?,?,?,?,?)',
+                            current.execute('SELECT source_system,cooldown_until,reason,denials,budget_json,updated_at '
+                                            'FROM collection_provider_state'))
                 os.replace(preview['path'],self.db.path);published=True
                 self.db.check()
                 self.state.update(phase='complete',rollback_backup=backup.name,
