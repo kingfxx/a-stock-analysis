@@ -4,7 +4,6 @@ window.initBusinessJudgment = function(state, actions, openSettings) {
   let auth, timer, elapsedTimer, epoch=0, view='report', current=null, busy=false, openedCode=null;
   const selectedHistory=new Set();let historyDeleteButton,historyCount,deletingHistory=false;
   const dialog=el('dialog',undefined,'ai-dialog business-dialog');dialog.setAttribute('aria-label','经营判断');document.body.append(dialog);
-  dialog.addEventListener('click',event=>{if(event.target!==dialog)return;const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)dialog.close();});
   const error=e=>{dialog.querySelector('.business-error')?.remove();dialog.append(el('p',e?.message || '操作失败，请重试','ai-message business-error'));};
   const button=(text,fn)=>{const n=el('button',text,'ai-button');n.type='button';n.addEventListener('click',()=>Promise.resolve().then(fn).catch(error));return n;};
   const entry=button('经营判断',async()=>{openedCode=state.code;dialog.showModal();await refresh();});actions.insertBefore(entry,actions.children[2] || null);

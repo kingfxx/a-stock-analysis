@@ -293,7 +293,6 @@ window.initAIChecklist = function(state) {
   const research = el('dialog', undefined, 'ai-dialog'); research.setAttribute('aria-label','AI 研报');
   document.body.append(dialog, settings, research);
   for (const node of [dialog, settings, research]) {
-    node.addEventListener('click', event => { if (event.target === node && event.clientX < node.getBoundingClientRect().left) node.close(); });
     node.addEventListener('close', () => { if (node === settings) clearTimeout(loginTimer); openedBy?.focus(); });
   }
   function showError(error) {

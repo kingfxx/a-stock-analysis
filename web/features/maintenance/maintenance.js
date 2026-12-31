@@ -359,7 +359,7 @@
     const rateFields={interval:'完成后间隔（秒）',jitter:'随机追加等待上限（秒）',window_requests:'60秒最多请求数',rest_every:'每完成多少次休息',rest_min:'休息最短（秒）',rest_max:'休息最长（秒）',max_concurrency:'同源最大并发'};
     const rateBounds={interval:[1,3600],jitter:[0,600],window_requests:[1,60],rest_every:[1,1000],rest_min:[0,3600],rest_max:[0,3600],max_concurrency:[1,2]};
     function rateSettings(task){
-      if(task.fixed_pacing)return '<p>腾讯按公共保守限速串行采集。</p>';
+      if(task.fixed_pacing)return '';
       if(task.manual_only)return '<details data-task-rates><summary>限速设置</summary><p>本地资料导入不产生网络请求，无需设置限速。</p></details>';
       if(!task.rate_limits)return '<details data-task-rates><summary>限速设置</summary><p>新功能需在后台重启后使用。</p></details>';
       return `<details data-task-rates><summary>限速设置</summary><p>按任务和提供方保存，手动与自动采集共用。保存不会启动采集或清空已有预算，下一次任务生效；有任务运行时请待结束后保存。同一来源仍跨任务、进程和重启共享锁、预算及冷却。并发为上限，串行分页不会因此并行。</p>${task.rate_limits.map(rate=>`<form data-task-rate-form data-rate-provider="${esc(rate.provider)}"><h4>${esc(providerNames[rate.provider]||rate.provider)}</h4><p data-rate-saved></p><div class="collection-fields"><label>配置模板<select data-rate-preset aria-label="${esc(providerNames[rate.provider]||rate.provider)}限速模板"><option value="current">当前参数</option><option value="default">默认</option>${rate.faster?'<option value="faster">较快</option>':''}<option value="custom">手动调整</option></select></label>${Object.entries(rateFields).map(([name,label])=>`<label>${label}<input type="number" name="${name}" min="${rateBounds[name][0]}" max="${name==='max_concurrency'?rate.max_concurrency:rateBounds[name][1]}" step="${['interval','jitter','rest_min','rest_max'].includes(name)?'any':'1'}" value="${rate.current[name]}" required></label>`).join('')}<button type="submit">保存限速设置</button></div><p>滚动窗口固定60秒；拒绝后立即停止，${rate.provider==='xueqiu'?'冷却5分钟，重复拒绝不翻倍，遵守更长的 Retry-After。每次请求只尝试1次，不自动重试。':`冷却至少1小时并遵守更长 Retry-After；最多${rate.max_attempts}次尝试，重试仍等待60／120秒。`}支持同源并发上限：${rate.max_concurrency}。</p><p data-rate-status role="status" aria-live="polite"></p></form>`).join('')}</details>`;
@@ -455,24 +455,60 @@
       form.querySelector('[data-stock-rule-edit-status]').textContent=saved?'正在编辑已保存规则。':'正在新增规则；不会覆盖已保存的其他规则。';
       updateScheduleFrequency(form);card.querySelector('[data-stock-schedules]').open=true;
     }
+    const taskNotes={
+      shipping_monthly:'同一次采集自动处理 HTML 表格和图片，校验后发布月度指数及已披露的吞吐量。不确定的图片保留缺口，可在下方人工核验补正。',
+      market_financial:'补缺用于该期已普通采集之后：只请求本地已知A股范围的接口缺行，不重抓已有公司、不补字段空值；普通采集和修订核对保持原行为。补缺仅手动运行。',
+      sovereign_yields:'本入口独立采集东方财富中美国债收益率。旧联合运行历史见指数采集，以下仅列国债独立运行。',
+      indices:'本入口只采集所选指数来源；国债使用独立入口。所有批量采集统一在此管理。',
+      trading_calendar:'按日历日独立检查。距末个交易日 45 天内或缺少日历时查询新浪，手动复核可强制联网。',
+      etf_pcf:'首批 18 只主动 ETF，沪市历史仅可复用已有归档。建议交易日早间采集。',
+      etf_shares:'全市场份额默认上个交易日，深市精确列表仅最新。',
+      daily_snapshot:'按交易日采集全市场收盘快照，16 点前默认上个交易日。'
+    };
+    function renderTaskIntro(card,task,latest){
+      const execution=task.running?'运行中':latest?({complete:'执行完成',failed:'失败',cancelled:'已停止',pending:'待恢复'})[latest.status]||latest.status:'尚无运行记录';
+      card.querySelector('[data-task-status]').innerHTML=
+        `<strong>${esc(execution)}</strong> · 最近检查 ${esc(date(task.last_check))} · 最近执行成功 ${esc(date(task.last_success))}`;
+      const coverage=({unknown:'未知',partial:'部分',complete:'完整（仅分段）',empty:'来源为空'})[task.coverage]||task.coverage;
+      const notes=[
+        `<p>最近分段覆盖：${esc(coverage)}。${esc(task.coverage_note||'仅最近运行的分段诊断；全历史及逐字段覆盖未知')}。${task.batches.length?`最近运行有 ${task.batches.length} 个分段。`:''}</p>`,
+        `<p>自动检查${task.schedule.enabled?'已开启':'已关闭'} · 下次检查 ${esc(date(task.schedule.next_check))}</p>`
+      ];
+      for(const row of task.cooldowns)if(row.cooldown_until)notes.push(`<p>来源 ${esc(row.source_system)} 冷却截止 ${esc(date(row.cooldown_until))} · ${esc(row.reason)}</p>`);
+      if(latest?.error)notes.push(`<p class="collection-error">${esc(latest.error)}</p>`);
+      if(['xueqiu_heat','etfs','etf_pcf','etf_shares','daily_snapshot','trading_calendar'].includes(task.task_key)&&latest?.result.message){
+        notes.push(`<p>${esc(latest.result.message)}</p>`);
+      }
+      for(const channel of latest?.result?.channels||[])if(channel.missing_routes?.length){
+        notes.push(`<p>${esc(channel.index)}：来源本期未提供 ${channel.missing_routes.length} 条分航线（${esc(channel.missing_routes.join('、'))}）；已公布数据正常记录。</p>`);
+      }
+      if(task.task_key==='xueqiu_heat'){
+        const session=task.account?'':task.session_present?'专用配置已找到，登录状态需手动检查。':'专用配置尚未找到。';
+        const snapshot=task.snapshot?` 最近${task.snapshot.official?'正式榜单':'非正式快照'} ${date(task.snapshot.obtained_at)}`:'';
+        notes.push(`<p>北京时间每日 07:00 截止，首次关注回溯可见历史。定时设置可单独保存名单。${esc(session+snapshot)}</p>`);
+      }
+      const note=taskNotes[task.task_key];
+      if(note)notes.push(`<p>${esc(note)}</p>`);
+      if(task.task_key.startsWith('shipping_'))notes.push('<p>各类数据独立保留运行记录与定时设置。</p>');
+      if(task.manual_only)notes.push('<p>仅手动运行。</p>');
+      if(!task.supports_cancel)notes.push('<p>暂不提供用户停止；失败后可按原范围续跑。</p>');
+      if(task.fixed_pacing)notes.push('<p>腾讯按公共保守限速串行采集。</p>');
+      card.querySelector('[data-task-description]').innerHTML=notes.join('');
+    }
     function taskForm(task){
       const key=task.task_key,schedule=(task.rules||[]).find(saved=>saved.schedule_id===task.schedule.schedule_id)||task.schedule,rule=schedule.rule;
       const target=task.action?recentTargets(task)[0]:null;
       const shipping=key.startsWith('shipping_');
-      return `<article class="${shipping?'collection-dataset':'panel collection-task'}" data-task="${key}"><h3>${key==='shipping_image_review'?'人工核验补正':esc(task.name)} <small>${esc(task.group)} · ${esc(task.providers.map(provider=>providerNames[provider]||provider).join(' / '))}</small></h3><div data-task-status></div>
-        ${key==='xueqiu_heat'?`<p>北京时间每日 07:00 截止，首次关注回溯可见历史。定时设置可单独保存名单。${task.account?'':task.session_present?'专用配置已找到，登录状态需手动检查。':'专用配置尚未找到。'}${task.snapshot?' 最近'+(task.snapshot.official?'正式榜单':'非正式快照')+' '+esc(date(task.snapshot.obtained_at)):''}</p>`:''}
-        ${key==='shipping_monthly'?'<p>同一次采集自动处理 HTML 表格和图片，校验后发布月度指数及已披露的吞吐量。不确定的图片保留缺口，可在下方人工核验补正。</p>':''}
-        ${key==='market_financial'?'<p>补缺用于该期已普通采集之后：只请求本地已知A股范围的接口缺行，不重抓已有公司、不补字段空值；普通采集和修订核对保持原行为。补缺仅手动运行。</p>':''}
-        ${key==='sovereign_yields'?'<p>本入口独立采集东方财富中美国债收益率。旧联合运行历史见指数采集，以下仅列国债独立运行。</p>':key==='indices'?'<p>本入口只采集所选指数来源；国债使用独立入口。所有批量采集统一在此管理。</p>':''}
-        ${key==='trading_calendar'?'<p>按日历日独立检查。距末个交易日 45 天内或缺少日历时查询新浪，手动复核可强制联网。</p>':key==='etf_pcf'?'<p>首批 18 只主动 ETF，沪市历史仅可复用已有归档。建议交易日早间采集。</p>':key==='etf_shares'?'<p>全市场份额默认上个交易日，深市精确列表仅最新。</p>':key==='daily_snapshot'?'<p>按交易日采集全市场收盘快照，16 点前默认上个交易日。</p>':''}
+      return `<article class="${shipping?'collection-dataset':'panel collection-task'}" data-task="${key}"><h3>${key==='shipping_image_review'?'人工核验补正':esc(task.name)} <small>${esc(task.group)} · ${esc(task.providers.map(provider=>providerNames[provider]||provider).join(' / '))}</small></h3>
+        <p data-task-status></p>
         <form data-task-run><h4>手动采集</h4><div class="collection-fields"><label>模式<select name="mode">${task.modes.map(mode=>`<option value="${mode}">${esc(key==='etfs'?{incremental:'增量更新',full:'全量复核',resume:'按原范围续跑'}[mode]:modeNames[mode])}</option>`).join('')}</select></label>
         ${key==='etfs'?`${etfFields(task)}<label data-etf-resume hidden>原运行引用（可选）<input name="operation_ref" placeholder="留空续跑最近有待处理分段的运行"></label><label data-etf-announcement hidden>正式分红公告 PDF（单只 ETF，仅选历史分红）<input type="url" name="announcement_url" placeholder="交易所或巨潮公告链接" disabled></label>`:''}
         ${key==='xueqiu_heat'?heatFields(task):''}
         ${key==='stocks'?stockFields(task):''}${task.action?targetPicker(task,target,'manual'):''}${task.manual_only&&!task.no_file?'<label>本地文件路径<input name="file" required placeholder="Excel原件或已核验JSON"></label>':''}
         ${key==='etf_shares'?'<label>仅回填深市历史份额（可选）<input name="sz_codes" placeholder="填深市 ETF 代码及起止日，留空全市场"></label>':''}
         ${['indices','shipping_monthly','etf_pcf','etf_shares','daily_snapshot'].includes(key)?`${key==='indices'?providerMenu(task,task.providers,'提供方'):''}<label>起始日（可选）<input type="date" name="start"></label><label>结束日（可选）<input type="date" name="end"></label>`:''}
-        ${key==='stocks'?'<div class="stock-run-actions">':''}<button type="submit">运行所选范围…</button>${task.supports_cancel?'<button type="button" data-task-cancel>请求停止</button>':'<span>暂不提供用户停止；失败后可按原范围续跑。</span>'}${key==='stocks'?'</div>':''}</div></form>
-        ${key==='stocks'?stockScheduleForm(task):task.manual_only?'<p>仅手动运行。</p>':`<details><summary>${key==='stocks'?'分组自动检查（选择分组编辑）':`自动检查：${schedule.enabled?'已开启':'已关闭'} · 北京时间 ${esc(schedule.local_time)}`}</summary><form data-task-schedule>
+        ${key==='stocks'?'<div class="stock-run-actions">':''}<button type="submit">运行所选范围…</button>${task.supports_cancel?'<button type="button" data-task-cancel>请求停止</button>':''}${key==='stocks'?'</div>':''}</div></form>
+        ${key==='stocks'?stockScheduleForm(task):task.manual_only?'':`<details><summary>${key==='stocks'?'分组自动检查（选择分组编辑）':`自动检查：${schedule.enabled?'已开启':'已关闭'} · 北京时间 ${esc(schedule.local_time)}`}</summary><form data-task-schedule>
         <label>日程规则<select name="schedule_key" data-public-rule-select><option value="">新增规则</option>${(task.rules||[]).map(saved=>`<option value="${esc(saved.schedule_id)}" ${saved.schedule_id===schedule.schedule_id?'selected':''}>${esc(publicRuleLabel(task,saved))}</option>`).join('')}</select></label><button type="button" data-public-rule-delete>删除所选规则</button>
         <p>检查频率不等于数据频率。后台服务运行时自动检查，关闭网页不影响。服务晚启动时补做最近一次到期检查，多次漏跑合并为一次；例如18:00到期，次日09:00启动会补查前一次。首次保存启用从下一个计划时间开始，不立即采集。关闭仅阻止新调度，已运行任务继续。仅运行日按计划时点选择目标交易日，休市向前取，已有数据跳过。财务目标按所填范围检查。</p><div class="collection-fields">
         ${key==='xueqiu_heat'?heatFields(task):''}
@@ -486,13 +522,14 @@
         ${task.action?targetPicker(task,schedule.params.target||target,'schedule'):''}
         ${key==='indices'?`${providerMenu(task,schedule.params.providers||task.providers,'自动检查来源')}`:''}
         ${key==='etfs'?etfFields(task,schedule.params):''}
-        <button type="submit">保存定时设置</button></div></form></details>`}${key==='stocks'?'<div data-stock-rules></div>':''}<details><summary>进度、最近20次运行及来源证据</summary><div data-task-history></div></details>${rateSettings(task)}</article>`;
+        <button type="submit">保存定时设置</button></div></form></details>`}${key==='stocks'?'<div data-stock-rules></div>':''}<details><summary>进度、最近20次运行及来源证据</summary><div data-task-history></div></details>${rateSettings(task)}
+        <details class="collection-explanation"><summary>说明</summary><div data-task-description></div></details></article>`;
     }
     function shippingModule(list){
       let module=list.querySelector('[data-shipping-module]');if(module)return module;
       const selected=collectionTasks.find(task=>task.task_key.startsWith('shipping_')&&task.running)?.task_key||'shipping_monthly';
       const view=['shipping_monthly','shipping_weekly','shipping_research_import','shipping_route_backfill'].includes(selected)?selected:'shipping_monthly';
-      list.insertAdjacentHTML('beforeend',`<article class="panel collection-task" data-shipping-module><h3>航运采集 <small>按数据类型分别设置采集范围和自动检查</small></h3><p data-shipping-status></p><div class="collection-fields"><label>采集数据<select data-shipping-select aria-label="航运采集数据">${[['shipping_monthly','官方月度指数与吞吐量（含图片）'],['shipping_weekly','CCFI / SCFI 周度'],['shipping_research_import','既有研究资料导入'],['shipping_route_backfill','既有财报航线明细回填']].map(([key,label])=>`<option value="${key}" ${view===key?'selected':''}>${label}</option>`).join('')}</select></label></div><div data-shipping-view="shipping_monthly" ${view==='shipping_monthly'?'':'hidden'}><div data-shipping-slot="shipping_monthly"></div><details data-shipping-correction><summary>图片识别待核验时：人工核验补正及历史记录</summary><p>常规图片随月度数据自动解析。仅自动校验未通过时，使用与原图片配对的已核验 JSON 补正。</p><div data-shipping-slot="shipping_image_review"></div></details></div><div data-shipping-view="shipping_weekly" ${view==='shipping_weekly'?'':'hidden'} data-shipping-slot="shipping_weekly"></div><div data-shipping-view="shipping_research_import" ${view==='shipping_research_import'?'':'hidden'} data-shipping-slot="shipping_research_import"></div><div data-shipping-view="shipping_route_backfill" ${view==='shipping_route_backfill'?'':'hidden'} data-shipping-slot="shipping_route_backfill"></div></article>`);
+      list.insertAdjacentHTML('beforeend',`<article class="panel collection-task" data-shipping-module><h3>航运采集</h3><p data-shipping-status></p><div class="collection-fields"><label>采集数据<select data-shipping-select aria-label="航运采集数据">${[['shipping_monthly','官方月度指数与吞吐量（含图片）'],['shipping_weekly','CCFI / SCFI 周度'],['shipping_research_import','既有研究资料导入'],['shipping_route_backfill','既有财报航线明细回填']].map(([key,label])=>`<option value="${key}" ${view===key?'selected':''}>${label}</option>`).join('')}</select></label></div><div data-shipping-view="shipping_monthly" ${view==='shipping_monthly'?'':'hidden'}><div data-shipping-slot="shipping_monthly"></div><details data-shipping-correction><summary>图片识别待核验时：人工核验补正及历史记录</summary><p>常规图片随月度数据自动解析。仅自动校验未通过时，使用与原图片配对的已核验 JSON 补正。</p><div data-shipping-slot="shipping_image_review"></div></details></div><div data-shipping-view="shipping_weekly" ${view==='shipping_weekly'?'':'hidden'} data-shipping-slot="shipping_weekly"></div><div data-shipping-view="shipping_research_import" ${view==='shipping_research_import'?'':'hidden'} data-shipping-slot="shipping_research_import"></div><div data-shipping-view="shipping_route_backfill" ${view==='shipping_route_backfill'?'':'hidden'} data-shipping-slot="shipping_route_backfill"></div></article>`);
       return list.querySelector('[data-shipping-module]');
     }
     function publicRuleLabel(task,rule){
@@ -527,10 +564,18 @@
     function renderCollections(accountSession,accountBusy){
       const list=el('maintenance-collection-list');
       const shipping=collectionTasks.filter(task=>task.task_key.startsWith('shipping_'));
-      if(shipping.length){const module=shippingModule(list);module.querySelector('[data-shipping-status]').textContent=shipping.some(task=>task.running)?`运行中：${shipping.filter(task=>task.running).map(task=>task.name).join('、')}。切换数据类型可查看进度或请求停止。`:'各类数据独立保留运行记录与定时设置。';}
+      if(shipping.length){
+        const status=shippingModule(list).querySelector('[data-shipping-status]');
+        const running=shipping.filter(task=>task.running);
+        status.hidden=!running.length;
+        status.textContent=running.length?`运行中：${running.map(task=>task.name).join('、')}。切换数据类型可查看进度或请求停止。`:'';
+      }
       for(const task of collectionTasks){
         let card=list.querySelector(`[data-task="${task.task_key}"]`);
         if(!card){const container=task.task_key.startsWith('shipping_')?list.querySelector(`[data-shipping-slot="${task.task_key}"]`):list;container.insertAdjacentHTML('beforeend',taskForm(task));card=container.lastElementChild;
+          if(task.task_key==='shipping_monthly'){
+            card.querySelector(':scope > .collection-explanation').append(container.parentElement.querySelector('[data-shipping-correction]'));
+          }
           const scheduleForm=card.querySelector('[data-task-schedule]');
           if(scheduleForm)updateScheduleFrequency(scheduleForm);
         }
@@ -566,18 +611,17 @@
           }
           card.querySelector('[data-stock-rules]').innerHTML='<h4>已保存分组日程</h4>'+(task.rules.map(rule=>`<div class="stock-schedule-row"><div><strong>${esc(rule.group_name)}</strong> · ${rule.enabled?'已启用':'已关闭'} · ${esc(frequencyLabel(rule.rule))}${rule.rule.frequency==='monthly'?' '+rule.rule.day+'日':''} ${esc(rule.local_time)} · 下次 ${esc(date(rule.next_check))}<small>${esc(rule.params.datasets.map(key=>task.datasets[key]).join('、'))}</small></div><div class="stock-rule-actions"><button type="button" data-stock-edit-rule="${esc(rule.task_key)}">编辑</button><button type="button" data-stock-delete-rule="${esc(rule.task_key)}">删除</button></div></div>`).join('')||'<p>尚未保存；可为同一分组添加不同数据主题的规则。</p>');
         }
-        const previousRuns=new Set([...card.querySelectorAll('[data-run]')].map(node=>node.dataset.run));
-        const opened=new Set([...card.querySelectorAll('[data-task-history] details[open]')].map(node=>node.dataset.run));
-        const batchesOpen=Boolean(card.querySelector('[data-task-batches]')?.open);
+        const history=card.querySelector(':scope > details > [data-task-history]');
+        const previousRuns=new Set([...history.querySelectorAll('[data-run]')].map(node=>node.dataset.run));
+        const opened=new Set([...history.querySelectorAll('[data-run][open]')].map(node=>node.dataset.run));
+        const batchesOpen=Boolean(history.querySelector('[data-task-batches]')?.open);
         if(task.history[0]&&!previousRuns.has(task.history[0].operation_ref))opened.add(task.history[0].operation_ref);
         const latest=task.history[0],blocked=collectionTasks.some(other=>other.running&&taskConflict(other,task));
-        card.querySelector('[data-task-status]').innerHTML=`<p><strong>${task.running?'运行中':latest?esc(({complete:'执行完成',failed:'失败',cancelled:'已停止',pending:'待恢复'})[latest.status]||latest.status):'尚无运行记录'}</strong> · 最近检查 ${esc(date(task.last_check))} · 最近执行成功 ${esc(date(task.last_success))}</p><p>最近分段覆盖：${esc(({unknown:'未知',partial:'部分',complete:'完整（仅分段）',empty:'来源为空'})[task.coverage]||task.coverage)}。${esc(task.coverage_note||'仅最近运行的分段诊断；全历史及逐字段覆盖未知')}。${task.batches.length?`最近运行有 ${task.batches.length} 个分段。`:''}</p><p>自动检查${task.schedule.enabled?'已开启':'已关闭'} · 下次检查 ${esc(date(task.schedule.next_check))}</p>${task.cooldowns.filter(row=>row.cooldown_until).map(row=>`<p>来源 ${esc(row.source_system)} 冷却截止 ${esc(date(row.cooldown_until))} · ${esc(row.reason)}</p>`).join('')}${latest?.error?`<p class="collection-error">${esc(latest.error)}</p>`:''}${['xueqiu_heat','etfs','etf_pcf','etf_shares','daily_snapshot','trading_calendar'].includes(task.task_key)&&latest?.result.message?`<p>${esc(latest.result.message)}</p>`:''}`;
-        const missingRoutes=(latest?.result?.channels||[]).filter(channel=>channel.missing_routes?.length);
-        if(missingRoutes.length)card.querySelector('[data-task-status]').insertAdjacentHTML('beforeend',missingRoutes.map(channel=>`<p>${esc(channel.index)}：来源本期未提供 ${channel.missing_routes.length} 条分航线（${esc(channel.missing_routes.join('、'))}）；已公布数据正常记录。</p>`).join(''));
+        renderTaskIntro(card,task,latest);
         card.querySelector('[data-task-run] button[type=submit]').disabled=blocked;
         const stop=card.querySelector('[data-task-cancel]');if(stop)stop.disabled=!task.running;
-        card.querySelector('[data-task-history]').innerHTML=`<p>任务数、HTTP请求数与事实行数分别见原采集器结果；未记录的计数不推算。</p>${task.history.map(run=>`<details data-run="${esc(run.operation_ref)}" ${opened.has(run.operation_ref)?'open':''}><summary>${esc(date(run.started_at))} · ${esc(run.target||run.mode)}${run.mode==='missing'?' · 补缺':''} · ${esc(run.status)}</summary><p>运行引用 <code>${esc(run.operation_ref)}</code></p>${progressMarkup}${operationDetails.has(run.operation_ref)?`<pre>${esc(operationDetails.get(run.operation_ref))}</pre>`:`<button type="button" data-operation-ref="${esc(run.operation_ref)}">读取完整运行结果</button>`}</details>`).join('')||'<p>尚无历史。</p>'}<details data-task-batches ${batchesOpen?'open':''}><summary>最近运行的公共分段（${task.batches.length}）</summary>${task.batches.map(batch=>`<p><code>batch:${batch.id}</code> · ${esc(batch.dataset)} · ${esc(batch.scope_start)}—${esc(batch.scope_end)} · 执行 ${esc(batch.status)} / 覆盖 ${esc(batch.coverage_status)}${batch.error?' · '+esc(batch.error):''} · <a href="/api/maintenance/collections/evidence?batch_id=${batch.id}" target="_blank" rel="noopener">来源元数据</a></p>`).join('')||'<p>尚无公共分段。</p>'}</details><h4>定时槽位</h4>${task.slots.map(slot=>`<p>${esc(slot.slot_key)} · ${esc(({running:'运行中',complete:'执行完成',failed:'失败',pending:'待恢复'})[slot.status]||slot.status)} · 尝试 ${slot.attempts} 次${slot.error?' · '+esc(slot.error):''}</p>`).join('')||'<p>尚无定时运行。</p>'}`;
-        for(const run of task.history){const progress=[...card.querySelectorAll('[data-task-history] [data-run]')].find(node=>node.dataset.run===run.operation_ref);window.CollectionProgress.render({summary:progress.querySelector('[data-progress-summary]'),list:progress.querySelector('[data-progress-sources]')},run,run.result);}
+        history.innerHTML=`<p>任务数、HTTP请求数与事实行数分别见原采集器结果；未记录的计数不推算。</p>${task.history.map(run=>`<details data-run="${esc(run.operation_ref)}" ${opened.has(run.operation_ref)?'open':''}><summary>${esc(date(run.started_at))} · ${esc(run.target||run.mode)}${run.mode==='missing'?' · 补缺':''} · ${esc(run.status)}</summary><p>运行引用 <code>${esc(run.operation_ref)}</code></p>${progressMarkup}${operationDetails.has(run.operation_ref)?`<pre>${esc(operationDetails.get(run.operation_ref))}</pre>`:`<button type="button" data-operation-ref="${esc(run.operation_ref)}">读取完整运行结果</button>`}</details>`).join('')||'<p>尚无历史。</p>'}<details data-task-batches ${batchesOpen?'open':''}><summary>最近运行的公共分段（${task.batches.length}）</summary>${task.batches.map(batch=>`<p><code>batch:${batch.id}</code> · ${esc(batch.dataset)} · ${esc(batch.scope_start)}—${esc(batch.scope_end)} · 执行 ${esc(batch.status)} / 覆盖 ${esc(batch.coverage_status)}${batch.error?' · '+esc(batch.error):''} · <a href="/api/maintenance/collections/evidence?batch_id=${batch.id}" target="_blank" rel="noopener">来源元数据</a></p>`).join('')||'<p>尚无公共分段。</p>'}</details><h4>定时槽位</h4>${task.slots.map(slot=>`<p>${esc(slot.slot_key)} · ${esc(({running:'运行中',complete:'执行完成',failed:'失败',pending:'待恢复'})[slot.status]||slot.status)} · 尝试 ${slot.attempts} 次${slot.error?' · '+esc(slot.error):''}</p>`).join('')||'<p>尚无定时运行。</p>'}`;
+        for(const run of task.history){const progress=[...history.querySelectorAll('[data-run]')].find(node=>node.dataset.run===run.operation_ref);window.CollectionProgress.render({summary:progress.querySelector('[data-progress-summary]'),list:progress.querySelector('[data-progress-sources]')},run,run.result);}
       }
     }
     async function loadCollections(){

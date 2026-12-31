@@ -257,12 +257,6 @@
       more.setAttribute('aria-expanded', 'true');
     }, { signal });
     drawer.addEventListener('close', () => more.setAttribute('aria-expanded', 'false'), { signal });
-    drawer.addEventListener('click', event => {
-      if (event.target !== drawer) return;
-      const bounds = drawer.getBoundingClientRect();
-      if (event.clientX < bounds.left || event.clientX > bounds.right ||
-          event.clientY < bounds.top || event.clientY > bounds.bottom) drawer.close();
-    }, { signal });
     nodes.push(bar, drawer);
     document.body.append(bar, drawer);
 

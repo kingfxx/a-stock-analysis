@@ -202,7 +202,7 @@ def test_notes_in_real_browser(tmp_path, monkeypatch):
     monkeypatch.setattr(note_snapshots.PriceService, 'read', lambda *a: [
         {'date': '2026-09-01', 'close': 100}, {'date': '2026-10-19', 'close': 50},
         {'date': '2026-10-23', 'close': 200}])
-    def page(code, refresh):
+    def page(code, refresh, *, nas_account=False, industry_entry=False, defer=False):
         valuation_rows = [{'date': day, 'pe': pe, 'pb': pe / 10, 'ps': pe / 5, 'dividend_yield': 3,
                            'qfq_close': 100 + pe, 'qfq_close_date': day}
                           for day, pe in [('2026-09-01', 20), ('2026-10-19', 18), ('2026-10-23', 16)]]
@@ -213,7 +213,7 @@ def test_notes_in_real_browser(tmp_path, monkeypatch):
         payload = {'code': code, 'name': '测试企业', 'views': {}, 'warnings': [], 'valuation': {'views': {}},
                    'loading': {}, 'price_version': 0, 'price_needs_update': False, 'cached_stocks': []}
         payload['valuation']['views'] = valuation_views
-        return (rendering.TEMPLATE.replace('__RESEARCH_SIDEBAR__', rendering.research_sidebar('stock'))
+        return (rendering.TEMPLATE.replace('__RESEARCH_SIDEBAR__', rendering.research_sidebar('stock', nas_account=nas_account))
                 .replace('__PAYLOAD__', json.dumps(payload, ensure_ascii=False)).replace('__CODE__', code).replace('__ERROR__', ''))
     monkeypatch.setattr(rendering, 'render_page', page)
     httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)

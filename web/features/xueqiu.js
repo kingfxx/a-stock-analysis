@@ -1,30 +1,73 @@
 (() => {
   const el = id => document.getElementById('heat-'+id);
   const tabs = [...el('tabs').querySelectorAll('button')];
-  const labels = ['发帖量','独立发言账号','独立发帖账号','中位数分','平均值分'];
+  const labels = ['发帖量','发言账号','原创账号','中位数分','平均值分'];
   const displayOrder = [3,4,0,1,2];
   const rankingLabels = displayOrder.map(i=>labels[i]);
   const values = item => [...(item?.values || [null,null,null]),item?.median,item?.mean];
   const fmt = (v,i) => v == null ? '—' : i>=3 || !Number.isInteger(v) ? v.toFixed(1) : String(v);
   let current, name, hidden, active=false, payload, generation=0;
+  const dateLabels={from:'起始日',day:'归属日'};
+  const dates={from:null,day:null};
+  let calendarField, month, chartDays=[];
+  let sort = defaultSort();
 
   let stockNames;
-  function paintScore(node) {
-    const score=Number(node.textContent);
-    if (Number.isFinite(score)) node.dataset.heat=String(Math.min(4,Math.floor(score/25)));
+  function defaultSort() {
+    return {board:{}, watch:{column:1, ascending:false}};
   }
 
-  function table(id,head,rows) {
+  function scoreBadge(score,text) {
+    const badge=document.createElement('span');
+    const level=Math.min(4,Math.floor(score/25));
+    badge.className='valuation-position heat-badge';
+    badge.dataset.tone=['extreme-low','low','middle','high','extreme-high'][level];
+    badge.textContent=text??['极低','偏低','适中','偏高','极高'][level];
+    return badge;
+  }
+
+  function table(id,head,rows,summary=[]) {
     const box=document.createElement('div'), t=document.createElement('table');
     box.className='chip-table-wrap';t.className='chip-data-table';
-    [head,...rows].forEach((cells,i)=>{
-      const tr=t.insertRow();
-      const {ticker}=cells;
-      if(ticker===payload.target)tr.className='current';
-      cells.forEach((text,j)=>{
-        const td=document.createElement(i?'td':'th');
-        td.textContent=text;
-        if(ticker && j===0){
+    const header=t.createTHead().insertRow();
+    const body=t.createTBody();
+    const state=sort[id];
+    head.forEach((label,column)=>{
+      const th=document.createElement('th');
+      th.scope='col';
+      if(state){
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='heat-sort-button';
+        const title=document.createElement('span');
+        title.textContent=label;
+        button.append(title);
+        const arrow=document.createElement('span');
+        arrow.setAttribute('aria-hidden','true');
+        arrow.textContent='↕';
+        button.append(arrow);
+        if(state.column===column){
+          th.setAttribute('aria-sort',state.ascending?'ascending':'descending');
+          arrow.textContent=state.ascending?'↑':'↓';
+        }
+        button.onclick=()=>{
+          sort[id]={column,ascending:state.column===column?!state.ascending:column===0};
+          renderRankings(payload.days.find(d=>d.day===dates.day),id);
+          el(id).querySelectorAll('th button')[column].focus({preventScroll:true});
+        };
+        th.append(button);
+      }else th.textContent=label;
+      header.append(th);
+    });
+    function append(section,cells,ticker,metrics) {
+      const tr=section.insertRow();
+      if(ticker && ticker===payload.target)tr.className='current';
+      cells.forEach((value,column)=>{
+        const td=tr.insertCell();
+        const score=metrics?.[column-1];
+        if((column===1||column===2) && Number.isFinite(score))td.append(scoreBadge(score,value));
+        else td.textContent=value;
+        if(!column && ticker){
           td.title=ticker;
           if(id==='board'){
             const code=document.createElement('small');
@@ -32,25 +75,129 @@
             td.append(code);
           }
         }
-        if(ticker && displayOrder[j-1]>=3)paintScore(td);
-        tr.append(td);
       });
-    });
+    }
+    if(state){
+      const {column,ascending}=state;
+      const direction=ascending?1:-1;
+      if(column===0)rows.sort((a,b)=>direction*a.label.localeCompare(b.label,'zh-CN'));
+      else if(column>0)rows.sort((a,b)=>{
+        const left=a.metrics[column-1],right=b.metrics[column-1];
+        if(left==null || right==null)return Number(left==null)-Number(right==null);
+        return direction*(left-right);
+      });
+      rows.forEach(({ticker,label,metrics,rank},index)=>{
+        const position=id==='board'?rank:metrics[column-1]==null?'—':index+1;
+        const stock=id==='watch' && column===0?label:position+' '+label;
+        append(body,[stock,...metrics.map((v,i)=>fmt(v,displayOrder[i]))],ticker,metrics);
+      });
+    }else rows.forEach(cells=>append(body,cells));
+    if(summary.length){
+      const footer=t.createTFoot();
+      summary.forEach(cells=>append(footer,cells));
+    }
     box.append(t);
     el(id).replaceChildren(box);
   }
 
+  function renderRankings(d,only) {
+    const ranked=(ticker,label,rank)=>{
+      const row=values(d.scores[ticker]);
+      return {ticker,label,rank,metrics:displayOrder.map(i=>row[i])};
+    };
+    if(!only || only==='board'){
+      const board=d.board.map((r,i)=>ranked(r.ticker,r.name,i+1));
+      const summary=['median','mean'].map(key=>[key==='median'?'前三中位数':'前三平均值',
+        '—','—',...(d.bases[key]||[null,null,null]).map(fmt)]);
+      table('board',['股票',...rankingLabels],board,summary);
+    }
+    if(!only || only==='watch'){
+      const watch=d.watch.map(t=>ranked(t,stockNames.get(t.slice(2))||t));
+      table('watch',['关注股',...rankingLabels],watch);
+    }
+  }
+
+  function updateDateButton(field,day) {
+    const button=el(field);
+    button.textContent=day||'选择日期';
+    button.setAttribute('aria-label',day?dateLabels[field]+' '+day:dateLabels[field]);
+  }
+
+  function renderCalendar() {
+    const first=payload.days[0].day,last=payload.days.at(-1).day;
+    const year=month.getUTCFullYear(),index=month.getUTCMonth();
+    const prefix=month.toISOString().slice(0,7);
+    const covered=new Set(payload.days.filter(d=>d.scores[payload.target]).map(d=>d.day));
+    el('month').textContent=year+'年'+(index+1)+'月';
+    el('prev').disabled=prefix<=first.slice(0,7);
+    el('next').disabled=prefix>=last.slice(0,7);
+    const grid=el('calendar-grid');
+    grid.replaceChildren();
+    for(const weekday of '一二三四五六日'){
+      const label=document.createElement('span');
+      label.className='heat-calendar-weekday';
+      label.textContent=weekday;
+      grid.append(label);
+    }
+    const offset=(month.getUTCDay()+6)%7;
+    for(let i=0;i<offset;i++)grid.append(document.createElement('span'));
+    const length=new Date(Date.UTC(year,index+1,0)).getUTCDate();
+    for(let i=1;i<=length;i++){
+      const day=prefix+'-'+String(i).padStart(2,'0');
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=i;
+      button.disabled=day<first||day>last;
+      const hasData=covered.has(day);
+      button.toggleAttribute('data-covered',hasData);
+      button.setAttribute('aria-label',day+(button.disabled?'，超出记录范围':hasData?'，有完整数据':'，无完整数据'));
+      if(day===dates[calendarField])button.setAttribute('aria-current','date');
+      button.onclick=()=>{
+        dates[calendarField]=day;
+        updateDateButton(calendarField,day);
+        el('calendar').close();
+        render();
+      };
+      grid.append(button);
+    }
+  }
+
+  function plot(id,names,get,units) {
+    const traces=names.map((name,i)=>({name,x:chartDays.map(d=>d.day),y:chartDays.map(d=>get(d,i)??null),
+      type:'scatter',mode:'lines+markers',connectgaps:false,
+      hovertemplate:name+'：%{y:'+(id==='volume'?'.0f':'.1f')+'} '+units[i]+'<extra></extra>'}));
+    const hasValues=traces.some(trace=>trace.y.some(Number.isFinite));
+    const first=chartDays[0]?.day,last=chartDays.at(-1)?.day;
+    const range=first?[Date.parse(first)-43200000,Date.parse(last)+43200000]:undefined;
+    (globalThis.ResearchTheme?.plot??Plotly.react)('heat-'+id,traces,{
+      hovermode:'x unified',xaxis:{type:'date',hoverformat:'%Y-%m-%d',visible:!!range,range},
+      yaxis:{visible:hasValues},legend:{orientation:'h'},showlegend:hasValues,
+      annotations:hasValues?[]:[{text:'所选区间暂无可显示的数据',xref:'paper',yref:'paper',x:0.5,y:0.5,showarrow:false}],
+      margin:{t:16,b:50,l:54,r:24},paper_bgcolor:'transparent',plot_bgcolor:'transparent'
+    },{responsive:true,displayModeBar:false});
+  }
+
+  function renderBase() {
+    const metric=el('metric').selectedIndex;
+    const label=labels[metric];
+    const unit=metric?'个':'条';
+    plot('base',[label+'前三中位数',label+'前三平均值'],(d,i)=>d.bases[i?'mean':'median']?.[metric],[unit,unit]);
+  }
+
   function render() {
     if(!payload?.days.length)return;
-    const {days,target}=payload, d=days.find(x=>x.day===el('day').value);
-    const range=days.filter(x=>x.day>=el('from').value && x.day<=d.day);
+    const {days,target}=payload, d=days.find(x=>x.day===dates.day);
+    const range=days.filter(x=>x.day>=dates.from && x.day<=d.day);
     const row=d.scores[target], timestamp=d.board[0]?.time;
-    el('status').textContent=[name,current,d.day,'07:00 至次日 07:00（北京时间）',d.category,
+    el('window').textContent=[name,current,d.day,'07:00 至次日 07:00（北京时间）',d.category,
       row?'完整覆盖，未知作者 '+row.unknown+' 条':'当前股票覆盖不足',
       timestamp?(d.board[0].official?'正式榜单 · ':'手动榜单 · ')+new Date(timestamp).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'缺少可用榜单',...(timestamp&&!d.bases.mean?['前三股覆盖不全，暂缺评分']:[])].join(' · ');
-    const complete=range.filter(x=>x.scores[target]).length;
-    if(el('coverage'))el('coverage').textContent=range.length
-      ? '所选区间完整覆盖 '+complete+' / '+range.length+' 天'+(complete<range.length?'，未完整采集的日期留空。':'。')
+    const covered=range.filter(x=>x.scores[target]);
+    const first=covered[0]?.day,last=covered.at(-1)?.day;
+    chartDays=covered.length?range.filter(x=>x.day>=first && x.day<=last):[];
+    el('coverage').textContent=range.length
+      ? '所选区间完整覆盖 '+covered.length+' / '+range.length+' 天。'
+        +(covered.length?' 三图显示 '+first+(first===last?'':' 至 '+last)+'，区间内缺失值留空。':'')
       : '起始日应早于或等于归属日。';
     const metrics=values(row);
     el('values').replaceChildren(...displayOrder.map(i=>{
@@ -63,41 +210,15 @@
       number.textContent=fmt(metrics[i],i);
       value.append(number);
       if(i>=3 && Number.isFinite(metrics[i])){
-        paintScore(number);
-        card.dataset.heat=number.dataset.heat;
-        const badge=document.createElement('span');
-        badge.className='heat-badge';
-        badge.textContent=['极低','偏低','适中','偏高','极高'][card.dataset.heat];
-        value.append(badge);
+        value.append(scoreBadge(metrics[i]));
       }
       card.append(label,value);
       return card;
     }));
-    const ranked=(ticker,label)=>{
-      const metrics=values(d.scores[ticker]);
-      return Object.assign([label,...displayOrder.map(i=>fmt(metrics[i],i))],{ticker});
-    };
-    const board=d.board.map((r,i)=>ranked(r.ticker,(i+1)+' '+r.name));
-    for(const key of ['median','mean'])board.push([key==='median'?'前三中位数':'前三平均值',
-      '—','—',...(d.bases[key]||[null,null,null]).map(fmt)]);
-    table('board',['股票',...rankingLabels],board);
-    const sort=displayOrder[el('sort').selectedIndex];
-    const value=t=>values(d.scores[t])[sort]??-1;
-    table('watch',['关注股',...rankingLabels],[...d.watch].sort((a,b)=>value(b)-value(a))
-      .map((t,i)=>ranked(t,(value(t)<0?'—':i+1)+' '+(stockNames.get(t.slice(2))||t))));
-    const metric=el('metric').selectedIndex;
-    function plot(id,names,get) {
-      const traces=names.map((name,i)=>({name,x:range.map(x=>x.day),y:range.map(x=>get(x,i)??null),
-        type:'scatter',mode:'lines+markers',connectgaps:false,
-        hovertemplate:name+'：%{y:'+ (id==='volume'?'.0f':'.1f')+'} '+(id==='scores'?'分':name==='发帖量'||id==='base'&&!metric?'条':'个')+'<extra></extra>'}));
-      (globalThis.ResearchTheme?.plot??Plotly.react)('heat-'+id,traces,{
-        hovermode:'x unified',xaxis:{type:'date',hoverformat:'%Y-%m-%d'},legend:{orientation:'h'},
-        margin:{t:16,b:50,l:54,r:24},paper_bgcolor:'transparent',plot_bgcolor:'transparent'
-      },{responsive:true,displayModeBar:false});
-    }
-    plot('volume',labels.slice(0,3),(x,i)=>values(x.scores[target])[i]);
-    plot('scores',labels.slice(3),(x,i)=>values(x.scores[target])[i+3]);
-    plot('base',['前三中位数','前三平均值'],(x,i)=>x.bases[i?'mean':'median']?.[metric]);
+    renderRankings(d);
+    plot('volume',labels.slice(0,3),(x,i)=>x.scores[target]?.values[i],['条','个','个']);
+    plot('scores',labels.slice(3),(x,i)=>values(x.scores[target])[i+3],['分','分']);
+    renderBase();
     const stats=[];
     for(const type of ['交易日','非交易日','日历未知'])labels.forEach((label,i)=>{
       const a=range.filter(x=>x.category===type).map(x=>values(x.scores[target])[i]).filter(Number.isFinite).sort((a,b)=>a-b);
@@ -110,7 +231,12 @@
 
   async function load() {
     const ticket=++generation;
-    payload=null;el('data').hidden=true;el('day').replaceChildren();el('status').textContent='正在读取本地窗口…';
+    payload=null;el('data').hidden=true;el('window').hidden=true;
+    for(const field of Object.keys(dates)){
+      el(field).disabled=true;
+      updateDateButton(field,null);
+    }
+    el('status').textContent='正在读取本地窗口…';
     try {
       const r=await fetch('/api/xueqiu-heat?code='+encodeURIComponent(current));
       if(!r.ok)throw Error();
@@ -118,10 +244,16 @@
       if(ticket!==generation)return;
       payload=data;
       if(!data.days.length){el('status').textContent='暂无雪球热度记录。可在后台维护 → 采集管理中配置。';return;}
-      for(const d of data.days)el('day').add(new Option(d.day,d.day));
-      el('day').value=data.days.at(-1).day;
-      el('from').value=data.days[0].day;
-      el('data').hidden=false;render();
+      if(!data.days.some(d=>d.day===dates.day))dates.day=data.days.at(-1).day;
+      if(!data.days.some(d=>d.day===dates.from)){
+        dates.from=(data.days.find(d=>d.scores[data.target])||data.days[0]).day;
+      }
+      for(const field of Object.keys(dates)){
+        updateDateButton(field,dates[field]);
+        el(field).disabled=false;
+      }
+      el('status').textContent='';
+      el('window').hidden=false;el('data').hidden=false;render();
     }catch{if(ticket===generation)el('status').textContent='本地雪球数据读取失败';}
   }
   function show() {
@@ -129,14 +261,34 @@
     el('panel').hidden=hidden||!active;
     document.querySelectorAll('.chip-region .chip-panel').forEach(p=>p.hidden=hidden||active);
     tabs.forEach((b,i)=>{b.classList.toggle('active',active===!!i);b.setAttribute('aria-pressed',String(active===!!i));});
+    for(const id of ['calendar','help'])if(el(id).open)el(id).close();
     if(!hidden&&active)load();
-    else window.dispatchEvent(new Event('resize'));
+    else{
+      generation++;
+      window.dispatchEvent(new Event('resize'));
+    }
   }
   window.heatStock=(code,title,hk,stocks=[])=>{
     stockNames=new Map(stocks.map(s=>[s.code,s.name]));
     if(current===code&&hidden===hk)return;
-    current=code;name=title||'';hidden=hk;generation++;show();
+    current=code;name=title||'';hidden=hk;
+    dates.day=null;dates.from=null;sort=defaultSort();
+    show();
   };
   tabs.forEach((b,i)=>b.onclick=()=>{active=!!i;show();});
-  for(const id of ['from','day','metric','sort'])el(id).onchange=render;
+  el('help-button').onclick=()=>el('help').showModal();
+  el('metric').onchange=renderBase;
+  for(const field of Object.keys(dates))el(field).onclick=()=>{
+    calendarField=field;
+    el('calendar-title').textContent='选择'+dateLabels[field];
+    month=new Date(dates[field].slice(0,7)+'-01T00:00:00Z');
+    renderCalendar();
+    el('calendar').showModal();
+    el('calendar-grid').querySelector('[aria-current="date"]').focus();
+  };
+  for(const [id,offset] of [['prev',-1],['next',1]])el(id).onclick=()=>{
+    month.setUTCMonth(month.getUTCMonth()+offset);
+    renderCalendar();
+    if(el(id).disabled)el('calendar-grid').querySelector('button:not(:disabled)').focus();
+  };
 })();

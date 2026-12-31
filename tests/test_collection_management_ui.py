@@ -127,8 +127,18 @@ def test_cooldown_time_is_beijing_on_collection_management(live):
         try:
             page=browser.new_page(timezone_id='America/Los_Angeles')
             page.goto(base+'/harness')
-            expect(page.locator('[data-task="indices"] [data-task-status]')).to_contain_text('2099-10-17 15:29:57')
-            expect(page.locator('[data-task="indices"] [data-task-status]')).to_contain_text('HTTP 429')
+            cards=page.locator('#collection-settings-panel article[data-task]')
+            expect(cards.locator(':scope > details.collection-explanation:not([open])')).to_have_count(len(TASKS))
+            card=page.locator('[data-task="indices"]')
+            expect(card.locator('[data-task-status]')).to_contain_text('最近执行成功')
+            notes=card.locator('[data-task-description]')
+            expect(notes).to_be_hidden()
+            card.locator('.collection-explanation > summary').press('Enter')
+            expect(notes).to_be_visible()
+            expect(notes).to_contain_text('2099-10-17 15:29:57')
+            expect(notes).to_contain_text('HTTP 429')
+            refresh_collections(page)
+            expect(notes).to_be_visible()
         finally:browser.close()
 
 
@@ -371,7 +381,8 @@ def test_browser_shared_write_template_for_other_collectors(live):
                 if key.startswith('shipping_'):
                     page.locator('[data-shipping-select]').select_option('shipping_monthly' if key=='shipping_image_review' else key)
                     if key=='shipping_image_review':
-                        page.locator('[data-shipping-view=shipping_monthly] > details > summary').click()
+                        page.locator('[data-task=shipping_monthly] > .collection-explanation > summary').click()
+                        page.locator('[data-shipping-correction] > summary').click()
                 card=page.locator('[data-task="'+key+'"]')
                 card.locator(':scope > details').nth(1).locator('summary').first.click()
                 expect(card.locator('[data-run]').first).to_contain_text(text)
@@ -584,10 +595,21 @@ def test_shipping_one_module_independent_settings_and_monthly_image_fallback(liv
             weekly=module.locator('[data-task=shipping_weekly]')
             correction=module.locator('[data-task=shipping_image_review]')
             expect(monthly).to_be_visible();expect(weekly).to_be_hidden();expect(correction).to_be_hidden()
-            expect(monthly).to_contain_text('同一次采集自动处理 HTML 表格和图片')
-            monthly.locator('[data-task-run] select[name=mode]').select_option('backfill')
-            monthly.locator('[data-task-run] input[name=start]').fill('2014-01-01')
-            monthly.locator('[data-task-run] input[name=end]').fill('2026-09-30')
+            monthly_help=monthly.locator(':scope > .collection-explanation')
+            monthly_notes=monthly_help.locator(':scope > [data-task-description]')
+            correction_toggle=monthly_help.locator('[data-shipping-correction] > summary')
+            expect(monthly_notes).to_be_hidden()
+            expect(correction_toggle).to_be_hidden()
+            monthly_help.locator(':scope > summary').click()
+            expect(monthly_notes).to_be_visible()
+            expect(monthly_notes).to_contain_text('同一次采集自动处理 HTML 表格和图片')
+            expect(correction_toggle).to_be_visible()
+            monthly_help.locator(':scope > summary').click()
+            expect(correction_toggle).to_be_hidden()
+            monthly_run=monthly.locator(':scope > [data-task-run]')
+            monthly_run.locator('select[name=mode]').select_option('backfill')
+            monthly_run.locator('input[name=start]').fill('2014-01-01')
+            monthly_run.locator('input[name=end]').fill('2026-09-30')
             monthly.locator(':scope > details').first.locator('summary').first.click()
             monthly_schedule=monthly.locator('[data-task-schedule]')
             monthly_schedule.locator('[name=local_time]').fill('04:03')
@@ -601,8 +623,8 @@ def test_shipping_one_module_independent_settings_and_monthly_image_fallback(liv
                 weekly_schedule.locator('button[type=submit]').click()
             assert response.value.ok
             picker.select_option('shipping_monthly')
-            expect(monthly.locator('[data-task-run] input[name=start]')).to_have_value('2014-01-01')
-            expect(monthly.locator('[data-task-run] select[name=mode]')).to_have_value('backfill')
+            expect(monthly_run.locator('input[name=start]')).to_have_value('2014-01-01')
+            expect(monthly_run.locator('select[name=mode]')).to_have_value('backfill')
             expect(monthly_schedule.locator('[name=local_time]')).to_have_value('04:03')
             with page.expect_response('**/api/maintenance/collections/schedule') as response:
                 monthly_schedule.locator('button[type=submit]').click()
@@ -618,10 +640,11 @@ def test_shipping_one_module_independent_settings_and_monthly_image_fallback(liv
                 route.fulfill(status=200,content_type='application/json',body='{}')
             page.route('**/api/maintenance/collections/run',capture)
             page.on('dialog',lambda dialog:dialog.accept())
-            monthly.locator('[data-task-run] button[type=submit]').click()
+            monthly_run.locator('button[type=submit]').click()
             page.wait_for_timeout(150)
             assert commands[-1]=={'task_key':'shipping_monthly','params':{'mode':'backfill','start':'2014-01-01','end':'2026-09-30'}}
-            module.locator('[data-shipping-correction] > summary').click();expect(correction).to_be_visible()
+            monthly_help.locator(':scope > summary').click()
+            correction_toggle.click();expect(correction).to_be_visible()
             expect(correction.locator('h3')).to_contain_text('人工核验补正')
             picker.select_option('shipping_research_import')
             expect(module.locator('[data-task=shipping_research_import]')).to_be_visible()
@@ -633,9 +656,9 @@ def test_shipping_one_module_independent_settings_and_monthly_image_fallback(liv
             expect(module.locator('[data-shipping-status]')).to_contain_text('运行中')
             expect(picker).to_have_value('shipping_research_import')
             picker.select_option('shipping_monthly')
-            expect(monthly.locator('[data-task-cancel]')).to_be_enabled()
+            expect(monthly_run.locator('[data-task-cancel]')).to_be_enabled()
             page.route('**/api/maintenance/collections/cancel',capture)
-            monthly.locator('[data-task-cancel]').click();page.wait_for_timeout(150)
+            monthly_run.locator('[data-task-cancel]').click();page.wait_for_timeout(150)
             assert commands[-1]=={'task_key':'shipping_monthly'}
             page.reload();expect(page.locator('[data-shipping-select]')).to_have_value('shipping_monthly')
             assert not errors,errors
@@ -697,7 +720,7 @@ def test_public_schedule_form_keeps_selected_rule_enabled_state(live):
             form.locator('..').locator('summary').first.click()
             expect(form.locator('[data-public-rule-select]')).to_have_value('indices')
             expect(form.locator('[name=enabled]')).not_to_be_checked()
-            expect(card.locator('[data-task-status]')).to_contain_text('自动检查已开启')
+            expect(card.locator('[data-task-description]')).to_contain_text('自动检查已开启')
             with page.expect_response('**/api/maintenance/collections/schedule') as response:
                 form.locator('button[type=submit]').click()
             assert response.value.ok
@@ -806,6 +829,56 @@ def test_stock_progress_shows_per_stock_counts_and_request_causes(live):
         finally:browser.close()
 
 
+def test_dialog_backdrop_respects_nested_dialog_and_cancel_guard(live):
+    from playwright.sync_api import sync_playwright, expect
+
+    base, _, _, _ = live
+    with sync_playwright() as p:
+        with p.chromium.launch(channel="msedge", headless=True) as browser:
+            page = browser.new_page(viewport={"width": 1100, "height": 800})
+            page.route("**/api/**", lambda route: route.continue_() if route.request.method == "GET"
+                       else route.fulfill(status=403, body="{}"))
+            with page.expect_response("**/dialog-dismiss.js") as script:
+                page.goto(base + "/?code=601919")
+            assert script.value.ok
+            page.evaluate("""() => {
+                document.body.insertAdjacentHTML('beforeend', `
+                    <dialog id="test-outer-modal" style="width:350px">
+                        <input aria-label="Test entry"><button type="button">Open inner dialog</button>
+                    </dialog>
+                    <dialog id="test-inner-modal"><p>Inner contents</p></dialog>
+                `);
+                const outer = document.getElementById('test-outer-modal');
+                outer.dataset.guard = 'true';
+                outer.addEventListener('cancel', event => {
+                    if (outer.dataset.guard) event.preventDefault();
+                });
+                outer.querySelector('button').onclick = () => document.getElementById('test-inner-modal').showModal();
+                outer.showModal();
+            }""")
+            outer = page.locator("#test-outer-modal")
+            inner = page.locator("#test-inner-modal")
+            entry = outer.get_by_role("textbox")
+            entry.fill("draft")
+            box = entry.bounding_box()
+            page.mouse.move(box["x"] + 8, box["y"] + 8)
+            page.mouse.down()
+            page.mouse.move(5, 5, steps=5)
+            page.mouse.up()
+            expect(outer).to_be_visible()
+            outer.get_by_role("button").click()
+            expect(inner).to_be_visible()
+            page.mouse.click(5, 5)
+            expect(inner).to_be_hidden()
+            expect(outer).to_be_visible()
+            page.mouse.click(5, 5)
+            expect(outer).to_be_visible()
+            expect(entry).to_have_value("draft")
+            outer.evaluate("(dialog) => delete dialog.dataset.guard")
+            page.mouse.click(5, 5)
+            expect(outer).to_be_hidden()
+
+
 def test_heat_tabs_local(live):
     from playwright.sync_api import sync_playwright, expect
     from stock_analysis.collection.collection import begin_batch
@@ -827,11 +900,122 @@ def test_heat_tabs_local(live):
             for theme in ("light","dark"):
                 page.emulate_media(color_scheme=theme)
                 page.get_by_text("雪球热度分析",exact=True).first.click()
-                expect(page.locator("#heat-status")).to_contain_text("完整覆盖")
-                expect(page.locator("#heat-values strong").first).to_have_text("0")
+                expect(page.locator("#heat-window")).to_contain_text("完整覆盖")
+                cards = page.locator("#heat-values .heat-card")
+                expect(cards.filter(has_text="发帖量").locator("strong")).to_have_text("0")
+                expect(cards.filter(has_text="中位数分").locator("strong")).to_have_text("—")
                 expect(page.locator("#heat-volume .plot-container")).to_be_visible()
                 page.get_by_text("股东人数与融资",exact=True).first.click()
                 expect(page.locator("#heat-panel")).to_be_hidden()
+        finally:
+            browser.close()
+
+
+def test_heat_calendar_sorting_and_chart_scope(live):
+    from datetime import date, timedelta
+    from playwright.sync_api import sync_playwright, expect
+
+    base, _, _, _ = live
+    target = "SH601919"
+    board = [
+        {"ticker": target, "name": "中远海控", "time": "2026-12-31T07:00:00+08:00", "official": True},
+        {"ticker": "SZ300750", "name": "宁德时代"},
+        {"ticker": "SH600519", "name": "贵州茅台"},
+    ]
+    scores = {
+        target: {"values": [0, 0, 0], "median": 0, "mean": 0, "unknown": 0},
+        "SZ300750": {"values": [100, 60, 30], "median": 85, "mean": 82, "unknown": 0},
+    }
+    coverage = {"2026-12-28", "2026-12-30"}
+    start = date(2026, 11, 30)
+    days = []
+    for offset in range(31):
+        day = (start + timedelta(days=offset)).isoformat()
+        days.append({"day": day, "category": "交易日", "scores": scores if day in coverage else {},
+                     "board": board if day in coverage else [], "watch": [r["ticker"] for r in board],
+                     "bases": {"median": [50, 40, 20], "mean": [60, 45, 25]} if day in coverage else {}})
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="msedge", headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 950})
+            page.route("**/api/**", lambda route: route.continue_() if route.request.method == "GET"
+                       else route.fulfill(status=403, body="{}"))
+            page.route("**/api/xueqiu-heat?*", lambda route: route.fulfill(json={"target": target, "days": days}))
+            page.goto(base + "/?code=601919")
+            page.get_by_role("button", name="雪球热度分析").click()
+            expect(page.locator("#heat-from")).to_have_text("2026-12-28")
+            expect(page.locator("#heat-day")).to_have_text("2026-12-30")
+            expect(page.locator("#heat-window")).to_be_hidden()
+            page.get_by_role("button", name="说明", exact=True).click()
+            help_dialog = page.get_by_role("dialog", name="雪球热度说明")
+            expect(help_dialog).to_contain_text("评论总数不另外累加")
+            expect(help_dialog).to_contain_text("无法判断内容是否原创")
+            expect(help_dialog).to_contain_text("完整覆盖")
+            help_dialog.locator("#heat-help-title").click()
+            expect(help_dialog).to_be_visible()
+            page.mouse.click(5, 5)
+            expect(help_dialog).to_be_hidden()
+            expect(page.locator("#heat-help-button")).to_be_focused()
+            expect(page.locator("#heat-values .heat-card-label")).to_have_text(
+                ["中位数分", "平均值分", "发帖量", "发言账号", "原创账号"])
+            page.locator("#heat-from").click()
+            expect(page.get_by_role("dialog", name="选择起始日")).to_be_visible()
+            expect(page.locator("#heat-calendar-grid [aria-current=date]")).to_have_text("28")
+            page.mouse.click(5, 5)
+            expect(page.locator("#heat-calendar")).to_be_hidden()
+            expect(page.locator("#heat-from")).to_be_focused()
+            expect(page.locator("#heat-from")).to_have_text("2026-12-28")
+            page.locator("#heat-from").click()
+            page.get_by_role("button", name="2026-12-29，无完整数据").click()
+            expect(page.locator("#heat-from")).to_have_text("2026-12-29")
+            page.locator("#heat-from").click()
+            page.get_by_role("button", name="2026-12-28，有完整数据").click()
+            expect(page.locator("#heat-values .heat-badge").first).to_have_attribute("data-tone", "extreme-low")
+            expect(page.locator("#heat-volume .plot-container")).to_be_visible()
+            for chart in ("volume", "scores", "base"):
+                assert page.locator(f"#heat-{chart}").evaluate("(node) => node.data[0].x") == [
+                    "2026-12-28", "2026-12-29", "2026-12-30"]
+                assert page.locator(f"#heat-{chart}").evaluate("(node) => node.data[0].y[1]") is None
+            page.locator("#heat-metric").select_option(index=1)
+            assert page.locator("#heat-base").evaluate("(node) => node.data[0].y[0]") == 40
+            assert page.locator("#heat-scores").evaluate("(node) => node.data[0].y[0]") == 0
+
+            for table in ("board", "watch"):
+                region = page.locator(f"#heat-{table} .chip-table-wrap")
+                assert region.evaluate("(node) => node.scrollWidth <= node.clientWidth")
+                expect(region.get_by_role("button", name="发言账号", exact=True)).to_be_visible()
+                expect(region.get_by_role("button", name="原创账号", exact=True)).to_be_visible()
+                posts = region.get_by_role("button", name="发帖量", exact=True)
+                posts.click()
+                expect(region.locator("tbody tr").first.locator("td").nth(3)).to_have_text("100")
+                posts.click()
+                expect(region.locator("tbody tr").first.locator("td").nth(3)).to_have_text("0")
+                expect(region.locator("tbody tr").last.locator("td").nth(3)).to_have_text("—")
+            expect(page.locator("#heat-board tfoot tr")).to_have_count(2)
+
+            toggle = page.locator("research-theme-switch button").first
+            dark = page.locator("#heat-values .heat-badge").first.evaluate("(node) => getComputedStyle(node).color")
+            toggle.click()
+            expect(page.locator("html")).to_have_attribute("data-research-theme", "light")
+            assert page.locator("#heat-values .heat-badge").first.evaluate("(node) => getComputedStyle(node).color") != dark
+            expect(page.locator("#heat-watch th[aria-sort=ascending]")).to_have_text("发帖量↑")
+
+            page.locator("#heat-day").click()
+            expect(page.get_by_role("dialog", name="选择归属日")).to_be_visible()
+            page.mouse.click(5, 5)
+            expect(page.locator("#heat-calendar")).to_be_hidden()
+            expect(page.locator("#heat-day")).to_be_focused()
+            expect(page.locator("#heat-day")).to_have_text("2026-12-30")
+            page.locator("#heat-day").click()
+            expect(page.get_by_role("button", name="2026-12-28，有完整数据")).to_be_visible()
+            page.get_by_role("button", name="上个月").click()
+            expect(page.get_by_role("button", name="2026-11-30，无完整数据")).to_be_visible()
+            page.get_by_role("button", name="下个月").click()
+            page.get_by_role("button", name="2026-12-29，无完整数据").click()
+            expect(page.locator("#heat-calendar")).to_be_hidden()
+            expect(page.locator("#heat-window")).to_contain_text("当前股票覆盖不足")
+            expect(page.locator("#heat-coverage")).to_contain_text("三图显示 2026-12-28")
         finally:
             browser.close()
 

@@ -309,10 +309,10 @@ def test_financial_tabs_in_real_browser(facts,tmp_path,monkeypatch):
     node=shutil.which('node')
     if not Path(edge).is_file() or not node:pytest.skip('Edge and Node are needed')
     monkeypatch.setattr(app.settings,'DATABASE_PATH',facts.path)
-    def page(code,refresh):
+    def page(code,refresh,*,nas_account=False,industry_entry=False,defer=False):
         payload={'code':code,'name':'测试企业','views':{},'warnings':[],'valuation':{'views':{}},
                  'loading':{},'price_version':1,'price_needs_update':False,'cached_stocks':[]}
-        return rendering.TEMPLATE.replace('__RESEARCH_SIDEBAR__',rendering.research_sidebar('stock')).replace('__PAYLOAD__',json.dumps(payload,ensure_ascii=False)).replace('__CODE__',code).replace('__ERROR__','')
+        return rendering.TEMPLATE.replace('__RESEARCH_SIDEBAR__',rendering.research_sidebar('stock',nas_account=nas_account)).replace('__PAYLOAD__',json.dumps(payload,ensure_ascii=False)).replace('__CODE__',code).replace('__ERROR__','')
     monkeypatch.setattr(rendering,'render_page',page)
     httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
     thread=Thread(target=httpd.serve_forever,daemon=True);thread.start()

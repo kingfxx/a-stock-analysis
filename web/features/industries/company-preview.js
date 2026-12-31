@@ -4,7 +4,7 @@
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const colors=['#38c4dc','#b9a0f5','#f4d35e'];
   const modes={quarter:'单季度',ytd:'当年累计',annual:'年度',ttm:'TTM'};
-  let dialog,data,companies=[],index=0,request=0,controller,opener,mode='ttm',outsideDown=false,lastSlots=null,lastRange='10';
+  let dialog,data,companies=[],index=0,request=0,controller,opener,mode='ttm',lastSlots=null,lastRange='10';
   const el=id=>document.getElementById('cp-'+id);
   function mount(){
     if(dialog)return;
@@ -27,9 +27,6 @@
     el('range').value=lastRange;
     if(lastSlots)lastSlots.forEach((slot,i)=>el('metric-'+i).parentElement.querySelectorAll('[data-series-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.seriesMode===slot.type))));
     el('close').addEventListener('click',()=>dialog.close());
-    const outside=event=>{const r=dialog.getBoundingClientRect();return event.target===dialog&&(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom);};
-    dialog.addEventListener('pointerdown',event=>{outsideDown=outside(event);});
-    dialog.addEventListener('click',event=>{if(outsideDown&&outside(event))dialog.close();outsideDown=false;});
     el('full').addEventListener('click',()=>{
       const company=companies[index];
       if(window.confirm(`确认打开「${company.name||company.code}」的完整个股展示？首次打开可能初始化并获取完整数据。`))window.location.assign(el('full').dataset.url);

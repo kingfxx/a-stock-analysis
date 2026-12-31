@@ -824,18 +824,7 @@
         historyLayout(rows,annual));
     }
     historyDialog.querySelectorAll('select').forEach(select=>select.addEventListener('change',drawHistory));
-    function outsideHistory(event) {
-      const rect=historyDialog.getBoundingClientRect();
-      return event.target===historyDialog && (event.clientX<rect.left || event.clientX>rect.right ||
-        event.clientY<rect.top || event.clientY>rect.bottom);
-    }
-    let backdropPress=false;
-    historyDialog.addEventListener('pointerdown',event=>{backdropPress=outsideHistory(event);});
-    historyDialog.addEventListener('click',event=>{
-      if(backdropPress && outsideHistory(event))historyDialog.close();
-      backdropPress=false;
-    });
-    historyDialog.addEventListener('close',()=>{historyItem=null;backdropPress=false;});
+    historyDialog.addEventListener('close',()=>{historyItem=null;});
     function balanceColor(item) {
       return item.balance_side==='liabilities'?'#d99183':item.balance_side==='equity'?'#64c6b0':'#48b3d1';
     }

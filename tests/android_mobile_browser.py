@@ -165,6 +165,8 @@ def mobile(browser, screenshots):
                     assert drawer.is_visible()
                     assert drawer.get_by_text("NAS 会话").is_visible()
                     if path == "/":
+                        assert page.locator("#valuation-price-overlay").get_attribute("aria-pressed") == "true"
+                        assert page.locator("#valuation-notes-toggle").get_attribute("aria-pressed") == "false"
                         drawer.get_by_role("button", name="财务分析").tap()
                         assert page.locator("#statements-tab").get_attribute("aria-selected") == "true"
                         assert drawer.is_hidden()
@@ -206,6 +208,8 @@ def mobile(browser, screenshots):
     page.route("**/*", lambda route: serve(route))
     page.goto(HOST + "/?mobile=0")
     assert not page.locator("html[data-mobile-layout]").count()
+    assert page.locator("#valuation-price-overlay").get_attribute("aria-pressed") == "false"
+    assert page.locator("#valuation-notes-toggle").get_attribute("aria-pressed") == "true"
     page.goto(HOST + "/")
     page.locator('html[data-mobile-layout="browser"]').wait_for()
     page.route("**/mobile.js", lambda route: route.abort())

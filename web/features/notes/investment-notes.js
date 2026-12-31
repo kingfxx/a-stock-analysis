@@ -51,12 +51,12 @@
     const md=window.markdownit({html:false,linkify:false,breaks:true}).use(window.markdownitFootnote);
     const contexts=new Map();let active=null,loadSequence=0,muting=false,preview=false,loading=false,outlineOpen=false;
     let timelineDoc=null,timelineEntries=[],timelineBusy=false,timelineError='';
-    const chartNotes=document.createElement('div');chartNotes.className='notes-chart-links';chartNotes.id='valuation-note-links';
+    const chartNotes=document.createElement('div');chartNotes.className='notes-chart-links';chartNotes.id='valuation-note-links';chartNotes.hidden=options.showChartNotes===false;
     chartNotes.innerHTML='<span id="valuation-notes-status" role="status"></span><details><summary id="valuation-notes-summary">图内笔记</summary><div id="valuation-notes-list" class="notes-list"></div></details>';
     if(isIndex)el(chartId).after(chartNotes);else el('valuation-note').before(chartNotes);
     const overlayActions=document.createElement('div');overlayActions.className='valuation-overlay-actions';
     const priceOverlay=el(isIndex?'point-overlay':'valuation-price-overlay');priceOverlay.before(overlayActions);overlayActions.append(priceOverlay);
-    const notesToggle=document.createElement('button');notesToggle.type='button';notesToggle.id='valuation-notes-toggle';notesToggle.className='valuation-overlay';notesToggle.textContent='显示笔记';notesToggle.setAttribute('aria-pressed','true');notesToggle.setAttribute('aria-controls','valuation-chart valuation-note-links');overlayActions.append(notesToggle);
+    const notesToggle=document.createElement('button');notesToggle.type='button';notesToggle.id='valuation-notes-toggle';notesToggle.className='valuation-overlay';notesToggle.textContent='显示笔记';notesToggle.setAttribute('aria-pressed',String(!chartNotes.hidden));notesToggle.setAttribute('aria-controls','valuation-chart valuation-note-links');overlayActions.append(notesToggle);
     const entryPicker=document.createElement('dialog');entryPicker.className='notes-dialog';entryPicker.id='notes-chart-entries';entryPicker.setAttribute('aria-label','选择笔记条目');document.body.append(entryPicker);
     function headingsOf(full){
       const body=stripHeader(full),offset=full.slice(0,full.length-body.length).split('\n').length-1;
@@ -340,10 +340,6 @@
     el('notes-export').onclick=()=>active&&download(active.content,active.file);
     async function closeQuick(){if(!await flush(active))return false;quick.close();el('notes-main-host').append(workspace);return true;}
     el('notes-close').onclick=closeQuick;quick.addEventListener('cancel',event=>{event.preventDefault();closeQuick();});
-    const outsideQuick=event=>{const rect=quick.getBoundingClientRect();return event.target===quick&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom);};
-    let backdropPress=false;
-    quick.addEventListener('pointerdown',event=>{backdropPress=outsideQuick(event);});
-    quick.addEventListener('click',event=>{const dismiss=backdropPress&&outsideQuick(event);backdropPress=false;if(dismiss)closeQuick();});
     el('notes-full').onclick=async()=>{if(await closeQuick()){if(isIndex)showIndexNotes(true);else el('notes-tab').click();}};
     el('notes-current').onclick=()=>openDocument();
 
@@ -376,6 +372,7 @@
     };
     const picker=document.createElement('dialog');picker.className='notes-dialog';document.body.append(picker);
     let pickSequence=0;
+    picker.addEventListener('close',()=>{pickSequence++;});
     async function insertData(context={}){
       if(!active||loading)return;const ctx=active;
       if(ctx.code.startsWith('index:')!==isIndex){status('请在对应的指数或个股页面插入该类数据',true);return;}
@@ -384,7 +381,7 @@
       picker.innerHTML=`<div class="notes-head"><h3>插入已有本地数据</h3><button type="button" id="notes-pick-close">关闭</button></div><div class="notes-filter"><label>数据<select id="notes-pick-group"><option value="valuation">估值与分位</option><option value="financial">经营趋势</option><option value="chips">股东与融资</option><option value="business">主营构成</option><option value="statements">财务三表</option></select></label><label id="notes-pick-index-source-label" hidden>指数口径<select id="notes-pick-index-source"></select></label><label>周期<select id="notes-pick-mode"><option value="quarter">单季度</option><option value="ytd">当年累计</option><option value="year">年度</option><option value="ttm">TTM</option></select></label><label>日期／报告期<select id="notes-pick-period"><option value="">最新已有</option></select></label><label>历史区间<select id="notes-pick-years"><option value="10">近10年</option><option value="5">近5年</option><option value="3">近3年</option></select></label><label>数据日期<input id="notes-pick-date" type="date" max="${localDate()}"></label><label>维度<select id="notes-pick-dimension"><option value="2">产品</option><option value="1">行业</option><option value="3">地区</option></select></label><label>报表<select id="notes-pick-statement"><option value="lrb">利润表</option><option value="fzb">资产负债表</option><option value="llb">现金流量表</option></select></label><label>筹码<select id="notes-pick-kind"><option value="holders">股东户数</option><option value="financing">融资</option></select></label></div><p id="notes-pick-status" role="status"></p><input id="notes-pick-search" aria-label="筛选指标" placeholder="筛选指标或主营项目"><div id="notes-pick-list" class="notes-snapshot-list"></div><div class="notes-filter"><label>插入形式<select id="notes-pick-format"><option value="inline">单项文字</option><option value="table">数据表</option></select></label><label>插入位置<select id="notes-pick-position"><option value="cursor">当前光标</option><option value="new">新日期记录</option></select></label><label id="notes-pick-basis-option" hidden><input id="notes-pick-basis" type="checkbox">插入口径</label></div><pre id="notes-pick-preview" class="notes-snapshot-preview"></pre><div class="notes-actions"><button type="button" id="notes-pick-confirm" disabled>插入笔记</button></div>`;
       if(isIndex)el('notes-pick-group').innerHTML='<option value="index_valuation">指数估值与点位</option><option value="index_crowding">指数拥挤度</option>'+ (state.code.startsWith('index:cn:')?'<option value="index_spread">股债利差</option>':'');
       if(isIndex)el('notes-pick-index-source').innerHTML=(context.sources||[]).map(source=>`<option value="${esc(source.value)}">${esc(source.label)}</option>`).join('');
-      el('notes-pick-close').onclick=()=>{pickSequence++;picker.close();};picker.showModal();
+      el('notes-pick-close').onclick=()=>picker.close();picker.showModal();
       const assign=(id,value)=>{if(value&&[...el(id).options].some(o=>o.value===String(value)))el(id).value=value;};
       assign('notes-pick-index-source',[context.provider,context.series,context.definition].join('|'));assign('notes-pick-group',context.group);assign('notes-pick-mode',context.mode);assign('notes-pick-years',context.years);assign('notes-pick-dimension',context.dimension);assign('notes-pick-statement',context.statement);assign('notes-pick-kind',context.kind);
       if(!ctx.content.trim()||!ctx.cursor)el('notes-pick-position').value='new';
@@ -425,7 +422,7 @@
           if(keepPeriod&&el('notes-pick-period').value)request.period=el('notes-pick-period').value;
           else if(context.period){request.period=context.period;context.period=null;}
           const fresh=await api('/api/notes/snapshot',request);
-          if(sequence!==pickSequence||ctx!==active)return;
+          if(sequence!==pickSequence||!picker.open||ctx!==active)return;
           snapshot=fresh;
           if(isIndex||group==='valuation'){
             el('notes-pick-date').value=fresh.as_of||'';
@@ -434,7 +431,7 @@
           el('notes-pick-period').innerHTML='<option value="">最新已有</option>'+(snapshot.periods||[]).map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('');assign('notes-pick-period',request.period);
           el('notes-pick-status').textContent=`${snapshot.name} · ${ctx.code.replace(/^index:/,'')} · 只读取已保存资料，插入后固定为当时快照。${group==='business'?'主营项目使用来源原始名称。':''}${isIndex||group==='valuation'?`数据日期 ${fresh.as_of}；历史分位截至该日计算，使用当前保存版本。${fresh.has_date_data?'':'所选日期暂无有效本地数据，请选择其他日期。'}`:''}`;
           renderRows();update();
-        }catch(error){if(sequence===pickSequence){el('notes-pick-status').textContent=error.message;}}
+        }catch(error){if(sequence===pickSequence&&picker.open){el('notes-pick-status').textContent=error.message;}}
       }
       ['group','mode','years','dimension','statement','kind'].forEach(k=>el('notes-pick-'+k).onchange=()=>load());el('notes-pick-period').onchange=()=>load(true);
       el('notes-pick-date').onchange=()=>load();el('notes-pick-index-source').onchange=()=>load();

@@ -12,13 +12,6 @@ const controls=el('window'), sorts=[];
 let days=1, direction=1;
 const period=()=>mode===1?days:1;
 const dialog=el('dialog'), trend=el('trend');
-dialog.addEventListener('click',event=>{
-  if(event.target!==dialog) return;
-  const {left,right,top,bottom}=dialog.getBoundingClientRect();
-  if(event.clientX<left || event.clientX>right || event.clientY<top || event.clientY>bottom){
-    dialog.close();
-  }
-});
 document.addEventListener('click',event=>{
   if(dialog.contains(event.target)||trend.contains(event.target)) return;
   const expanded=table.querySelector('button[aria-expanded="true"]');
@@ -171,11 +164,6 @@ function openTrend(stock){
   chart.hidden=true;
   trend.showModal();
   trend.onclose=()=>request?.abort();
-  trend.onclick=event=>{
-    if(event.target!==trend) return;
-    const box=trend.getBoundingClientRect();
-    if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom) trend.close();
-  };
   buttons.forEach(button=>button.onclick=()=>draw(Number(button.value)));
   async function draw(days){
     buttons.forEach(button=>button.setAttribute('aria-pressed',Number(button.value)===days));

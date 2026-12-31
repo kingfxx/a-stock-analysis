@@ -137,31 +137,63 @@
     .valuation-note { padding-top:2px; }
     .valuation-negative-note { padding-top:14px; padding-bottom:10px; color:light-dark(var(--light-up), #ffe5a1); }
     #heat-tabs { width:fit-content;max-width:100%;justify-self:start;margin-bottom:18px; }
-    #heat-panel [data-heat="0"] { color:light-dark(#52677c,#b0c1d1); }
-    #heat-panel [data-heat="1"] { color:light-dark(#1262a2,#81c5ff); }
-    #heat-panel [data-heat="2"] { color:light-dark(#00736a,#63decb); }
-    #heat-panel [data-heat="3"] { color:light-dark(#a14b06,#ffb266); }
-    #heat-panel [data-heat="4"] { color:light-dark(#b32742,#ff889d); }
     #heat-data { container-type:inline-size; }
     #heat-panel { padding:clamp(12px,2vw,26px); }
     #heat-panel h3 { margin:22px 0 10px; }
     #heat-panel select { padding:6px; }
     #heat-panel .chip-table-wrap { margin:0; }
-    #heat-panel .heat-grid :is(th,td):nth-child(-n+3) { min-width:0;padding-inline:9px; }
-    #heat-panel .heat-grid :is(th,td):first-child { min-width:110px;white-space:normal; }
+    #heat-panel .heat-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px; }
+    #heat-panel .heat-grid table { width:100%;min-width:0;table-layout:fixed; }
+    #heat-panel .heat-grid :is(th,td) { min-width:0;padding:8px 6px;white-space:normal;overflow-wrap:anywhere; }
+    #heat-panel .heat-grid :is(th,td):first-child { width:24%;position:static; }
+    #heat-panel .heat-grid th { padding:0; }
+    .heat-sort-button { display:inline-flex;align-items:center;gap:3px;width:100%;padding:8px 6px;
+      font:inherit;color:inherit;border:0;background:none;text-align:inherit;cursor:pointer; }
+    .heat-grid th:not(:first-child) .heat-sort-button { justify-content:flex-end; }
+    .heat-sort-button:hover,.heat-sort-button:focus-visible { color:var(--cyan); }
+    .heat-grid tfoot td { font-weight:600; }
+    .heat-grid tr.current td { background:light-dark(var(--light-hover), #202e35); }
     #heat-board small { display:block;margin-top:2px;font-size:12px;font-weight:400; }
-    @container (max-width:360px) {
-      #heat-panel .heat-grid :is(th,td):nth-child(-n+3) { padding-inline:5px;font-size:13px; }
-      #heat-panel .heat-grid :is(th,td):first-child { min-width:88px; }
+    @container (max-width:890px) {
+      #heat-panel .heat-grid { grid-template-columns:minmax(0,1fr); }
     }
-    #heat-panel .heat-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px; }
+    @container (max-width:480px) {
+      #heat-panel .heat-grid :is(th,td) { font-size:12px;padding-inline:3px; }
+      #heat-panel .heat-grid th { padding-inline:0; }
+      .heat-sort-button { padding-inline:3px; }
+    }
+    #heat-panel .heat-date-control { display:inline-flex;align-items:center;gap:6px; }
+    #heat-panel .heat-date-control button { min-width:8em;padding:8px 10px;font-variant-numeric:tabular-nums; }
+    #heat-help-button { padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--cyan); }
+    #heat-status:empty { display:none; }
+    #heat-panel dialog { box-sizing:border-box;width:min(370px,calc(100% - 24px));padding:16px;
+      color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px; }
+    #heat-panel dialog::backdrop { background:rgb(0 0 0 / 38%); }
+    #heat-panel #heat-help { width:min(560px,calc(100% - 24px));line-height:1.6; }
+    #heat-window { padding-bottom:12px;border-bottom:1px solid var(--line); }
+    #heat-help dt { font-weight:650; }
+    #heat-help dd { margin:0 0 8px;color:var(--muted); }
+    .heat-calendar-nav { display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0; }
+    .heat-calendar-grid { display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center; }
+    .heat-calendar-weekday { color:var(--muted);font-size:12px; }
+    .heat-calendar-grid button { min-width:0;min-height:35px;padding:3px;font:inherit;font-variant-numeric:tabular-nums;
+      border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--muted);cursor:pointer; }
+    .heat-calendar-grid button[data-covered],.heat-calendar-key[data-covered] {
+      color:var(--cyan);background:light-dark(var(--light-hover), #202e35);font-weight:650; }
+    .heat-calendar-grid button[aria-current="date"] { border-color:var(--cyan);box-shadow:inset 0 0 0 1px var(--cyan); }
+    .heat-calendar-grid button:disabled { border-color:transparent;opacity:.52;cursor:default; }
+    .heat-calendar-legend { display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;color:var(--muted);font-size:13px; }
+    .heat-calendar-key { border:1px solid var(--line);border-radius:5px;padding:2px 6px; }
+    .heat-base-heading { display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 16px;margin-top:22px; }
+    #heat-panel .heat-base-heading h3 { margin:0; }
     #heat-panel .heat-values { display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:18px 0 22px; }
     #heat-panel .heat-card { padding:15px 16px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--ink) 2.5%,transparent); }
-    #heat-panel .heat-card[data-heat] { background:color-mix(in srgb,currentColor 6%,transparent);border-color:color-mix(in srgb,currentColor 24%,var(--line)); }
     #heat-panel .heat-card-label { color:var(--muted);font-size:14px; }
     #heat-panel .heat-card-value { display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px; }
     #heat-panel .heat-card strong { font-size:26px;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere; }
-    #heat-panel .heat-badge { border-radius:20px;padding:3px 9px;font-size:12px;font-weight:600;background:color-mix(in srgb,currentColor 12%,transparent); }
+    #heat-panel .heat-badge { margin:0;font-size:inherit;white-space:nowrap; }
+    #heat-panel .heat-grid .heat-badge { padding:2px 4px; }
+    #heat-panel .heat-card .heat-badge { font-size:14px; }
     @container (max-width:800px) {
       #heat-panel .heat-values { grid-template-columns:repeat(6,minmax(0,1fr));gap:8px; }
       #heat-panel .heat-card { grid-column:span 2;padding:12px; }
@@ -173,7 +205,7 @@
       #heat-panel .heat-card strong { font-size:22px; }
       #heat-panel .heat-card-value { gap:5px; }
     }
-    #heat-panel tr.current { background:color-mix(in srgb,var(--ink) 9%,transparent);font-weight:bold; }
+    #heat-panel tr.current { font-weight:bold; }
     #heat-panel .chip-chart { height:290px; }
     .chip-region { margin-top:32px; }
     .chip-region > h2 { margin:0 0 7px; font-size:26px; }
@@ -251,6 +283,7 @@
     }
   </style>
   <script src="/research-theme.js"></script>
+  <script src="/dialog-dismiss.js" defer></script>
 </head>
 <body>
 <main class="shell">
@@ -403,11 +436,34 @@
     </div>
     <section id="heat-panel" class="panel" hidden aria-label="雪球热度分析">
       <div class="controls">
-        <label>起始日 <input type="date" id="heat-from"></label>
-        <label>归属日 <select id="heat-day"></select></label>
-        <label>基准指标 <select id="heat-metric"><option>发帖量</option><option>独立发言账号</option><option>独立发帖账号</option></select></label>
-        <label>关注股排序 <select id="heat-sort"><option>中位数分</option><option>平均值分</option><option>发帖量</option><option>独立发言账号</option><option>独立发帖账号</option></select></label>
+        <span class="heat-date-control">起始日 <button type="button" id="heat-from" aria-label="起始日" aria-haspopup="dialog" disabled>选择日期</button></span>
+        <span class="heat-date-control">归属日 <button type="button" id="heat-day" aria-label="归属日" aria-haspopup="dialog" disabled>选择日期</button></span>
+        <button type="button" id="heat-help-button" aria-haspopup="dialog">说明</button>
       </div>
+      <dialog id="heat-calendar" aria-labelledby="heat-calendar-title">
+        <strong id="heat-calendar-title">选择归属日</strong>
+        <div class="heat-calendar-nav">
+          <button type="button" id="heat-prev" aria-label="上个月">‹</button>
+          <strong id="heat-month" aria-live="polite"></strong>
+          <button type="button" id="heat-next" aria-label="下个月">›</button>
+        </div>
+        <div class="heat-calendar-grid" id="heat-calendar-grid"></div>
+        <div class="heat-calendar-legend"><span class="heat-calendar-key" data-covered>当前股票有完整数据</span>
+          <span class="heat-calendar-key">无完整数据</span></div>
+        <form method="dialog"><button type="submit">关闭</button></form>
+      </dialog>
+      <dialog id="heat-help" aria-labelledby="heat-help-title">
+        <strong id="heat-help-title">雪球热度说明</strong>
+        <p id="heat-window" hidden></p>
+        <dl>
+          <dt>发帖量</dt><dd>统计窗口内讨论列表中的动态条数，按动态 ID 去重。回复、引用和转发计入动态数，帖子下的评论总数不另外累加。作者未知的动态也计入。</dd>
+          <dt>发言账号</dt><dd>发过讨论动态的有效账号数，按账号去重。只回复、引用或转发的账号也计入。</dd>
+          <dt>原创账号</dt><dd>至少发过一条无引用、无转发结构的讨论动态的有效账号数，按账号去重。「原创」按动态结构识别，无法判断内容是否原创。</dd>
+          <dt>中位数分与平均值分</dt><dd>分别取热榜前三股各项指标的中位数或平均值作分母。三个比值按发帖量 20%、发言账号 50%、原创账号 30% 加权后乘以 100。「图表指标」只切换前三股市场基准图的展示口径。</dd>
+        </dl>
+        <p class="sub">仅统计完整窗口。目标覆盖不足、榜单缺失、前三覆盖不全或任一对应分母为零时，相应评分留空。</p>
+        <form method="dialog"><button type="submit">关闭</button></form>
+      </dialog>
       <p id="heat-status" role="status"></p>
       <div id="heat-data" hidden>
         <div class="heat-values" id="heat-values"></div>
@@ -415,9 +471,11 @@
           <div><h3>关注股票排名</h3><div id="heat-watch"></div></div></div>
         <h3>个股讨论趋势</h3><p class="sub" id="heat-coverage"></p><div class="chip-chart" id="heat-volume"></div>
         <h3>相对热度评分</h3><div class="chip-chart" id="heat-scores"></div>
-        <h3>前三股市场基准</h3><div class="chip-chart" id="heat-base"></div>
+        <div class="heat-base-heading"><h3>前三股市场基准</h3>
+          <label>图表指标 <select id="heat-metric"><option>发帖量</option><option>发言账号</option><option>原创账号</option></select></label>
+        </div>
+        <div class="chip-chart" id="heat-base"></div>
         <h3>分类统计</h3><div id="heat-stats"></div>
-        <p class="sub">评分按发帖量 20%、独立发言账号 50%、独立发帖账号 30% 加权。独立发帖按无引用结构识别。仅统计完整窗口，缺失榜单、前三覆盖不全或分母为零时相应评分留空。</p>
       </div>
     </section>
     <section class="panel chip-panel" aria-label="股东人数与股价趋势">
@@ -521,6 +579,7 @@
 <script src="/vendor/notes/footnote.js"></script>
 <script src="/vendor/notes/purify.js"></script>
 <script src="/investment-notes.js?v=20261031-source-archive"></script>
+<!-- MOBILE_BOOTSTRAP -->
 <script>
 (() => {
   function expandValuationPayload(data) {
@@ -539,6 +598,7 @@
     return data;
   }
   const state = JSON.parse(document.getElementById('payload').textContent);
+  const mobileStockView = window.investmentMobileLayoutRequested === true;
   window.setResearchContext = ({periodLabel='最新报告期',period=null,updatedLabel='财报缓存更新',updatedAt=null}={}) => {
     document.getElementById('latest-period-label').textContent = periodLabel;
     document.getElementById('latest-period').textContent = period || '—';
@@ -580,7 +640,7 @@
   window.initIndustry(state);
   if (!state.industry_entry) {
     window.initMaintenance();
-    if (state.exchange !== 'hk') window.initInvestmentNotes(state);
+    if (state.exchange !== 'hk') window.initInvestmentNotes(state,{showChartNotes:!mobileStockView});
   }
   const selectionsKey = 'investment-dashboard-selections-v1';
   let savedSelections = {};
@@ -668,9 +728,11 @@
     ['#f4d35e', getComputedStyle(document.documentElement).getPropertyValue('--stock-price-light').trim()]
   ]);
   const valuationPriceOverlay = document.getElementById('valuation-price-overlay');
+  let mobileValuationPriceOverlay = savedSelections.mobileValuationPriceOverlay;
+  const savedPriceOverlay = mobileStockView ? mobileValuationPriceOverlay : savedSelections.valuationPriceOverlay;
   if (['3','5','10'].includes(savedSelections.valuationRange)) valuationRange.value = savedSelections.valuationRange;
-  if (typeof savedSelections.valuationPriceOverlay === 'boolean')
-    valuationPriceOverlay.setAttribute('aria-pressed', String(savedSelections.valuationPriceOverlay));
+  valuationPriceOverlay.setAttribute('aria-pressed', String(
+    typeof savedPriceOverlay === 'boolean' ? savedPriceOverlay : mobileStockView));
   document.querySelectorAll('[data-valuation-metric]').forEach(button => {
     button.hidden = !availableValuationMetrics.includes(button.dataset.valuationMetric);
     button.classList.toggle('active', button.dataset.valuationMetric === valuationMetric);
@@ -679,7 +741,8 @@
     const selections = {
       ...trendAdapter.selections(),
       valuationMetric, valuationRange:valuationRange.value,
-      valuationPriceOverlay:valuationPriceOverlay.getAttribute('aria-pressed') === 'true',
+      valuationPriceOverlay:mobileStockView ? savedSelections.valuationPriceOverlay : valuationPriceOverlay.getAttribute('aria-pressed') === 'true',
+      mobileValuationPriceOverlay,
       shareholdersRange:document.getElementById('shareholders-range').value,
       financingMetric:document.getElementById('financing-metric').value,
       financingRange:document.getElementById('financing-range').value,
@@ -837,7 +900,9 @@
     renderValuation();
   });
   valuationPriceOverlay.addEventListener('click', () => {
-    valuationPriceOverlay.setAttribute('aria-pressed', valuationPriceOverlay.getAttribute('aria-pressed') !== 'true');
+    const showPrice = valuationPriceOverlay.getAttribute('aria-pressed') !== 'true';
+    valuationPriceOverlay.setAttribute('aria-pressed', String(showPrice));
+    if (mobileStockView) mobileValuationPriceOverlay = showPrice;
     saveSelections();
     renderValuation();
   });
@@ -1272,7 +1337,7 @@
   });
 })();
 </script>
-<!-- MOBILE_BOOTSTRAP --></body>
+</body>
 </html>
 
 

@@ -4,16 +4,21 @@
   const phone = userAgentData?.mobile ?? /\biPhone\b|\bAndroid\b.*\bMobile\b/.test(userAgent);
   if ((!app && !phone) || new URLSearchParams(location.search).get('mobile') === '0') return;
 
-  const style = document.createElement('link');
-  style.rel = 'stylesheet';
-  style.href = '/mobile.css';
-  style.dataset.mobileStyles = '';
-  style.onload = () => {
-    const script = document.createElement('script');
-    script.src = '/mobile.js';
-    script.onerror = () => style.remove();
-    document.head.append(script);
-  };
-  style.onerror = () => style.remove();
-  document.head.append(style);
+  window.investmentMobileLayoutRequested = true;
+  function loadLayout() {
+    const style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = '/mobile.css';
+    style.dataset.mobileStyles = '';
+    style.onload = () => {
+      const script = document.createElement('script');
+      script.src = '/mobile.js';
+      script.onerror = () => style.remove();
+      document.head.append(script);
+    };
+    style.onerror = () => style.remove();
+    document.head.append(style);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadLayout, { once:true });
+  else loadLayout();
 })();

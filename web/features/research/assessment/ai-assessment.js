@@ -25,7 +25,6 @@ window.initAIAssessment = function(state) {
   const settings = el('dialog', undefined, 'ai-dialog'); settings.setAttribute('aria-label','AI 设置');
   document.body.append(dialog, settings);
   for (const node of [dialog, settings]) {
-    node.addEventListener('click', event => { if (event.target === node && event.clientX < node.getBoundingClientRect().left) node.close(); });
     node.addEventListener('close', () => { if (node === settings) clearTimeout(loginTimer); openedBy?.focus(); });
   }
   function showError(error) {

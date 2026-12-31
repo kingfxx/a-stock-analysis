@@ -224,7 +224,7 @@ const path=require('node:path');
   await send('Emulation.setDeviceMetricsOverride',{width:1920,height:1100,deviceScaleFactor:1,mobile:false});
   await evaluate('document.querySelector(".valuation-panel").scrollIntoView({block:"start"})');
   assert.equal(await evaluate('(()=>{const price=document.getElementById("valuation-price-overlay").getBoundingClientRect(),notes=document.getElementById("valuation-notes-toggle").getBoundingClientRect(),panel=document.querySelector(".valuation-panel").getBoundingClientRect();return notes.left>=price.right&&Math.abs(notes.top-price.top)<2&&notes.right<=panel.right})()'),true,'desktop notes toggle sits to the right of price overlay inside its panel');
-  assert.equal(await evaluate('Math.abs(document.querySelector(\'label[for="valuation-frequency"]\').getBoundingClientRect().left-document.getElementById("valuation-frequency").getBoundingClientRect().left)<2'),true,'caption stays aligned with its control');
+  assert.equal(await evaluate('(()=>{const select=document.getElementById("valuation-frequency");return Math.abs(select.closest("label").getBoundingClientRect().left-select.getBoundingClientRect().left)<2})()'),true,'caption stays aligned with its control');
   fs.writeFileSync(desktop.replace(/\.png$/,'-toggle.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
   fs.writeFileSync(notePath,timelineText+'\n## 2026-10-23 外部新增\n\n云同步写入。\n','utf8');

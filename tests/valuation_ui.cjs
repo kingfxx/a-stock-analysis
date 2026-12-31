@@ -7,7 +7,7 @@ const page = fs.readFileSync(path.join(__dirname, '../web/pages/index.html'), 'u
 const decoder = page.slice(page.indexOf('  function expandValuationPayload('), page.indexOf('  const state ='));
 const source = decoder + page.slice(page.indexOf('  const availableValuationMetrics ='), page.indexOf('  // Chip assessment charts.'));
 
-function fixture(range = '3', persistedFrequency = null, persistedBenchmark = null) {
+function fixture(range = '3', persistedFrequency = null, persistedBenchmark = null, mobileStockView = false) {
   const elements = new Map(), plots = [], requests = [], storage = new Map();
   if (persistedBenchmark) storage.set('investment-valuation-benchmark-v1', persistedBenchmark);
   if (persistedFrequency) storage.set('investment-valuation-frequency-v1', persistedFrequency);
@@ -41,7 +41,7 @@ function fixture(range = '3', persistedFrequency = null, persistedBenchmark = nu
     getComputedStyle:()=>({getPropertyValue:()=>''}),
     CustomEvent:class { constructor(type,options) { this.type=type;Object.assign(this,options); } },
     state:{valuation:{views:{'3':{pe:view},'5':{pe:view},'10':{pe:view}},warnings:[]}},
-    savedSelections:{valuationRange:range}, selectedPeriod:'quarter', comparisonRange:{value:'all'},
+    savedSelections:{valuationRange:range}, mobileStockView, selectedPeriod:'quarter', comparisonRange:{value:'all'},
     trendAdapter:{selections:()=>({})}, seriesControls:[], modeOf() {},
     document:{getElementById:element,querySelectorAll:selector =>
       selector === '[data-valuation-metric]' ? metricButtons : []},
@@ -81,6 +81,16 @@ for (const [range, expectedDate] of [['3','2026-09-28'],['5','2026-09-29'],['10'
     assert.equal(weeklyUi.element('valuation-high').textContent, '30.00 倍');
   }
   assert.equal(weeklyUi.requests.length, 0);
+}
+
+// Phone mode enables the price series before the first draw.
+{
+  const desktop = fixture();
+  const mobile = fixture('3', null, null, true);
+  assert.equal(desktop.element('valuation-price-overlay').getAttribute('aria-pressed'), 'false');
+  assert.equal(mobile.element('valuation-price-overlay').getAttribute('aria-pressed'), 'true');
+  mobile.render();
+  assert.ok(mobile.plots.at(-1).traces.some(trace => trace.yaxis === 'y2'));
 }
 
 // Manual changes use the in-memory response, preserve percentile values, and survive a reload.

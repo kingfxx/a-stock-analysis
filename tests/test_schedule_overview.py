@@ -69,8 +69,15 @@ def test_browser_overview_history_progress_edit_pause_and_tabs(live):
             errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)))
             page.goto(base+'/harness')
             page.locator('#collection-overview-tab').click()
+            expect(page.locator('.schedule-columns > span').nth(2)).to_have_text('下次运行/最近运行')
             row=page.locator('[data-schedule-id="indices:a"]')
             expect(row).to_be_visible()
+            last_run=row.locator('[data-schedule-last-run]')
+            expect(last_run).to_have_text('2026-10-06 21:00:00 成功')
+            expect(last_run.locator('time')).to_have_attribute('datetime','2026-10-06T13:00:00+00:00')
+            expect(last_run.locator('.schedule-complete')).to_have_text('成功')
+            expect(row.locator('.schedule-state .schedule-live')).to_have_text('当前运行中')
+            expect(page.locator('[data-schedule-id="indices:b"] [data-schedule-last-run]')).to_have_text('—')
             row.locator('[data-schedule-history]>summary').click()
             expect(row.locator('[data-schedule-run]')).to_have_count(5)
             expect(row.locator('[data-schedule-run="0"]')).to_contain_text('定时运行')
@@ -99,6 +106,10 @@ def test_browser_overview_history_progress_edit_pause_and_tabs(live):
             assert errors==[] and state['storage']==0
             with db.connection() as conn:
                 assert conn.execute('SELECT count(*) FROM collection_operations').fetchone()[0]==32
+            with db.connection(write=True) as conn:
+                conn.execute("UPDATE collection_operations SET status='failed' WHERE operation_id='scheduled:5'")
+            page.click('#collection-overview-refresh')
+            expect(last_run.locator('.schedule-failed')).to_have_text('失败')
         finally:
             browser.close()
 
