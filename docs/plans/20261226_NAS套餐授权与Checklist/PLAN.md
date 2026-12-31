@@ -7,3 +7,5 @@ NAS 启动策略与 HTTP 门禁按开关开放 Checklist 和经营判断的创�
 验证凭据导入、权限、重启加载、刷新、路由门禁和 Checklist 入库。经营判断新增验证包含两阶段模型、来源绑定和各自历史、模型关闭时历史可查、跨站与未授权拒绝。先做隔离测试，再用本地 Docker 验证服务。真实套餐验收需要用户授权并明确生成。
 
 Checklist 财报准备：NAS 同时开启采集和模型后，`nas_access.py` 允许已登录、同源的单股 `/api/analysis/prepare` 请求。`routes/research.py` 提供按钮能力，并委派给现有 `CompanyReportService`。NAS 来源适配器使用公共 `cninfo` 预算和证据，复用既有公告筛选、PDF 校验与缓存。桌面沿用原传输，运行互斥沿用财报服务现有锁。核对按钮能力、门禁、首次准备、刷新、证据与拒绝冷却。
+
+财报准备代理超时修正：生产和演练 Nginx 配置将 `/api/analysis/prepare` 纳入现有长操作规则，Checklist 前端保留 JSON 业务错误并为非 JSON 错误显示 HTTP 状态。使用延时响应核对该操作和普通路径的代理行为。

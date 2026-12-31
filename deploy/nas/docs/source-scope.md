@@ -22,6 +22,6 @@
 | 长江有色、上海有色网 | `ccmn`、`smm`，铝专题旧手动市场参考路径 | 未见项目配置个人账号或 API 密钥 | 各自待确认 |
 | BigQuant | 旧独立 CLI 及已保存的市场数据推算，排除在本次 NAS 范围外 | 旧在线流程使用 AK/SK。仅保留已迁入证据的本地读取能力 | 账户或套餐额度及部署边界未验收 |
 
-手动任务、首次个股建档、分组及定时任务的管理入口见[采集任务注册表](../../stock_analysis/collection/collection_management.py)。[每日任务](../../stock_analysis/collection/daily_process.py)与个股子进程在自己的进程执行，接入 [RequestCollector](../../stock_analysis/collection/collection.py) 的 HTTP 和 SDK 调用沿用本库来源状态。任务登记和频率见[采集管理](../../docs/collection-management.md)。旧 CLI、铝专题独立手动链、[历史财报准备](../../stock_analysis/domains/research/reports/company_report_service.py)仍按各自现有入口执行，开放前需要分别核对。用户 Excel、人工核验图片和已归档公司财报属于本地输入。外部研报工具独立运行，站内仅提供已保存 HTML 的浏览。
+手动任务、首次个股建档、分组及定时任务的管理入口见[采集任务注册表](../../../stock_analysis/collection/collection_management.py)。[每日任务](../../../stock_analysis/collection/daily_process.py)与个股子进程在自己的进程执行，接入 [RequestCollector](../../../stock_analysis/collection/collection.py) 的 HTTP 和 SDK 调用沿用本库来源状态。任务登记和频率见[采集管理](../../../docs/collection-management.md)。旧 CLI、铝专题独立手动链、[历史财报准备](../../../stock_analysis/domains/research/reports/company_report_service.py)仍按各自现有入口执行，开放前需要分别核对。用户 Excel、人工核验图片和已归档公司财报属于本地输入。外部研报工具独立运行，站内仅提供已保存 HTML 的浏览。
 
 断网测试用模拟响应检查本端预算、冷却及证据语义。测试结果仅覆盖应用内行为，表中上游范围的判断仍待各提供方条款或授权后的验证。

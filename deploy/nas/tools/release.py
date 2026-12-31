@@ -15,8 +15,9 @@ NAS = Path(__file__).resolve().parents[1]
 NUMBER = r'(?:0|[1-9][0-9]*)'
 VERSION = re.compile(rf'v{NUMBER}\.{NUMBER}\.{NUMBER}')
 COMPOSE_VERSION = 1
-DOCKERFILE = 'deploy/nas/Dockerfile'
+DOCKERFILE = 'deploy/nas/image/Dockerfile'
 CONTEXT_RULES = DOCKERFILE + '.dockerignore'
+UPGRADE_REVIEW = 'deploy/nas/docs/upgrade-review.txt'
 
 
 def require(condition, message):
@@ -65,8 +66,8 @@ def review_upgrade(before, sha):
                'stock_analysis/infrastructure/storage.py', 'stock_analysis/maintenance/database_restore.py',
                'deploy/nas/tools/nas.py'}
     if changed & startup or any(path.startswith(base) for path in changed):
-        require('stock_analysis/maintenance/nas_upgrade.py' in changed or 'deploy/nas/upgrade-review.txt' in changed,
-                'review startup writes, migration compatibility and external files in deploy/nas/upgrade-review.txt')
+        require('stock_analysis/maintenance/nas_upgrade.py' in changed or UPGRADE_REVIEW in changed,
+                f'review startup writes, migration compatibility and external files in {UPGRADE_REVIEW}')
 
 
 def trusted_version(*, skip_unchanged=False):
@@ -89,7 +90,7 @@ def trusted_version(*, skip_unchanged=False):
 
 def image_changed(before, after):
     """Match the NAS context's allowlist followed by its exclusions."""
-    rules = (NAS / 'Dockerfile.dockerignore').read_text(encoding='utf-8').splitlines()
+    rules = (NAS.parents[1] / CONTEXT_RULES).read_text(encoding='utf-8').splitlines()
     pathspecs = [DOCKERFILE, CONTEXT_RULES]
     for rule in map(str.strip, rules):
         if not rule or rule == '**' or rule.startswith('#'):
@@ -119,7 +120,7 @@ def release_files(version, sha, digest, schema):
     require(type(schema) is int and schema > 0, 'invalid database version')
     ref = f'{IMAGE}@{digest}'
     compose = (NAS / 'test' / 'compose.yaml').read_text(encoding='utf-8')
-    example = (NAS / '.env.example').read_text(encoding='utf-8')
+    example = (NAS / 'test' / '.env.example').read_text(encoding='utf-8')
     require(example.startswith('NAS_IMAGE=investment-local:isolated\n'), 'unexpected example')
     example = 'NAS_IMAGE=' + ref + '\n' + example.split('\n', 1)[1]
     files = {'compose.yaml': compose.encode(), '.env.example': example.encode()}

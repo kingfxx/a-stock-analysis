@@ -5,7 +5,7 @@
 !deploy/nas/tools/migration.py
 !deploy/nas/tools/migration_files.py
 !deploy/nas/tools/migration_evidence.py
-!deploy/nas/requirements-linux.txt
+!deploy/nas/image/requirements-linux.txt
 !stock_analysis/**/*.py
 !stock_analysis/infrastructure/migrations/*.sql
 !stock_analysis/domains/industries/resources/sws_intermediate.pem

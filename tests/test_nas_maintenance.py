@@ -160,15 +160,16 @@ def test_synology_xueqiu_template(tmp_path, mode):
 
     nas = ROOT / 'deploy/nas'
     (tmp_path / 'test').mkdir()
-    for name in ('compose.xueqiu.yaml', 'compose.xueqiu-compat.yaml', 'test/xueqiu-seccomp.json'):
-        shutil.copyfile(nas / name, tmp_path / name)
+    for name in ('compose.xueqiu.yaml', 'compose.xueqiu-compat.yaml'):
+        shutil.copyfile(nas / 'synology' / name, tmp_path / name)
+    shutil.copyfile(nas / 'test/xueqiu-seccomp.json', tmp_path / 'test/xueqiu-seccomp.json')
     root = tmp_path / 'instance'
     (root / 'secrets/xueqiu').mkdir(parents=True)
     (tmp_path / '.env').write_text(f'NAS_ROOT={root.as_posix()}\nNAS_ORIGIN=https://investment.test\n')
-    original = (nas / 'compose.synology.yaml').read_text()
+    original = (nas / 'synology/compose.synology.yaml').read_text()
     (tmp_path / 'compose.yaml').write_text(original)
     docker = Synology(tmp_path)
-    overlay = (nas / 'compose.xueqiu.yaml').read_text()
+    overlay = (nas / 'synology/compose.xueqiu.yaml').read_text()
     policy = tmp_path / 'test/xueqiu-seccomp.json'
     candidate = original.replace('    environment:', '    environment:\n      INVESTMENT_XUEQIU: "1"', 1)
     if mode == 'sandbox':

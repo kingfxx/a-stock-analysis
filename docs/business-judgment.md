@@ -2,7 +2,7 @@
 
 股票页的「经营判断」是独立轻量模块，共用 AI 设置的 ChatGPT 登录、额度授权和所选模型。它不启动完整研报技能，也不要求先生成 Checklist 或准备财报。
 
-NAS 开启模型后，可以使用同一份 ChatGPT 套餐授权手动生成和取消经营判断，并查看独立的结果与历史。行业证据通过模型联网检索取得。桌面端针对中远海控的 Alphaliner 直接补充仍在桌面端执行。 [NAS 授权和模型配置](../deploy/nas/README.md#启用-chatgpt-套餐checklist-和经营判断)
+NAS 开启模型后，可以使用同一份 ChatGPT 套餐授权手动生成和取消经营判断，并查看独立的结果与历史。行业证据通过模型联网检索取得。桌面端针对中远海控的 Alphaliner 直接补充仍在桌面端执行。 [NAS 授权和模型配置](../deploy/nas/docs/DEPLOY.md#启用-chatgpt-套餐checklist-和经营判断)
 
 ## 输出
 

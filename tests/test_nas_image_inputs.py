@@ -24,7 +24,7 @@ def test_image_change_uses_docker_context(tmp_path, monkeypatch):
         ('web/features/market/chart.js', True),
         ('web/asset-map.json', True),
         ('deploy/nas/tools/control_socket.py', True),
-        ('deploy/nas/requirements-linux.txt', True),
+        ('deploy/nas/image/requirements-linux.txt', True),
         (release.DOCKERFILE, True),
         (release.CONTEXT_RULES, True),
     ):

@@ -5,7 +5,7 @@
 | 目录／文件 | 职责 |
 |---|---|
 | `paths.py` | 稳定的项目、数据与前端根路径 |
-| `infrastructure/runtime_settings.py` | 桌面默认模式与 NAS 隔离策略。镜像入口和挂载校验见 [NAS 演练说明](../deploy/nas/README.md)，不改变 AppSettings 的路径字段 |
+| `infrastructure/runtime_settings.py` | 桌面默认模式与 NAS 隔离策略。镜像入口和挂载校验见 [NAS 目录与部署](../deploy/nas/README.md)，不改变 AppSettings 的路径字段 |
 | `runtime.py` | HTTP 服务、唯一调度器、退出与恢复重载生命周期 |
 | `infrastructure/startup_timing.py` | Windows 托盘和 NAS 初始化线程的分段计时，进入服务循环前结束。日志查看方式见 [更新说明](../deploy/nas/UPDATE.md)。 |
 | `infrastructure/startup_state.py` | 实例锁内的单次正常退出凭据与数据库文件身份核对 |

@@ -305,7 +305,16 @@ window.initAIChecklist = function(state) {
     if (command !== undefined && !status.session_token && !status.nas_authorization) status = await api('/api/ai/status');
     const response = await fetch(path, command === undefined ? {cache:'no-store'} : {
       method:'POST', headers:{'Content-Type':'application/json', ...(status.session_token ? {'X-Local-Session':status.session_token} : {})}, body:JSON.stringify(command)});
-    const data = await response.json();
+    let data;
+    try {
+      data = await response.json();
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      if (response.status === 504 && path === '/api/analysis/prepare') {
+        throw new Error('等待财报准备结果超时（HTTP 504）。后台可能仍在处理，请稍后重新打开 Checklist 查看财报状态。');
+      }
+      throw new Error(`服务返回了无法读取的响应（HTTP ${response.status}）。`);
+    }
     if (!response.ok) throw new Error(data.error || '请求未完成');
     return data;
   }

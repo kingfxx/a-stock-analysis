@@ -73,7 +73,7 @@ def test_prune_paginates_and_rechecks_before_deleting(monkeypatch):
 
 def test_review_blocks_edited_migrations_and_undeclared_startup(monkeypatch):
     paths = iter([b'previous.sql', b'', 'stock_analysis/runtime.py', b'',
-                  'stock_analysis/runtime.py\ndeploy/nas/upgrade-review.txt'])
+                  'stock_analysis/runtime.py\n' + release.UPGRADE_REVIEW])
     monkeypatch.setattr(release.subprocess, 'check_output', lambda *a, **kw: next(paths))
     with pytest.raises(ValueError, match='published migrations'):
         release.review_upgrade(SHA, SHA)

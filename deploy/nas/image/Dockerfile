@@ -6,7 +6,7 @@ RUN sed -i s,http://deb.debian.org,https://deb.debian.org,g /etc/apt/sources.lis
     && apt-get -o Acquire::By-Hash=no update && apt-get install -y --no-install-recommends \
     chromium chromium-sandbox fonts-noto-cjk ca-certificates tzdata libgl1 libglib2.0-0 libgomp1 libxrender1 libxext6 \
     && rm -rf /var/lib/apt/lists/*
-COPY deploy/nas/requirements-linux.txt /app/
+COPY deploy/nas/image/requirements-linux.txt /app/
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip install --only-binary=:all: --no-binary=jsonpath -r requirements-linux.txt && python -m pip check
 # This ignored file must not be visible, even to BuildKit's context mount.
