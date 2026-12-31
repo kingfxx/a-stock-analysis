@@ -6,6 +6,10 @@
   const rankingLabels = displayOrder.map(i=>labels[i]);
   const values = item => [...(item?.values || [null,null,null]),item?.median,item?.mean];
   const fmt = (v,i) => v == null ? '—' : i>=3 || !Number.isInteger(v) ? v.toFixed(1) : String(v);
+  const seriesColors=['#66aaf0','#f4b560','#72c9b3'];
+  const lightSeriesColors=new Map([
+    [seriesColors[0],'#235da0'],[seriesColors[1],'#a64025'],[seriesColors[2],'#146d5b'],
+  ]);
   let current, name, hidden, active=false, payload, generation=0;
   const dateLabels={from:'起始日',day:'归属日'};
   const dates={from:null,day:null};
@@ -59,21 +63,29 @@
       }else th.textContent=label;
       header.append(th);
     });
-    function append(section,cells,ticker,metrics) {
+    function append(section,cells,ticker,metrics,position) {
       const tr=section.insertRow();
       if(ticker && ticker===payload.target)tr.className='current';
       cells.forEach((value,column)=>{
         const td=tr.insertCell();
         const score=metrics?.[column-1];
-        if((column===1||column===2) && Number.isFinite(score))td.append(scoreBadge(score,value));
-        else td.textContent=value;
         if(!column && ticker){
           td.title=ticker;
+          const label=document.createElement('span');
+          label.className='heat-stock-name';
+          label.textContent=value;
+          if(position!=null)td.append(position+' ');
+          td.append(label);
           if(id==='board'){
             const code=document.createElement('small');
             code.textContent=ticker;
             td.append(code);
           }
+        }else if((column===1||column===2) && Number.isFinite(score)){
+          td.append(scoreBadge(score,value));
+        }else{
+          td.textContent=value;
+          if(value==='—')td.className='heat-missing';
         }
       });
     }
@@ -87,9 +99,8 @@
         return direction*(left-right);
       });
       rows.forEach(({ticker,label,metrics,rank},index)=>{
-        const position=id==='board'?rank:metrics[column-1]==null?'—':index+1;
-        const stock=id==='watch' && column===0?label:position+' '+label;
-        append(body,[stock,...metrics.map((v,i)=>fmt(v,displayOrder[i]))],ticker,metrics);
+        const position=id==='board'?rank:column===0?null:metrics[column-1]==null?'—':index+1;
+        append(body,[label,...metrics.map((v,i)=>fmt(v,displayOrder[i]))],ticker,metrics,position);
       });
     }else rows.forEach(cells=>append(body,cells));
     if(summary.length){
@@ -165,16 +176,21 @@
   function plot(id,names,get,units) {
     const traces=names.map((name,i)=>({name,x:chartDays.map(d=>d.day),y:chartDays.map(d=>get(d,i)??null),
       type:'scatter',mode:'lines+markers',connectgaps:false,
+      line:{color:seriesColors[i],width:2},marker:{size:5},
       hovertemplate:name+'：%{y:'+(id==='volume'?'.0f':'.1f')+'} '+units[i]+'<extra></extra>'}));
     const hasValues=traces.some(trace=>trace.y.some(Number.isFinite));
     const first=chartDays[0]?.day,last=chartDays.at(-1)?.day;
     const range=first?[Date.parse(first)-43200000,Date.parse(last)+43200000]:undefined;
+    const axisStyle={gridcolor:'#30434d',zerolinecolor:'#405663',tickfont:{color:'#afc2c9'}};
     (globalThis.ResearchTheme?.plot??Plotly.react)('heat-'+id,traces,{
-      hovermode:'x unified',xaxis:{type:'date',hoverformat:'%Y-%m-%d',visible:!!range,range},
-      yaxis:{visible:hasValues},legend:{orientation:'h'},showlegend:hasValues,
+      font:{color:'#edf4f4'},hovermode:'x unified',
+      hoverlabel:{bgcolor:'#23343d',bordercolor:'#49616b',font:{color:'#edf4f4'}},
+      xaxis:{...axisStyle,type:'date',tickformat:'%m-%d',hoverformat:'%Y-%m-%d',visible:!!range,range},
+      yaxis:{...axisStyle,visible:hasValues},
+      legend:{orientation:'h',x:0,y:-0.17,yanchor:'top'},showlegend:hasValues,
       annotations:hasValues?[]:[{text:'所选区间暂无可显示的数据',xref:'paper',yref:'paper',x:0.5,y:0.5,showarrow:false}],
-      margin:{t:16,b:50,l:54,r:24},paper_bgcolor:'transparent',plot_bgcolor:'transparent'
-    },{responsive:true,displayModeBar:false});
+      margin:{t:16,b:62,l:54,r:24},paper_bgcolor:'transparent',plot_bgcolor:'transparent'
+    },{responsive:true,displayModeBar:false},lightSeriesColors);
   }
 
   function renderBase() {

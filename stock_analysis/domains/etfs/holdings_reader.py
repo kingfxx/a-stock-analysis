@@ -1,5 +1,6 @@
-"""One local snapshot for two endpoint PCFs and their reference dates."""
+"""Read local PCFs and their aligned reference dates in one snapshot."""
 from stock_analysis.domains.industries.portfolio_lookup import classification_paths
+from .active_funds import NAMES
 from .holdings import fund_details, rankings, positions
 
 
@@ -35,6 +36,36 @@ def _basket(conn, codes, day, reference, names, navs=None):
     return baskets, {f: q for f, q in shares.items() if q and q > 0}
 
 
+def _window_edge(conn, codes, dates, day, today, names):
+    remaining = set(codes)
+    found = {}
+    for date, ref in dates:
+        if not remaining:
+            break
+        baskets, shares = today if date == day else _basket(conn, remaining, date, ref, names)
+        for code in remaining.intersection(baskets, shares):
+            found[code] = (date, baskets[code], shares[code])
+            remaining.remove(code)
+    return found
+
+
+def _latest_unadjusted_close(conn, key):
+    return conn.execute("""WITH raw AS (
+        SELECT p.close, p.trade_date FROM instruments i
+        JOIN raw_daily_prices p ON p.instrument_id=i.id
+        WHERE i.exchange=?1 AND i.code=?2 AND p.source='tencent' AND p.close>0
+        ORDER BY p.trade_date DESC LIMIT 1
+    ), snapshot AS (
+        SELECT close_price AS close, trade_date FROM market_trade_snapshot
+        WHERE exchange=?1 AND security_code=?2 AND is_latest=1 AND close_price>0
+        ORDER BY trade_date DESC, updated_at DESC, id DESC LIMIT 1
+    )
+    SELECT close, trade_date, 0 AS priority FROM raw
+    UNION ALL
+    SELECT close, trade_date, 1 AS priority FROM snapshot
+    ORDER BY trade_date DESC, priority LIMIT 1""", key).fetchone()
+
+
 def read(db, codes, day=None, pricing='latest', days=1):
     if pricing not in ('latest', 'prior'):
         raise ValueError('无效参考价格口径')
@@ -57,17 +88,33 @@ def read(db, codes, day=None, pricing='latest', days=1):
         navs = {}
         today = _basket(conn, codes, day, ref, names, navs)
         baseline = prior[days - 1] if len(prior) >= days else None
-        previous = (_basket(conn, codes, baseline, prior[days], {})
-                    if len(prior) > days else ({}, {}))
-        paired = set(codes).intersection(*today, *previous)
+        available = set(dates)
+        window = [(day, ref), *((date, previous) for date, previous in zip(prior[:days], prior[1:])
+                                if date in available)]
+        history_names = {}
+        first = _window_edge(conn, codes, reversed(window), day, today, {})
+        last = _window_edge(conn, first, window, day, today, history_names)
+        previous, end, comparison = ({}, {}), ({}, {}), {}
+        for code, (start_date, start_basket, start_shares) in first.items():
+            end_date, end_basket, end_shares = last[code]
+            if start_date == end_date:
+                continue
+            previous[0][code], previous[1][code] = start_basket, start_shares
+            end[0][code], end[1][code] = end_basket, end_shares
+            comparison[code] = dict(start=start_date, end=end_date, name=NAMES.get(code, code))
         cutoff = day if pricing == 'latest' else ref
         price_day = conn.execute("""SELECT max(trade_date) FROM market_trade_snapshot
             WHERE trade_date<=? AND is_latest=1 AND close_price>0""", (cutoff,)).fetchone()[0]
         lag = conn.execute("""SELECT count(*) FROM market_trading_calendar
             WHERE trade_date>? AND trade_date<=?""", (price_day, day)).fetchone()[0] if price_day else None
         paths = classification_paths(conn, day)
+        quote_names = names.copy()
+        change_keys = {key for _, lines in end[0].values() for key, quantity in lines if quantity}
+        for key in change_keys:
+            if key in history_names:
+                quote_names.setdefault(key, history_names[key])
         quotes = {key: [None, None, paths[key[1]][1] if key[1] in paths else None, name]
-                  for key, name in names.items()}
+                  for key, name in quote_names.items()}
         for row in conn.execute("""SELECT exchange,security_code,trade_date,close_price,change_rate
                 FROM market_trade_snapshot WHERE trade_date IN (?,?) AND is_latest=1""", (price_day, day)):
             key = row['exchange'], row['security_code']
@@ -76,7 +123,12 @@ def read(db, codes, day=None, pricing='latest', days=1):
                     quotes[key][0] = row['close_price']
                 if row['trade_date'] == day:
                     quotes[key][1] = row['change_rate']
-        rows = rankings(today, previous, quotes)
+        change_quotes = {}
+        for key in change_keys:
+            quote = _latest_unadjusted_close(conn, key)
+            if quote is not None:
+                change_quotes[key] = (quote['close'], quote['trade_date'])
+        rows = rankings(today, previous, quotes, end=end, change_quotes=change_quotes)
         for stock in rows:
             stock['industry_path'] = paths.get(stock['code'], ())
         funds = fund_details(today, navs, names)
@@ -86,8 +138,8 @@ def read(db, codes, day=None, pricing='latest', days=1):
                 if path:
                     stock.update(industry=path[1], industry_path=path)
         return dict(dates=dates, day=day, days=days, baseline=baseline, reference=ref, count=len(codes), pcf=len(today[0]),
-                    shares=len(today[1]), paired=len(paired), securities=len(names),
-                    priced=sum(bool(q[0]) for q in quotes.values()),
+                    shares=len(today[1]), paired=len(comparison), comparison=comparison, securities=len(names),
+                    priced=sum(bool(quotes[key][0]) for key in names),
                     price_day=price_day, lag=lag, funds=funds, rows=rows)
 
 

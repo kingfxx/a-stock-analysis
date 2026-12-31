@@ -32,25 +32,36 @@ def positions(baskets, shares):
     return result, unknown
 
 
-def rankings(today, previous, quotes):
+def rankings(today, previous, quotes, *, end=None, change_quotes=None):
     current, uncertain = positions(*today)
+    end = today if end is None else end
+    later, later_uncertain = (current, uncertain) if end is today else positions(*end)
     old, old_uncertain = positions(*previous)
+    change_quotes = change_quotes or {}
     rows = []
-    for key, amounts in current.items():
-        total = sum(amounts.values())
+    for key in current.keys() | later.keys():
+        amounts = current.get(key, {})
+        total = sum(amounts.values()) if amounts else None
+        after = later.get(key, {})
         prior = old.get(key, {})
-        changes = {f: q - prior[f] for f, q in amounts.items() if f in prior}
+        changes = {f: q - prior[f] for f, q in after.items() if f in prior}
+        if not amounts and not changes:
+            continue
         before = sum(prior[f] for f in changes)
         price, change, industry, name = quotes[key]
         delta = flow = None
         if changes:
             delta = sum(changes.values())
-            flow = sum(prior[f] * (today[1][f] - previous[1][f]) / previous[1][f]
+            flow = sum(prior[f] * (end[1][f] - previous[1][f]) / previous[1][f]
                        for f in changes)
-        transitions = {f: '清单转正' for f in old_uncertain.get(key, ()) if f in amounts}
-        transitions.update({f: '清单转零' for f in uncertain.get(key, ()) if f in prior})
+        change_price, change_price_day = change_quotes.get(key, (None, None)) if changes else (None, None)
+        transitions = {f: '清单转正' for f in old_uncertain.get(key, ()) if f in after}
+        transitions.update({f: '清单转零' for f in later_uncertain.get(key, ()) if f in prior})
         rows.append(dict(code=key[1], name=name, industry=industry, change=change,
-                         price=price, quantity=float(total), value=float(total)*price if price else None,
+                         price=price, quantity=float(total) if total is not None else None,
+                         value=float(total)*price if total is not None and price else None,
+                         change_value=float(delta)*change_price if change_price is not None else None,
+                         change_price=change_price, change_price_day=change_price_day,
                          changes={f: float(d) for f, d in changes.items()}, transitions=transitions,
                          partial=key in uncertain, delta=float(delta) if delta is not None else None,
                          rate=float(delta/before*100) if delta is not None and before else None,

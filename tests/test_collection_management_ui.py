@@ -974,9 +974,13 @@ def test_heat_calendar_sorting_and_chart_scope(live):
             expect(page.locator("#heat-values .heat-badge").first).to_have_attribute("data-tone", "extreme-low")
             expect(page.locator("#heat-volume .plot-container")).to_be_visible()
             for chart in ("volume", "scores", "base"):
-                assert page.locator(f"#heat-{chart}").evaluate("(node) => node.data[0].x") == [
+                graph = page.locator(f"#heat-{chart}")
+                assert graph.evaluate("(node) => node.data[0].x") == [
                     "2026-12-28", "2026-12-29", "2026-12-30"]
-                assert page.locator(f"#heat-{chart}").evaluate("(node) => node.data[0].y[1]") is None
+                assert graph.evaluate("(node) => node.data[0].y[1]") is None
+                assert graph.evaluate("""node => [node._fullLayout.font.color,
+                    node._fullLayout.yaxis.gridcolor, node._fullLayout.xaxis.hoverformat]""") == [
+                    "#edf4f4", "#30434d", "%Y-%m-%d"]
             page.locator("#heat-metric").select_option(index=1)
             assert page.locator("#heat-base").evaluate("(node) => node.data[0].y[0]") == 40
             assert page.locator("#heat-scores").evaluate("(node) => node.data[0].y[0]") == 0
@@ -998,8 +1002,23 @@ def test_heat_calendar_sorting_and_chart_scope(live):
             dark = page.locator("#heat-values .heat-badge").first.evaluate("(node) => getComputedStyle(node).color")
             toggle.click()
             expect(page.locator("html")).to_have_attribute("data-research-theme", "light")
+            page.wait_for_function("""() => ['volume', 'scores', 'base'].every(id => {
+                const chart = document.getElementById('heat-' + id);
+                return chart._fullLayout.font.color === '#152c37'
+                    && chart._fullLayout.yaxis.gridcolor === '#d4e0e6'
+                    && chart.data[0].line.color === '#235da0';
+            })""")
             assert page.locator("#heat-values .heat-badge").first.evaluate("(node) => getComputedStyle(node).color") != dark
             expect(page.locator("#heat-watch th[aria-sort=ascending]")).to_have_text("发帖量↑")
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_function("""() => ['volume', 'scores', 'base'].every(id => {
+                const chart = document.getElementById('heat-' + id);
+                const bounds = chart.getBoundingClientRect();
+                const legend = chart.querySelector('.legend').getBoundingClientRect();
+                return legend.height > 0 && legend.bottom <= bounds.bottom + 1 && legend.right <= bounds.right + 1;
+            })""")
+            page.set_viewport_size({"width": 1440, "height": 950})
 
             page.locator("#heat-day").click()
             expect(page.get_by_role("dialog", name="选择归属日")).to_be_visible()
