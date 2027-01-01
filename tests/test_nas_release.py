@@ -82,6 +82,23 @@ def test_review_blocks_edited_migrations_and_undeclared_startup(monkeypatch):
     release.review_upgrade(SHA, SHA)
 
 
+def test_upgrade_review_retriggers_image_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(release, 'NAS', tmp_path / 'deploy' / 'nas')
+    rules = tmp_path / release.CONTEXT_RULES
+    rules.parent.mkdir(parents=True)
+    rules.write_text('**\n!stock_analysis/**/*.py\n')
+
+    def diff(command):
+        assert command[:6] == ['git', 'diff', '--quiet', 'before', SHA, '--']
+        assert release.UPGRADE_REVIEW in command[6:]
+        assert ':(top,glob)stock_analysis/**/*.py' in command[6:]
+        assert not any('docs/xueqiu-heat.md' in item for item in command)
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(release.subprocess, 'run', diff)
+    assert release.image_changed('before', SHA)
+
+
 def test_channel_promotion_checks_exact_digest(monkeypatch):
     monkeypatch.setattr(ghcr, 'current_main', lambda _: True)
     monkeypatch.setattr(ghcr, 'check_public', lambda _: None)

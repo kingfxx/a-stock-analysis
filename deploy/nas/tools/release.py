@@ -89,9 +89,9 @@ def trusted_version(*, skip_unchanged=False):
 
 
 def image_changed(before, after):
-    """Match the NAS context's allowlist followed by its exclusions."""
+    """Build on NAS context changes or a newly recorded upgrade review."""
     rules = (NAS.parents[1] / CONTEXT_RULES).read_text(encoding='utf-8').splitlines()
-    pathspecs = [DOCKERFILE, CONTEXT_RULES]
+    pathspecs = [DOCKERFILE, CONTEXT_RULES, UPGRADE_REVIEW]
     for rule in map(str.strip, rules):
         if not rule or rule == '**' or rule.startswith('#'):
             continue
