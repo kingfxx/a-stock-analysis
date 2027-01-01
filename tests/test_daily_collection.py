@@ -176,3 +176,41 @@ def test_run_day_weekly_slot_and_holiday_skip(db, monkeypatch):
     finish_batch(db,batch,'complete',result=dict(rows=10,count=10))
     with db.connection() as c:
         assert daily_worker.work(c,'daily_snapshot',scope,now)==('2026-12-24',[])
+def test_process_wait_callback_runs_before_collector_exits(db,monkeypatch):
+    from contextlib import nullcontext
+    from io import BytesIO
+    from subprocess import TimeoutExpired
+
+    with db.connection(write=True) as conn:
+        ref=daily_process.reserve(conn,"trading_calendar",dict(mode="incremental"))
+
+    class Process:
+        pid=1
+        stdin=BytesIO()
+        status=None
+
+        def wait(self, timeout=None):
+            assert timeout==5
+            if not ticks:
+                raise TimeoutExpired("collection",timeout)
+            with db.connection(write=True) as conn:
+                conn.execute("UPDATE collection_operations SET status='complete' WHERE operation_id=?",(ref,))
+            self.status=0
+            return self.status
+
+        def poll(self):
+            return self.status
+
+    child=Process()
+    ticks=[]
+    monkeypatch.setattr(daily_process,"child_lifetime",lambda:nullcontext(lambda pid:None))
+    monkeypatch.setattr(daily_process.subprocess,"Popen",lambda *args,**kwargs:nullcontext(child))
+
+    def on_wait():
+        assert child.poll() is None
+        with db.connection() as conn:
+            assert conn.execute("SELECT status FROM collection_operations WHERE operation_id=?",(ref,)).fetchone()[0]=="running"
+        ticks.append(True)
+
+    daily_process.run(db,ref,on_wait=on_wait)
+    assert ticks==[True]

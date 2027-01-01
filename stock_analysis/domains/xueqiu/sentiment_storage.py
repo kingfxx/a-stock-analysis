@@ -95,33 +95,41 @@ def _expired(conn, now):
          WHERE q.expires_us<=? AND r.status<>'running' ORDER BY q.expires_us LIMIT 500""", (now,)).fetchall()
 
 
+# The queue and complete stock window are committed in the same publication transaction.
 _ELIGIBLE = f"""FROM xueqiu_sentiment_inputs q
     JOIN xueqiu_post_sentiment r USING({KEY})
     JOIN collection_operations o ON o.operation_id=q.operation_id
     WHERE r.status='queued' AND q.ready_us<=? AND q.expires_us>? AND q.attempt_count<3
-    AND o.status IN ('complete','failed') AND NOT o.cancel_requested"""
+    AND o.status IN ('running','complete','failed') AND NOT o.cancel_requested
+    AND json_extract(o.scope_json,'$.sentiment_budget')>?"""
+
+
+def _budget_floor():
+    return (boundary(closed_day(datetime.now(ZONE))) + DAY) * 1000
+
+
+def _submitted(conn, floor):
+    return conn.execute("SELECT coalesce(sum(item_count),0) FROM xueqiu_sentiment_batches WHERE started_us>=?",
+                        (floor,)).fetchone()[0]
 
 
 def ready(db):
     now = clock()
     with db.connection() as conn:
         return (not conn.execute("SELECT 1 FROM xueqiu_sentiment_batches WHERE pause_until_us>? LIMIT 1", (now,)).fetchone()
-                and conn.execute("SELECT 1 " + _ELIGIBLE + " LIMIT 1", (now, now)).fetchone() is not None)
+                and conn.execute("SELECT 1 " + _ELIGIBLE + " LIMIT 1",
+                                 (now,now,_submitted(conn,_budget_floor()))).fetchone() is not None)
 
 
 def claim(db, now=None, floor=None):
     now = clock() if now is None else now
-    if floor is None:
-        current = datetime.now(ZONE)
-        floor = (boundary(closed_day(current)) + DAY) * 1000
+    floor = _budget_floor() if floor is None else floor
     with db.connection(write=True) as conn:
         if conn.execute("""SELECT 1 FROM xueqiu_sentiment_batches
                             WHERE status='running' OR pause_until_us>? LIMIT 1""", (now,)).fetchone():
             return None
-        used = conn.execute("SELECT coalesce(sum(item_count),0) FROM xueqiu_sentiment_batches WHERE started_us>=?",
-                            (floor,)).fetchone()[0]
+        used = _submitted(conn,floor)
         first = conn.execute("SELECT q.operation_id,q.version_id,o.scope_json " + _ELIGIBLE +
-                             " AND json_extract(o.scope_json,'$.sentiment_budget')>? "
                              " ORDER BY q.ready_us,q.ticker_id,q.post_id LIMIT 1", (now, now, used)).fetchone()
         if not first:
             return None
@@ -133,7 +141,7 @@ def claim(db, now=None, floor=None):
             return None
         candidates = conn.execute("SELECT q.*,r.flags " + _ELIGIBLE +
             " AND q.operation_id=? AND q.version_id=? ORDER BY q.ready_us,q.ticker_id,q.post_id LIMIT ?",
-            (now, now, operation, version, limit)).fetchall()
+            (now, now, used, operation, version, limit)).fetchall()
         rows, size = [], 0
         for row in candidates:
             size += len(row["body"].encode()) + len((row["quoted_text"] or "").encode())

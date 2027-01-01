@@ -22,7 +22,7 @@ ZONE = market_congestion.ZONE
 from stock_analysis.domains.xueqiu import operations as heat
 
 TASKS = {
-    'xueqiu_heat': dict(name='雪球热度',group='个股',providers=['xueqiu'],modes=['incremental','review','check']),
+    'xueqiu_heat': dict(name='雪球热度',group='个股',providers=['xueqiu'],modes=['incremental','sentiment_backfill','review','check']),
     history_collection.TASK_KEY: dict(name='清仓股票未复权日线补采', group='持仓分析', providers=['tencent'],
         modes=['incremental'], manual_only=True, no_file=True, fixed_pacing=True),
     **{key:dict(spec,modes=['incremental','review'] + ([] if key=='trading_calendar' else ['run_day'])) for key,spec in daily_process.TASKS.items()},
@@ -311,12 +311,12 @@ class CollectionManagement:
             if key == 'stocks':
                 self.stocks.run(ref)
             elif key=='xueqiu_heat':
-                daily_process.run(self.db,ref,worker='stock_analysis.domains.xueqiu.worker')
-                if self.sentiment_tick:
-                    try:
-                        self.sentiment_tick()
-                    except (ValueError, OSError, sqlite3.DatabaseError) as exc:
-                        print(f'雪球逐帖分类启动失败（{type(exc).__name__}）',flush=True)
+                if self.sentiment_tick and params.get('sentiment'):
+                    daily_process.run(self.db,ref,worker='stock_analysis.domains.xueqiu.worker',
+                                      on_wait=self._wake_xueqiu_sentiment)
+                    self._wake_xueqiu_sentiment()
+                else:
+                    daily_process.run(self.db,ref,worker='stock_analysis.domains.xueqiu.worker')
             elif key in daily_process.TASKS:
                 daily_process.run(self.db,ref)
             elif key == etf_collection.TASK_KEY:
@@ -341,6 +341,13 @@ class CollectionManagement:
                 conn.execute("UPDATE collection_batches SET status='failed',finished_at=?,error=? WHERE operation_id=? AND status='running'",
                              (utc_now(), str(exc), ref))
             raise
+
+    def _wake_xueqiu_sentiment(self):
+        try:
+            self.sentiment_tick()
+        except Exception as exc:
+            # A failed AI wakeup must never terminate a running collection subprocess.
+            print(f'雪球逐帖分类启动失败（{type(exc).__name__}）',flush=True)
 
     def run_schedule_once(self, key, identity):
         task(key)

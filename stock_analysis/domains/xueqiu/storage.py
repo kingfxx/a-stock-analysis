@@ -52,17 +52,28 @@ def publish(conn, ticker, day, batch, followed, records, oldest, newest, version
         for p, sid in records:
             if not start <= p.created < start + DAY:
                 continue
-            last = conn.execute("""SELECT revision,created_ms,author,key_id,kind,original_id
+            last = conn.execute("""SELECT revision,created_ms,author,key_id,kind,original_id,
+                author_user_id,coalesce(link_source_id,source_id) AS author_source
                 FROM xueqiu_posts WHERE ticker_id=? AND post_id=? ORDER BY revision DESC LIMIT 1""",
                 (code, p.id)).fetchone()
             fact = (p.created, p.author, key_id, KINDS[p.kind], p.original)
+            previous_fact = tuple(last)[1:6] if last else None
             totals["returned"] += 1
-            observe(totals, tuple(last)[1:] if last else None, fact)
+            observe(totals, previous_fact, fact)
             revision = last[0] if last else 0
-            if not last or tuple(last)[1:] != fact:
+            if previous_fact != fact:
                 revision += 1
-                conn.execute("INSERT INTO xueqiu_posts VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                             (code, p.id, revision, *fact, sid, batch, updated))
+                uid, link_source = p.author_user_id, None
+                if uid is None and last and last["author_user_id"] is not None:
+                    uid, link_source = last["author_user_id"], last["author_source"]
+                conn.execute("""INSERT INTO xueqiu_posts
+                    (ticker_id,post_id,revision,created_ms,author,key_id,kind,original_id,source_id,batch_id,
+                     updated_us,author_user_id,link_source_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (code, p.id, revision, *fact, sid, batch, updated, uid, link_source))
+            elif last["author_user_id"] is None and p.author_user_id is not None:
+                conn.execute("""UPDATE xueqiu_posts SET author_user_id=?,link_source_id=?
+                    WHERE (ticker_id,post_id,revision)=(?,?,?)""",
+                    (p.author_user_id, sid, code, p.id, revision))
             if sentiment and p.id in sentiment[2]:
                 captured.append((p.id, revision, sid, sentiment[2][p.id]))
         if captured:

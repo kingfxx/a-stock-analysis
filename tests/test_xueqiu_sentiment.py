@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
-from threading import RLock
+from threading import Event, RLock
 import pytest
 
 from stock_analysis.collection.collection import RequestCollector, archive_source, begin_batch, finish_batch, parsed_source
@@ -19,6 +19,10 @@ from stock_analysis.maintenance.maintenance import table_time
 def setup_window(path):
     db = Database(path)
     db.initialize()
+    return collect_window(db)
+
+
+def collect_window(db):
     now = datetime(2026, 12, 31, 8, tzinfo=ZONE)
     day = closed_day(now)
     start = boundary(day)
@@ -87,6 +91,7 @@ def test_complete_classification_removes_input(tmp_path):
     assert report["coverage_complete"] and report["analyzed"] == 1
     assert report["stances"] == {"看多":1}
     assert report["rows"][0]["reason"] == "表达继续持有"
+    assert report["rows"][0]["post_url"] == "https://www.xueqiu.com/12/3"
     assert not storage.ready(db)
     days = heat_report(db,"601919")["days"]
     assert len(days) == 1 and days[0]["sentiment"] == [
@@ -96,6 +101,27 @@ def test_complete_classification_removes_input(tmp_path):
         assert conn.execute("SELECT input_tokens, output_tokens FROM xueqiu_sentiment_batches").fetchone()[:] == (80,20)
         assert table_time(conn,"xueqiu_post_sentiment",{"updated_us"})[0]
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_sentiment_filters_apply_before_pagination(tmp_path):
+    db, day = setup_window(tmp_path/"filters.sqlite3")
+    assert SentimentService(db,Provider())._classify(*storage.claim(db,floor=0))
+    with db.connection(write=True) as conn:
+        conn.execute("""WITH RECURSIVE ids(id) AS (VALUES(100) UNION ALL SELECT id+1 FROM ids WHERE id<152)
+            INSERT INTO xueqiu_posts
+            (ticker_id,post_id,revision,created_ms,author,key_id,kind,source_id,batch_id,updated_us)
+            SELECT ticker_id,id,revision,created_ms+1,author,key_id,kind,source_id,batch_id,updated_us
+            FROM xueqiu_posts CROSS JOIN ids WHERE post_id=3""")
+    initial = sentiment_read.report(db,"601919",day)
+    assert initial["next_offset"] == 50 and all(row["post_id"] != "3" for row in initial["rows"])
+    filtered = sentiment_read.report(db,"601919",day,content_type="观点",stance="看多")
+    assert filtered["matched"] == 1 and filtered["next_offset"] is None
+    assert [row["post_id"] for row in filtered["rows"]] == ["3"]
+    assert (filtered["total"], filtered["stances"]) == (initial["total"], initial["stances"])
+    empty = sentiment_read.report(db,"601919",day,content_type="观点",stance="看空")
+    assert empty["matched"] == 0 and empty["rows"] == []
+    with pytest.raises(ValueError):
+        sentiment_read.report(db,"601919",day,content_type="invalid")
 
 
 def test_invalid_output_retains_body_until_expiry(tmp_path):
@@ -127,12 +153,35 @@ def _run_progress(db):
 @pytest.mark.parametrize("body,expected", [("正文",64),("股"*2200,19)])
 def test_batch_size_upgrade_preserves_results_and_honors_limits(tmp_path, monkeypatch, body, expected):
     from stock_analysis.infrastructure import storage as database_storage
+    link_sql = list(database_storage._migration_files())[-1][3]
+    db = Database(tmp_path/"upgrade.sqlite3")
     with monkeypatch.context() as legacy:
-        legacy.setattr(database_storage,"MIGRATIONS",database_storage.MIGRATIONS[:-1])
-        db, day = setup_window(tmp_path/"upgrade.sqlite3")
+        legacy.setattr(database_storage,"MIGRATIONS",database_storage.MIGRATIONS[:-2])
+        db.initialize()
+        # Let the current collector populate the legacy batch schema without retaining the new link columns.
+        with db.connection(write=True) as conn:
+            for statement in link_sql.strip().rstrip(";").split(";"):
+                conn.execute(statement)
+        _, day = collect_window(db)
         assert SentimentService(db,Provider())._classify(*storage.claim(db,floor=0))
-    assert db.initialize()["schema_version"] == 71
-    assert sentiment_read.report(db,"601919",day)["analyzed"] == 1
+        with db.connection(write=True) as conn:
+            conn.execute("ALTER TABLE xueqiu_posts DROP COLUMN link_source_id")
+            conn.execute("ALTER TABLE xueqiu_posts DROP COLUMN author_user_id")
+    assert db.initialize()["schema_version"] == 72
+    report = sentiment_read.report(db,"601919",day)
+    assert report["analyzed"] == 1 and report["rows"][0]["post_url"] is None
+    start = boundary(date.fromisoformat(day))
+    batch = begin_batch(db,"test","xueqiu.discussion","xueqiu")
+    sid = archive_source(db,batch,"xueqiu","discussion",{},1)
+    parsed, _ = discussion(dict(page=1,maxPage=1,list=[
+        dict(id=3,created_at=start+1000,user={"id":12},retweet_status=None)]), "SH601919", 1, b"x"*32)
+    with db.connection(write=True) as conn:
+        publish(conn,"SH601919",date.fromisoformat(day),batch,True,[(parsed[0],sid)],start-1,start+1000,
+                sha256(b"x"*32).hexdigest()[:16])
+        row = conn.execute("SELECT revision,source_id,link_source_id FROM xueqiu_posts WHERE post_id=3").fetchall()
+        assert len(row) == 1 and row[0][0] == 1 and row[0][1] != sid and row[0][2] == sid
+    report = sentiment_read.report(db,"601919",day)
+    assert report["analyzed"] == 1 and report["rows"][0]["post_url"] == "https://www.xueqiu.com/12/3"
 
     validated = operations.validate(dict(sentiment=True,sentiment_batch_size=64,sentiment_budget=72))
     with pytest.raises(ValueError):
@@ -144,7 +193,9 @@ def test_batch_size_upgrade_preserves_results_and_honors_limits(tmp_path, monkey
         ref = reserve(conn,"xueqiu_heat",dict(validated,day=day,targets=["SH601919"],sentiment_version=version))
         captured = []
         for post_id in range(100,180):
-            conn.execute("""INSERT INTO xueqiu_posts SELECT ticker_id,?,revision,created_ms,author,
+            conn.execute("""INSERT INTO xueqiu_posts
+                (ticker_id,post_id,revision,created_ms,author,key_id,kind,original_id,source_id,batch_id,updated_us)
+                SELECT ticker_id,?,revision,created_ms,author,
                 key_id,kind,original_id,source_id,batch_id,updated_us FROM xueqiu_posts
                 WHERE ticker_id=? AND post_id=? AND revision=?""", (post_id,ticker,original,revision))
             captured.append((post_id,revision,sid,sentiment_parser.sentiment_input({"text":body}, "SH601919")))
@@ -213,3 +264,139 @@ def test_incremental_recaptures_only_missing_recent_inputs(tmp_path):
         followup = reserve(conn,"xueqiu_heat",scope)
     assert pipeline.collect(db,followup,scope,source,now=lambda:now) == []
     assert source.calls == 1
+
+
+def test_verified_stock_can_classify_while_next_stock_collects(tmp_path,monkeypatch):
+    from stock_analysis.collection import daily_process
+    from stock_analysis.collection.collection_management import CollectionManagement
+
+    db=Database(tmp_path/"overlap.sqlite3")
+    db.initialize()
+    now=datetime(2026,12,31,8,tzinfo=ZONE)
+    day=closed_day(now)
+    start=boundary(day)
+    first, second = ("SH601919","SH600000")
+    with db.connection(write=True) as conn:
+        conn.execute("INSERT INTO ai_analysis_preferences(id,model,updated_at) VALUES(1,'luna','2026-12-31')")
+        scope=dict(mode="window",sentiment=True,sentiment_budget=500,targets=[first,second],
+                   day=day.isoformat(),sentiment_version=storage.model_version(conn))
+        ref=reserve(conn,"xueqiu_heat",scope)
+    provider_started, allow_reply = Event(), Event()
+
+    class ConcurrentProvider(Provider):
+        def infer(self,key,model,prompt,payload,stopped,**kwargs):
+            provider_started.set()
+            assert allow_reply.wait(5)
+            return super().infer(key,model,prompt,payload,stopped,**kwargs)
+
+    service=SentimentService(db,ConcurrentProvider())
+
+    class Source:
+        secret=b"x"*32
+        http=RequestCollector(db)
+        on_wait=None
+
+        def page(self,batch,ticker,number):
+            assert number==1
+            if ticker==first:
+                assert not storage.ready(db)
+                posts=[Post(3,start+1000,None,"independent",None),Post(2,start-1,None,"independent",None)]
+            else:
+                self.on_wait()
+                assert provider_started.wait(5)
+                with db.connection() as conn:
+                    assert conn.execute("SELECT status FROM collection_operations WHERE operation_id=?",(ref,)).fetchone()[0]=="running"
+                    assert conn.execute("SELECT ticker,complete FROM xueqiu_coverage").fetchone()[:] == (first,1)
+                    assert conn.execute("SELECT status FROM xueqiu_post_sentiment").fetchone()[0]=="running"
+                posts=[Post(4,start+1000,None,"independent",None)]
+            sid=archive_source(db,batch,"xueqiu","xueqiu.Fetch",{},1)
+            parsed_source(db,sid)
+            self.sentiment_inputs={p.id:sentiment_parser.sentiment_input({"text":"继续持有"},ticker) for p in posts}
+            return (posts,1),sid
+
+    def run_collection(database, operation, *, worker, on_wait):
+        assert database is db and operation==ref
+        source=Source()
+        source.on_wait=on_wait
+        gaps=pipeline.collect(db,ref,scope,source,now=lambda:now)
+        assert len(gaps)==1 and second in gaps[0]
+        with db.connection(write=True) as conn:
+            conn.execute("UPDATE collection_operations SET status='complete' WHERE operation_id=?",(ref,))
+
+    monkeypatch.setattr(daily_process,"run",run_collection)
+    try:
+        CollectionManagement(db,None,sentiment_tick=service.tick).execute("xueqiu_heat",scope,ref)
+    finally:
+        allow_reply.set()
+        if service.worker:
+            service.stopping.set()
+            service.worker.join(5)
+    assert not service.active()
+    with db.connection() as conn:
+        assert conn.execute("SELECT post_id,status FROM xueqiu_post_sentiment").fetchone()[:] == (3,"classified")
+        assert conn.execute("SELECT count(*) FROM xueqiu_post_sentiment").fetchone()[0]==1
+
+
+def test_cancelled_collection_does_not_claim_more_verified_inputs(tmp_path):
+    db,_=setup_window(tmp_path/"cancel.sqlite3")
+    with db.connection(write=True) as conn:
+        conn.execute("UPDATE collection_operations SET status='running',cancel_requested=1")
+    assert not storage.ready(db)
+    assert storage.claim(db,floor=0) is None
+
+
+def test_history_backfill_reuses_results_and_reports_source_limit(tmp_path):
+    from stock_analysis.collection.collection_management import CollectionManagement
+
+    db, day_str = setup_window(tmp_path/"backfill.sqlite3")
+    assert SentimentService(db,Provider())._classify(*storage.claim(db,floor=0))
+    db.ensure_instrument("601919")
+    day=date.fromisoformat(day_str)
+    now=datetime(2026,12,31,8,tzinfo=ZONE)
+    code="SH601919"
+    previous=day-timedelta(days=1)
+    oldest=day-timedelta(days=3)
+    with pytest.raises(ValueError):
+        operations.validate(dict(mode=operations.SENTIMENT_BACKFILL),scheduled=True)
+    with db.connection(write=True) as conn:
+        default=operations.reserve(conn,operations.validate(dict(mode=operations.SENTIMENT_BACKFILL,codes=[code])),now)
+        resolved=json.loads(conn.execute("SELECT scope_json FROM collection_operations WHERE operation_id=?",(default,)).fetchone()[0])
+        assert resolved["start"]==(day-timedelta(days=13)).isoformat()
+        conn.execute("UPDATE collection_operations SET status='complete' WHERE operation_id=?",(default,))
+        opts=operations.validate(dict(mode=operations.SENTIMENT_BACKFILL,codes=[code],start=oldest.isoformat(),end=day_str))
+        ref=operations.reserve(conn,opts,now)
+        scope=json.loads(conn.execute("SELECT scope_json FROM collection_operations WHERE operation_id=?",(ref,)).fetchone()[0])
+
+    class Source:
+        http=RequestCollector(db)
+        secret=b"x"*32
+        calls=0
+
+        def page(self,batch,ticker,number):
+            self.calls+=1
+            assert (ticker,number)==(code,1)
+            sid=archive_source(db,batch,"xueqiu","xueqiu.Fetch",{},1)
+            parsed_source(db,sid)
+            posts=[Post(24,boundary(previous)+1,None,"independent",None),
+                   Post(23,boundary(previous)-1,None,"independent",None)]
+            self.sentiment_inputs={p.id:sentiment_parser.sentiment_input({"text":"继续持有"},code) for p in posts}
+            return (posts,1),sid
+
+    source=Source()
+    assert "达到可见页上限" in pipeline.collect(db,ref,scope,source,now=lambda:now)[0]
+    assert source.calls==1
+    detail=CollectionManagement(db,None).detail("xueqiu_heat",ref)["sentiment"]
+    assert detail["counts"]=={"queued":1}
+    job=detail["backfill"]["stocks"][0]
+    assert job["reused"]==[day_str] and job["verified"]==[previous.isoformat()] and job["unverified"]==2
+    assert job["unverified_ranges"]==[(oldest.isoformat(),(oldest+timedelta(days=1)).isoformat())]
+    with db.connection(write=True) as conn:
+        assert conn.execute("SELECT post_id FROM xueqiu_sentiment_inputs").fetchone()[0]==24
+        assert conn.execute("SELECT count(*) FROM xueqiu_sentiment_batches").fetchone()[0]==1
+        conn.execute("UPDATE collection_operations SET status='complete' WHERE operation_id=?",(ref,))
+        repeat=operations.reserve(conn,dict(opts,start=previous.isoformat()),now)
+        repeat_scope=json.loads(conn.execute("SELECT scope_json FROM collection_operations WHERE operation_id=?",(repeat,)).fetchone()[0])
+    assert pipeline.collect(db,repeat,repeat_scope,source,now=lambda:now)==[]
+    assert source.calls==1
+    with db.connection() as conn:
+        assert conn.execute("SELECT status FROM collection_batches WHERE operation_id=?",(repeat,)).fetchone()[0]=="reused"

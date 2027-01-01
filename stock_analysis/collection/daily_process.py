@@ -31,7 +31,7 @@ def reserve(conn,key,params):
     return ref
 
 
-def run(db,ref, *, worker='stock_analysis.collection.daily_worker'):
+def run(db,ref, *, worker='stock_analysis.collection.daily_worker', on_wait=None):
     payload = json.dumps(dict(ref=ref,path=str(db.path.resolve()),journal_mode=db.journal_mode,
                               busy_timeout_ms=db.busy_timeout_ms)).encode('ascii')+b'\n'
     with child_lifetime() as attach:
@@ -44,7 +44,15 @@ def run(db,ref, *, worker='stock_analysis.collection.daily_worker'):
                     print(f'日频采集子进程启动 {ref} PID {child.pid}',flush=True)
                 child.stdin.write(payload)
                 child.stdin.flush()
-                status = child.wait()
+                if on_wait is None:
+                    status = child.wait()
+                else:
+                    while True:
+                        try:
+                            status = child.wait(timeout=5)
+                            break
+                        except subprocess.TimeoutExpired:
+                            on_wait()
             finally:
                 if child.poll() is None:
                     child.kill()

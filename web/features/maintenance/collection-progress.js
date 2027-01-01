@@ -4,7 +4,9 @@ const labels={sina:'新浪财经',tencent:'腾讯行情',baidu:'百度股市通'
 const statuses={running:'运行中',complete:'执行完成',failed:'失败',cancelled:'已停止',pending:'待恢复',
   ai_running:'AI 分类中',ai_queued:'等待 AI 分类',ai_budget:'等待 AI 预算重置',ai_paused:'AI 暂停',ai_partial:'AI 分类有缺口'};
 const runStatus=run=>run?.display_status||run?.status;
-const statusLabel=run=>statuses[runStatus(run)]||runStatus(run)||'尚无运行';
+const statusLabel=run=>run?.status==='running'&&run.sentiment?.active
+  ? '采集中 · '+statuses[run.sentiment.phase]
+  : statuses[runStatus(run)]||runStatus(run)||'尚无运行';
 const active=run=>run?.status==='running'||Boolean(run?.sentiment?.active);
 
 function renderSentiment(list,run){
@@ -24,6 +26,27 @@ function renderSentiment(list,run){
  body.textContent=lines.join(' · ');
  item.className='collection-ai-progress';
  item.append(title,body);list.append(item);
+ if(ai.backfill){
+   const range=document.createElement('li');
+   range.textContent='历史归属日 '+ai.backfill.start+' 至 '+ai.backfill.end;
+   for(const stock of ai.backfill.stocks){
+     const row=document.createElement('div');
+     const notes=[stock.code,'已登记复用 '+stock.reused.length+' 天','本轮复核 '+stock.verified.length+' 天'];
+     if(stock.unverified)notes.push('尚未核验 '+stock.unverified+' 天');
+     if(stock.missing_text_days.length)notes.push('仍缺正文 '+stock.missing_text_days.join('、'));
+     if(stock.error)notes.push(stock.error);
+     row.textContent=notes.join(' · ');range.append(row);
+     if(stock.reused.length||stock.verified.length||stock.unverified){
+       const details=document.createElement('details'), heading=document.createElement('summary'), dates=document.createElement('div');
+       heading.textContent='查看 '+stock.code+' 的窗口日期';
+       const missing=stock.unverified_ranges.map(([start,end])=>start===end?start:start+' 至 '+end).join('、');
+       dates.textContent='复用 '+(stock.reused.join('、')||'—')+' · 复核 '+(stock.verified.join('、')||'—')
+         +' · 未核验 '+(missing||'—');
+       details.append(heading,dates);range.append(details);
+     }
+   }
+   list.append(range);
+ }
 }
 
 function renderDataCounts(summary,list,result){

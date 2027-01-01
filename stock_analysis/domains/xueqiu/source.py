@@ -126,7 +126,7 @@ class Source:
         except Exception:
             parsed_source(self.http.db,sid,error="讨论结构异常")
             raise ValueError("讨论结构异常") from None
-        parsed_source(self.http.db,sid,fields=["post_id","created_ms","kind","author"])
+        parsed_source(self.http.db,sid,fields=["post_id","created_ms","kind","author","author_user_id"])
         if self.sentiment_enabled:
             from .sentiment_parser import sentiment_input
             self.sentiment_inputs = {row["id"]: sentiment_input(row, ticker) for row in payload["list"]}

@@ -3,7 +3,9 @@ from hashlib import sha256
 
 from stock_analysis.collection.collection import SourceRequestFailed, begin_batch, finish_batch, parsed_source
 from stock_analysis.collection.publication_counts import counts, published
+from .operations import SENTIMENT_BACKFILL
 from .parser import boundary, DAY, ZONE, unique_page, validate_order
+from .sentiment_storage import missing_input_days
 from .storage import frozen, missing_since, publish, save_rank
 
 
@@ -13,6 +15,8 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
     sentiment_targets = set(scope.get("sentiment_targets",watch))
     version = sha256(source.secret).hexdigest()[:16]
     universe = sha256(",".join(watch).encode()).hexdigest()[:16]
+    if scope["mode"] == SENTIMENT_BACKFILL:
+        return collect_sentiment_backfill(db,ref,scope,source,now,version,universe)
     http = source.http
     gaps = []
 
@@ -78,7 +82,6 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
                 WHERE c.ticker=? AND b.dataset='xueqiu.history' AND b.scope_start=? AND b.status='complete'
                 AND (b.coverage_status='complete' OR c.reason='达到可见页上限')""",(ticker,day.isoformat())).fetchone()
             if scope["mode"]=="incremental" and scope.get("sentiment_version") and ticker in sentiment_targets:
-                from .sentiment_storage import missing_input_days
                 covered = {date.fromisoformat(row[0]) for row in conn.execute(
                     "SELECT day FROM xueqiu_coverage WHERE ticker=? AND day BETWEEN ? AND ? AND complete AND followed",
                     (ticker,recent[-1].isoformat(),day.isoformat()))}
@@ -100,8 +103,45 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
     return gaps
 
 
+def collect_sentiment_backfill(db,ref,scope,source,now,version,universe):
+    start,end = date.fromisoformat(scope["start"]),date.fromisoformat(scope["end"])
+    output = []
+    for ticker in scope["sentiment_targets"]:
+        source.http.check_cancelled()
+        with db.connection() as conn:
+            covered = {date.fromisoformat(row[0]) for row in conn.execute(
+                "SELECT day FROM xueqiu_coverage WHERE ticker=? AND day BETWEEN ? AND ? AND complete",
+                (ticker,start.isoformat(),end.isoformat()))}
+            reused = covered-missing_input_days(conn,ticker,covered,covered)
+        newest = end
+        while newest in reused:
+            if newest==start:
+                newest = None
+                break
+            newest -= timedelta(days=1)
+        batch = begin_batch(db,ref,"xueqiu.sentiment_backfill","xueqiu",start.isoformat(),
+            (end+timedelta(days=1)).isoformat(),domain="xueqiu",frequency="daily",parser_version="xq-v2",
+            universe_version=universe,scope=dict(code=ticker,evidence_mode="metadata_only",
+                reused_days=[day.isoformat() for day in sorted(reused)]))
+        if newest is None:
+            finish_batch(db,batch,"reused","complete",result=published(counts(0)))
+            continue
+        oldest = start
+        while oldest in reused:
+            oldest += timedelta(days=1)
+        try:
+            gap = scan_pages(db,ref,batch,ticker,newest,source,now,version,followed=True,floor=oldest,
+                             sentiment_version=scope["sentiment_version"],skipped=reused,backfill=True)
+            if gap:
+                output.append(gap)
+        except Exception as exc:
+            finish_batch(db,batch,"failed","partial",error=type(exc).__name__)
+            raise
+    return output
+
+
 def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=False,floor=None,
-               sentiment_version=None,sentiment_days=None,skipped=()):
+               sentiment_version=None,sentiment_days=None,skipped=(),backfill=False):
     """Publish closed segments in descending order, retaining each response's own batch."""
     http = source.http
     known, records, inputs = {}, [], {}
@@ -109,7 +149,9 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
         source.sentiment_enabled = sentiment_version is not None
     capture_days = sentiment_days if sentiment_days is not None else {day} if sentiment_version else set()
     capture_starts = [boundary(item) for item in capture_days]
+    capture_range = (boundary(floor),boundary(day)+DAY) if backfill else None
     errors = []
+    missing_text = []
     totals = counts(0)
     last, newest, oldest = None, None, None
     if now().timestamp()*1000 < boundary(day)+DAY:
@@ -147,7 +189,10 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
         newest = newest or fresh[0].created
         oldest = last
         records.extend((p,sid) for p in fresh)
-        if capture_days:
+        if capture_range:
+            inputs.update((p.id,source.sentiment_inputs[p.id]) for p in fresh
+                          if capture_range[0] <= p.created < capture_range[1])
+        elif capture_days:
             inputs.update((p.id,source.sentiment_inputs[p.id]) for p in fresh
                           if any(start <= p.created < start+DAY for start in capture_starts))
         while oldest < boundary(cursor):
@@ -156,16 +201,20 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
                 with db.connection(write=True) as conn:
                     from .profile_guard import validate_version
                     validate_version(conn, version)
-                    options = {"sentiment": (ref,sentiment_version,inputs,sentiment_days is not None)} if cursor in capture_days else {}
+                    options = {"sentiment": (ref,sentiment_version,inputs,backfill or sentiment_days is not None)
+                               } if backfill or cursor in capture_days else {}
                     segment = publish(conn,ticker,cursor,batch,followed,records,oldest,newest,version,**options)
                     sentiment_error = segment.pop("sentiment_error",None)
                     if sentiment_error:
                         errors.append(f"{cursor} {sentiment_error}")
+                    if backfill and missing_input_days(conn,ticker,(cursor,),{cursor}):
+                        missing_text.append(cursor.isoformat())
                     for key,value in segment.items():
                         totals[key] += value
-            if (not history and sentiment_days is None) or cursor == floor:
+            if (not history and not backfill and sentiment_days is None) or cursor == floor:
                 finish_batch(db,batch,"complete","complete",result=dict(
-                    pages=page,duplicates=duplicates,sentiment_error=errors or None,**published(totals)))
+                    pages=page,duplicates=duplicates,sentiment_error=errors or None,
+                    **({"missing_text_days":missing_text} if backfill else {}),**published(totals)))
                 return f"{ticker} 正文入队失败（{'、'.join(errors)}）" if errors else None
             cursor -= timedelta(days=1)
             records = [(p,s) for p,s in records if p.created < boundary(cursor)+DAY]
@@ -177,5 +226,6 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
             publish(conn,ticker,cursor,batch,followed,[],oldest,newest,version,reason)
     message = f"{ticker} 第{page}页 {cursor} {reason}"
     finish_batch(db,batch,"complete","partial",error=message,result=dict(
-        pages=page,duplicates=duplicates,sentiment_error=errors or None,**published(totals)))
+        pages=page,duplicates=duplicates,sentiment_error=errors or None,
+        **({"missing_text_days":missing_text} if backfill else {}),**published(totals)))
     return message

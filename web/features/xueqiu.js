@@ -17,6 +17,7 @@
   let sort = defaultSort();
   let sentimentRequest=0, sentimentDay, sentimentOffset=0, sentimentNext=null;
   let sentimentChoice=null;
+  const sentimentFilters={content_type:'',stance:''};
   const sentimentSeries=[['bullish','看多','#ff9698','#a93d41'],['bearish','看空','#70d6ad','#197559'],
     ['neutral','中立','#9ebfed','#3d6290']];
   const sentimentLightColors=new Map(sentimentSeries.map(([,,dark,light])=>[dark,light]));
@@ -67,7 +68,7 @@
           el(id).querySelectorAll('th button')[column].focus({preventScroll:true});
         };
         th.append(button);
-      }else th.textContent=label;
+      }else th.append(label);
       header.append(th);
     });
     function append(section,cells,ticker,metrics,position) {
@@ -90,6 +91,8 @@
           }
         }else if((column===1||column===2) && Number.isFinite(score)){
           td.append(scoreBadge(score,value));
+        }else if(value instanceof HTMLAnchorElement){
+          td.append(value);
         }else{
           td.textContent=value;
           if(value==='—')td.className='heat-missing';
@@ -290,12 +293,14 @@
   }
 
   async function loadSentiment(offset=0,version=null) {
+    const restoreFilter=document.activeElement?.dataset.sentimentFilter;
     const request=++sentimentRequest;
     sentimentDay=current+dates.day;
     const query=new URLSearchParams({code:current,day:dates.day,offset});
     if(version&&payload?.days.find(d=>d.day===dates.day)?.sentiment?.some(row=>row.version_id===Number(version))){
       query.set('version',version);
     }
+    for(const [field,value] of Object.entries(sentimentFilters))if(value)query.set(field,value);
     el('sentiment-status').textContent='正在读取本地分类…';
     for(const id of ['sentiment-version-label','sentiment-prev','sentiment-next'])el(id).hidden=true;
     for(const id of ['sentiment-summary','sentiment-rows'])el(id).replaceChildren();
@@ -317,12 +322,46 @@
       table('sentiment-summary',['立场','帖子数','内容类型','帖子数'],
         labels.map((label,i)=>[label,data.stances[label]||0,kinds[i],data.content_types[kinds[i]]||0]));
       if(state)el('sentiment-status').textContent+=' · '+state;
-      table('sentiment-rows',['发布时间','帖子 ID','内容','立场','短理由'],
-        data.rows.map(row=>[DashboardTime.format(new Date(row.created_ms).toISOString()),row.post_id,row.content_type||'—',
-          row.stance||sentimentStatuses[row.status],row.reason?(row.reason+(row.flags?'（输入截断）':'')):'—']));
+      if(query.has('content_type')||query.has('stance')){
+        el('sentiment-status').textContent+=data.matched?` · 筛选结果 ${data.matched} 条`:' · 没有符合条件的帖子';
+      }
+      table('sentiment-rows',['发布时间','帖子链接',sentimentFilter('内容','content_type',kinds),
+        sentimentFilter('立场','stance',labels),'短理由'],
+        data.rows.map(row=>{
+          let post=row.post_id;
+          if(row.post_url){
+            post=document.createElement('a');
+            post.href=row.post_url;
+            post.target='_blank';
+            post.rel='noopener noreferrer';
+            post.textContent='link';
+            post.setAttribute('aria-label','在新标签页打开雪球帖子 '+row.post_id);
+          }
+          return [DashboardTime.format(new Date(row.created_ms).toISOString()),post,row.content_type||'—',
+            row.stance||sentimentStatuses[row.status],row.reason?(row.reason+(row.flags?'（输入截断）':'')):'—'];
+        }));
       el('sentiment-prev').hidden=offset===0;
       el('sentiment-next').hidden=sentimentNext==null;
+      if(restoreFilter&&document.activeElement===document.body){
+        el('sentiment-rows').querySelector(`[data-sentiment-filter="${restoreFilter}"]`)?.focus({preventScroll:true});
+      }
     }catch{if(request===sentimentRequest)el('sentiment-status').textContent='读取逐帖分类失败';}
+  }
+
+  function sentimentFilter(label,field,options) {
+    const control=document.createElement('label');
+    control.className='heat-sentiment-filter';
+    const select=document.createElement('select');
+    select.dataset.sentimentFilter=field;
+    select.setAttribute('aria-label',label+'筛选');
+    select.append(new Option('全部',''),...options.map(option=>new Option(option,option)));
+    select.value=sentimentFilters[field];
+    select.onchange=()=>{
+      sentimentFilters[field]=select.value;
+      loadSentiment(0,el('sentiment-version').value);
+    };
+    control.append(label,select);
+    return control;
   }
 
   async function load() {
@@ -369,6 +408,7 @@
     if(current===code&&hidden===hk)return;
     current=code;name=title||'';hidden=hk;
     sentimentChoice=null;
+    sentimentFilters.content_type=sentimentFilters.stance='';
     dates.day=null;dates.from=null;sort=defaultSort();
     show();
   };

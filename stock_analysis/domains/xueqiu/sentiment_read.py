@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 import json
 
 from .codec import ticker_id, decode_time
+from .operations import SENTIMENT_BACKFILL
 from .parser import boundary, closed_day, DAY, symbol, ZONE
 from .sentiment_parser import CONTENT_TYPES, STANCES
 from .sentiment_storage import KEY, clock
@@ -30,11 +31,12 @@ def attach_run_progress(conn, runs):
             continue
         version = scope.get("sentiment_version")
         ref = run.get("operation_ref") or run.get("operation_id")
+        backfill = _backfill_progress(conn,ref,scope) if scope.get("mode")==SENTIMENT_BACKFILL else None
         model = conn.execute("SELECT model FROM xueqiu_sentiment_versions WHERE id=?", (version,)).fetchone()
         counts, last_update = {}, None
         if version and scope.get("day") and scope.get("targets"):
             day = date.fromisoformat(scope["day"])
-            start = boundary(day-timedelta(days=2))
+            start = boundary(date.fromisoformat(scope["start"])) if backfill is not None else boundary(day-timedelta(days=2))
             counts_rows = conn.execute("""SELECT r.status,count(*),max(r.updated_us)
                 FROM json_each(?) t CROSS JOIN xueqiu_posts p INDEXED BY xq_time
                 JOIN xueqiu_post_sentiment r
@@ -52,8 +54,11 @@ def attach_run_progress(conn, runs):
             WHERE operation_id=? ORDER BY id DESC LIMIT 1""", (ref,)).fetchone()
         running, queued = counts.get("running",0), counts.get("queued",0)
         incomplete = any(counts.get(k,0) for k in ("failed","expired","cancelled"))
+        if backfill:
+            incomplete = incomplete or any(item["unverified"] or item["missing_text_days"] for item in backfill["stocks"])
         budget = scope.get("sentiment_budget")
-        active = run["status"] in ("running","complete","failed") and not run.get("cancel_requested") and bool(running or queued)
+        active = bool(running or (queued and run["status"] in ("running","complete","failed")
+                                  and not run.get("cancel_requested")))
         if running:
             phase = "ai_running"
         elif not active:
@@ -68,10 +73,38 @@ def attach_run_progress(conn, runs):
             phase=phase, batch_count=batches[0], succeeded_batches=batches[1], input_tokens=batches[2],
             output_tokens=batches[3], last_error=latest[0] if latest else None,
             paused_until=decode_time(paused) if phase=="ai_paused" else None, budget=budget, submitted_today=used)
+        if backfill is not None:
+            run["sentiment"]["backfill"] = backfill
         if run["status"]=="complete":
             run["display_status"] = phase
             run["display_finished_at"] = None if active else max(
                 (value for value in (run.get("finished_at"),decode_time(last_update)) if value),default=None)
+
+
+def _backfill_progress(conn,ref,scope):
+    start,end = scope["start"],scope["end"]
+    first,last = date.fromisoformat(start),date.fromisoformat(end)
+    step = timedelta(days=1)
+    stocks = []
+    for row in conn.execute("""SELECT b.code,b.status,b.scope_json,b.result_json,b.error,
+        (SELECT group_concat(day) FROM (SELECT day FROM xueqiu_coverage c
+          WHERE c.batch_id=b.id AND c.complete ORDER BY day)) AS verified
+        FROM collection_batches b WHERE b.operation_id=? AND b.dataset='xueqiu.sentiment_backfill' ORDER BY b.id""",(ref,)):
+        reused = json.loads(row["scope_json"]).get("reused_days",[])
+        verified = row["verified"].split(",") if row["verified"] else []
+        missing = json.loads(row["result_json"] or "{}").get("missing_text_days",[])
+        ranges = []
+        cursor = first
+        for day in sorted(date.fromisoformat(value) for value in reused+verified):
+            if cursor<day:
+                ranges.append((cursor.isoformat(),(day-step).isoformat()))
+            cursor = day+step
+        if cursor<=last:
+            ranges.append((cursor.isoformat(),end))
+        stocks.append(dict(code=row["code"],status=row["status"],reused=reused,verified=verified,
+                           unverified=(last-first).days+1-len(reused)-len(verified),unverified_ranges=ranges,
+                           missing_text_days=missing,error=row["error"]))
+    return dict(start=start,end=end,stocks=stocks)
 
 
 def daily_series(conn, ticker, start, end):
@@ -100,11 +133,17 @@ def daily_series(conn, ticker, start, end):
     return results
 
 
-def report(db, code, day, version=None, offset=0):
+def report(db, code, day, version=None, offset=0, *, content_type=None, stance=None):
     start = boundary(date.fromisoformat(day))
     ticker = symbol(code)
     if offset < 0 or offset > 100_000 or version is not None and version <= 0:
         raise ValueError("分析版本或偏移量无效")
+    filters = {}
+    for key, value, options in (("content_type", content_type, CONTENT_TYPES), ("stance", stance, STANCES)):
+        if value is not None:
+            if value not in options:
+                raise ValueError("内容类型或立场筛选无效")
+            filters[key] = options.index(value) + 1
     with db.connection() as conn:
         complete = bool(conn.execute("""SELECT 1 FROM xueqiu_coverage WHERE ticker=? AND day=?
                                       AND complete LIMIT 1""", (ticker, day)).fetchone())
@@ -118,12 +157,12 @@ def report(db, code, day, version=None, offset=0):
         if version and not any(row["id"] == version for row in versions):
             raise ValueError("该窗口没有指定的分析版本")
         rows = conn.execute("""WITH current AS (
-              SELECT p.post_id,p.ticker_id,p.revision,p.created_ms FROM xueqiu_posts p
+              SELECT p.post_id,p.ticker_id,p.revision,p.created_ms,p.author_user_id FROM xueqiu_posts p
               WHERE p.ticker_id=? AND p.created_ms>=? AND p.created_ms<? AND NOT EXISTS (
                 SELECT 1 FROM xueqiu_posts later WHERE later.ticker_id=p.ticker_id AND later.post_id=p.post_id
                   AND later.revision>p.revision))
             SELECT CAST(p.post_id AS TEXT) AS post_id,p.created_ms,r.status,r.content_type,r.stance,r.reason,r.flags,
-                   r.updated_us,b.resolved_model
+                   r.updated_us,b.resolved_model,p.author_user_id
             FROM current p LEFT JOIN xueqiu_post_sentiment r
               ON (r.ticker_id,r.post_id,r.post_revision,r.version_id)=(p.ticker_id,p.post_id,p.revision,?)
               AND r.input_sha256=(
@@ -135,9 +174,12 @@ def report(db, code, day, version=None, offset=0):
     statuses = Counter(row["status"] or "not_queued" for row in rows)
     labels = Counter(STANCES[row["stance"]-1] for row in rows if row["stance"])
     kinds = Counter(CONTENT_TYPES[row["content_type"]-1] for row in rows if row["content_type"])
+    matches = [row for row in rows if all(row[key] == value for key, value in filters.items())] if filters else rows
     details = []
-    for row in rows[offset:offset+50]:
+    for row in matches[offset:offset+50]:
         item = dict(row)
+        uid = item.pop("author_user_id")
+        item["post_url"] = f"https://www.xueqiu.com/{uid}/{item['post_id']}" if uid is not None else None
         item["stance"] = STANCES[item["stance"]-1] if item["stance"] else None
         item["content_type"] = CONTENT_TYPES[item["content_type"]-1] if item["content_type"] else None
         item["status"] = item["status"] or "not_queued"
@@ -145,4 +187,5 @@ def report(db, code, day, version=None, offset=0):
         details.append(item)
     return dict(day=day, ticker=ticker, coverage_complete=complete, version=selected, versions=versions,
                 total=len(rows), analyzed=statuses["classified"], statuses=statuses, stances=labels,
-                content_types=kinds, rows=details, next_offset=offset+50 if len(rows)>offset+50 else None)
+                content_types=kinds, matched=len(matches), rows=details,
+                next_offset=offset+50 if len(matches)>offset+50 else None)

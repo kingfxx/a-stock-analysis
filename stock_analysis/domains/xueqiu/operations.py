@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 import os
 
@@ -7,6 +7,8 @@ from .parser import ZONE, closed_day, symbol
 from .sentiment_storage import DEFAULT_BATCH_SIZE, MAX_BATCH_SIZE
 
 DEFAULT_SENTIMENT_BUDGET = 1000
+SENTIMENT_BACKFILL = "sentiment_backfill"
+DEFAULT_BACKFILL_DAYS = 14
 
 
 def directory():
@@ -48,10 +50,11 @@ def _validate_selection(codes, groups):
 
 def validate(params, scheduled=False):
     if not isinstance(params, dict) or set(params) - {
-            "mode","codes","groups","sentiment","sentiment_budget","sentiment_batch_size","sentiment_codes","sentiment_groups"}:
+            "mode","codes","groups","sentiment","sentiment_budget","sentiment_batch_size","sentiment_codes","sentiment_groups",
+            "start","end"}:
         raise ValueError("雪球热度参数无效")
     mode = params.get("mode","incremental")
-    if mode != "incremental" and (scheduled or mode not in ("check","review","window")):
+    if mode != "incremental" and (scheduled or mode not in ("check","review","window",SENTIMENT_BACKFILL)):
         raise ValueError("仅允许按日增量定时")
     codes, groups = _validate_selection(params.get("codes", []), params.get("groups", []))
     ai_codes, ai_groups = _validate_selection(params.get("sentiment_codes", []),params.get("sentiment_groups", []))
@@ -62,9 +65,18 @@ def validate(params, scheduled=False):
     if type(batch_size) is not int or not 1 <= batch_size <= MAX_BATCH_SIZE:
         raise ValueError(f"每批帖子上限必须为 1 至 {MAX_BATCH_SIZE} 的整数")
     result = dict(mode=mode, codes=codes, groups=groups)
-    if enabled and mode != "check":
+    if (enabled and mode != "check") or mode == SENTIMENT_BACKFILL:
         result.update(sentiment=True, sentiment_budget=budget, sentiment_batch_size=batch_size,
                       sentiment_codes=ai_codes, sentiment_groups=ai_groups)
+    if mode == SENTIMENT_BACKFILL:
+        for key in ("start","end"):
+            if key in params:
+                value = params[key]
+                if not isinstance(value,str) or date.fromisoformat(value).isoformat()!=value:
+                    raise ValueError("请输入 YYYY-MM-DD 格式的归属日")
+                result[key] = value
+    elif "start" in params or "end" in params:
+        raise ValueError("起止日仅用于补历史倾向")
     return result
 
 
@@ -84,6 +96,13 @@ def reserve(conn, params, now=None):
         raise ValueError("请选择要处理的关注股票")
     day = closed_day(now or datetime.now(ZONE))
     scope = dict(params, targets=sorted(codes), day=day.isoformat())
+    if params["mode"] == SENTIMENT_BACKFILL:
+        end = date.fromisoformat(params.get("end",day.isoformat()))
+        default_start = date.fromordinal(max(1,end.toordinal()-DEFAULT_BACKFILL_DAYS+1))
+        start = date.fromisoformat(params.get("start",default_start.isoformat()))
+        if not start <= end <= day:
+            raise ValueError("起始日须早于或等于截止日，且截止日必须已闭合")
+        scope.update(day=end.isoformat(),start=start.isoformat(),end=end.isoformat())
     if params.get("sentiment"):
         from stock_analysis.infrastructure.runtime_settings import runtime_settings
         from .sentiment_storage import model_version
@@ -93,4 +112,9 @@ def reserve(conn, params, now=None):
             requested.update(groups.get(group, ()))
         scope["sentiment_targets"] = sorted(codes & requested if ai_codes or ai_groups else codes)
         scope["sentiment_version"] = model_version(conn) if runtime_settings().models else None
+        if params["mode"] == SENTIMENT_BACKFILL:
+            if not scope["sentiment_targets"]:
+                raise ValueError("AI 名单与所选关注股没有交集")
+            if not scope["sentiment_version"]:
+                raise ValueError("请先启用 AI 并在 AI 设置中选择模型")
     return daily_process.reserve(conn, "xueqiu_heat", scope)

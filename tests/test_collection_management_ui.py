@@ -880,6 +880,7 @@ def test_dialog_backdrop_respects_nested_dialog_and_cancel_guard(live):
 
 
 def test_heat_tabs_local(live):
+    from urllib.parse import parse_qs, urlsplit
     from playwright.sync_api import sync_playwright, expect
     from stock_analysis.collection.collection import begin_batch
     from stock_analysis.domains.xueqiu.storage import publish
@@ -895,6 +896,23 @@ def test_heat_tabs_local(live):
         try:
             page=browser.new_page()
             page.route("**/api/**",lambda route: route.continue_() if route.request.method=="GET" else route.fulfill(status=403,body="{}"))
+            def sentiment(route):
+                query = parse_qs(urlsplit(route.request.url).query)
+                if "offset" not in query:
+                    route.fallback()
+                    return
+                post = dict(created_ms=boundary(day),content_type="观点",stance="中性",
+                            reason="回顾加仓和减仓经历，讨论持仓风险、行业周期以及不同市场环境下的投资判断。" * 2,
+                            flags=0)
+                posts = [dict(post,post_id="423060351",post_url="https://www.xueqiu.com/1505985345/423060351"),
+                         dict(post,post_id="423060352",post_url=None,content_type="新闻／公告")]
+                matches = [post for post in posts if all(key not in query or post[key] == query[key][0]
+                           for key in ("content_type","stance"))]
+                route.fulfill(json=dict(total=2,analyzed=2,coverage_complete=True,version=1,
+                    versions=[dict(id=1,model="luna",prompt_version="sentiment-v1")],
+                    statuses={"classified":2},stances={"中性":2},content_types={"观点":1,"新闻／公告":1},
+                    matched=len(matches),next_offset=None,rows=matches))
+            page.route("**/api/xueqiu-heat?**",sentiment)
             page.goto(base+"/?code=601919")
             expect(page.locator("#heat-panel")).to_be_hidden()
             for theme in ("light","dark"):
@@ -905,6 +923,41 @@ def test_heat_tabs_local(live):
                 expect(cards.filter(has_text="发帖量").locator("strong")).to_have_text("0")
                 expect(cards.filter(has_text="中位数分").locator("strong")).to_have_text("—")
                 expect(page.locator("#heat-volume .plot-container")).to_be_visible()
+                details=page.locator("#heat-sentiment-panel")
+                if not details.evaluate("node => node.open"):
+                    details.locator("summary").click()
+                rows=details.locator("#heat-sentiment-rows")
+                expect(rows.get_by_role("columnheader",name="帖子链接")).to_be_visible()
+                link=rows.get_by_role("link")
+                expect(link).to_have_text("link")
+                expect(link).to_have_attribute("href","https://www.xueqiu.com/1505985345/423060351")
+                expect(link).to_have_attribute("target","_blank")
+                expect(rows.get_by_text("423060352",exact=True)).to_be_visible()
+                content=rows.get_by_role("combobox",name="内容筛选")
+                stance=rows.get_by_role("combobox",name="立场筛选")
+                content.select_option("新闻／公告")
+                expect(rows.get_by_text("423060352",exact=True)).to_be_visible()
+                expect(link).to_have_count(0)
+                stance.select_option("看空")
+                expect(details.locator("#heat-sentiment-status")).to_contain_text("没有符合条件的帖子")
+                expect(content).to_have_value("新闻／公告")
+                expect(stance).to_have_value("看空")
+                stance.select_option("")
+                content.select_option("")
+                expect(link).to_be_visible()
+                table_wrap=rows.locator(".chip-table-wrap")
+                cells=rows.locator("tbody tr").first.locator("td")
+                assert cells.evaluate_all("nodes => nodes.slice(2).map(node => getComputedStyle(node).textAlign)") == [
+                    "center","center","left"]
+                for width, reason_share in ((1600,0.55),(1280,0.42),(390,0.22)):
+                    page.set_viewport_size({"width":width,"height":900})
+                    assert table_wrap.evaluate("(node) => node.scrollWidth <= node.clientWidth")
+                    assert content.bounding_box()["width"] < 130
+                    assert stance.bounding_box()["width"] < 110
+                    assert cells.last.bounding_box()["width"] > table_wrap.bounding_box()["width"] * reason_share
+                    assert cells.last.evaluate(
+                        "(node) => getComputedStyle(node).whiteSpace === 'normal' && node.scrollWidth <= node.clientWidth")
+                page.set_viewport_size({"width":1280,"height":900})
                 page.get_by_text("股东人数与融资",exact=True).first.click()
                 expect(page.locator("#heat-panel")).to_be_hidden()
         finally:
@@ -1044,8 +1097,12 @@ def test_heat_schedule_scope(live):
     base,db,_,_=live
     with db.connection(write=True) as conn:
         g=conn.execute("INSERT INTO stock_groups(name,position) VALUES('热度',0)").lastrowid
+        other=conn.execute("INSERT INTO stock_groups(name,position) VALUES('其他',1)").lastrowid
         stock=conn.execute("INSERT INTO instruments(exchange,code,name,created_at) VALUES('sh','601919','海控','2026-12-30')").lastrowid
         conn.execute("INSERT INTO stock_group_members(group_id,instrument_id) VALUES(?,?)",(g,stock))
+        stock=conn.execute("INSERT INTO instruments(exchange,code,name,created_at) VALUES('sh','601600','中铝','2026-12-30')").lastrowid
+        conn.execute("INSERT INTO stock_group_members(group_id,instrument_id) VALUES(?,?)",(other,stock))
+        conn.execute("INSERT INTO instruments(exchange,code,name,created_at) VALUES('sh','600036','招行','2026-12-30')")
     with sync_playwright() as p:
         browser=p.chromium.launch(channel="msedge",headless=True)
         try:
@@ -1064,7 +1121,7 @@ def test_heat_schedule_scope(live):
             form.locator("..").locator(":scope > summary").click()
             expect(form.locator('[name=local_time]')).to_have_value("07:00")
             expect(form.locator('[name=enabled]')).not_to_be_checked()
-            for field,value in [('heatGroup',str(g)),('heatCode','SH601919')]:
+            for field,value in [('heatGroup',str(g)),('heatCode','SH600036')]:
                 menu=form.locator('.heat-picker').filter(has=page.locator(f'[name={field}]'))
                 menu.locator('summary').click()
                 menu.locator(f'input[value="{value}"]').check()
@@ -1073,15 +1130,30 @@ def test_heat_schedule_scope(live):
             expect(preview.locator('details div')).to_be_hidden()
             preview.locator('summary').click()
             expect(preview.locator('details div')).to_contain_text('海控 SH601919')
-            expect(form.locator('[data-heat-preview]')).to_contain_text("关注 1 只，首次建档 1 只")
+            expect(form.locator('[data-heat-preview]')).to_contain_text("关注 2 只，首次建档 2 只")
             form.locator('[name=heatSentiment]').check()
             form.locator('[name=heatSentimentBudget]').fill("2345")
             form.locator('[name=heatSentimentBatchSize]').fill("36")
-            ai_menu=form.locator('.heat-picker').filter(has=page.locator('[name=heatSentimentGroup]'))
+            ai_stock=form.locator('[data-heat-options=heatSentimentCode]')
+            assert ai_stock.locator('input').evaluate_all('els=>els.map(e=>e.value)')==['SH600036','SH601919']
+            ai_groups=form.locator('[data-heat-options=heatSentimentGroup]')
+            assert ai_groups.locator('input').evaluate_all('els=>els.map(e=>e.value)')==[str(g)]
+            ai_menu=ai_groups.locator('..')
             ai_menu.locator('summary').click()
             ai_menu.locator(f'input[value="{g}"]').check()
             ai_menu.locator('summary').click()
             expect(form.locator('[data-heat-ai-preview]')).to_contain_text("AI 分类 1 只")
+            source_group=form.locator('[data-heat-options=heatGroup]').locator('..')
+            source_group.locator('summary').click()
+            source_group.locator(f'input[value="{g}"]').uncheck()
+            expect(ai_groups.locator('input')).to_have_count(0)
+            expect(ai_stock.locator('[value=SH601919]')).to_have_count(0)
+            expect(form.locator('[data-heat-ai-preview]')).to_contain_text("AI 分类 0 只")
+            expect(form.locator('[data-heat-ai-clear]')).to_be_visible()
+            source_group.locator(f'input[value="{g}"]').check()
+            source_group.locator('summary').click()
+            expect(ai_groups.locator(f'input[value="{g}"]')).to_be_checked()
+            expect(form.locator('[data-heat-ai-clear]')).to_be_hidden()
             with page.expect_response(lambda r: r.request.method=="POST" and "schedule" in r.url) as response:
                 form.locator('button[type=submit]').click()
             assert response.value.ok
@@ -1104,7 +1176,58 @@ def test_heat_schedule_scope(live):
             assert response.value.ok
             page.locator("#collection-settings-tab").click()
             expect(form.locator('[name=heatSentimentBudget]')).to_have_value("1234")
+            source_group.locator('summary').click()
+            source_group.locator(f'input[value="{g}"]').uncheck()
+            source_group.locator('summary').click()
+            form.locator('[data-heat-ai-clear]').click()
+            expect(form.locator('[data-heat-ai-preview]')).to_contain_text("全部采集关注股（1 只）")
             with db.connection() as conn:
                 assert not conn.execute("SELECT 1 FROM collection_operations").fetchone()
+        finally:
+            browser.close()
+
+
+def test_manual_heat_sentiment_backfill_sends_dates(live):
+    from datetime import datetime,timedelta
+    from playwright.sync_api import sync_playwright,expect
+    from stock_analysis.domains.xueqiu.parser import closed_day,ZONE
+    base,db,_,_=live
+    db.ensure_instrument("601600")
+    with db.connection(write=True) as conn:
+        conn.execute("INSERT INTO ai_analysis_preferences(id,model,updated_at) VALUES(1,'luna','2026-12-31')")
+    end=closed_day(datetime.now(ZONE))
+    start=(end-timedelta(days=7)).isoformat()
+    with sync_playwright() as p:
+        browser=p.chromium.launch(channel="msedge",headless=True)
+        try:
+            page=browser.new_page()
+            page.goto(base+"/harness")
+            card=page.locator('#maintenance-collection-list [data-task="xueqiu_heat"]')
+            form=card.locator('[data-task-run]')
+            dates=form.locator('[data-heat-backfill-dates]')
+            expect(dates).to_be_hidden()
+            form.locator('[name=mode]').select_option('sentiment_backfill')
+            expect(dates).to_be_visible()
+            expect(form.locator('[name=heatSentiment]')).to_be_checked()
+            menu=form.locator('.heat-picker').filter(has=page.locator('[name=heatCode]'))
+            menu.locator('summary').click()
+            menu.locator('[value=SH601600]').check()
+            menu.locator('summary').click()
+            ai_stock=form.locator('[data-heat-options=heatSentimentCode]')
+            expect(ai_stock.locator('input')).to_have_count(1)
+            ai_stock.locator('..').locator('summary').click()
+            ai_stock.locator('[value=SH601600]').check()
+            ai_stock.locator('..').locator('summary').click()
+            expect(form.locator('[data-heat-options=heatSentimentGroup]')).to_have_text('暂无可选项')
+            form.locator('[name=heatBackfillStart]').fill(start)
+            form.locator('[name=heatBackfillEnd]').fill(end.isoformat())
+            page.on("dialog",lambda dialog:dialog.accept())
+            with page.expect_response(lambda r:r.request.method=="POST" and r.url.endswith("/collections/run")) as response:
+                form.locator('button[type=submit]').click()
+            assert response.value.ok
+            ref=response.value.json()["operation_ref"]
+            with db.connection() as conn:
+                scope=json.loads(conn.execute("SELECT scope_json FROM collection_operations WHERE operation_id=?",(ref,)).fetchone()[0])
+            assert (scope["start"],scope["end"],scope["sentiment_targets"])==(start,end.isoformat(),["SH601600"])
         finally:
             browser.close()
