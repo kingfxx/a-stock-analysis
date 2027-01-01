@@ -10,6 +10,7 @@ from .storage import frozen, missing_since, publish, save_rank
 def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
     day = date.fromisoformat(scope["day"])
     watch = scope["targets"]
+    sentiment_targets = set(scope.get("sentiment_targets",watch))
     version = sha256(source.secret).hexdigest()[:16]
     universe = sha256(",".join(watch).encode()).hexdigest()[:16]
     http = source.http
@@ -53,7 +54,7 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
         batch = begin(kind,ticker,start=floor if kind=="sentiment_discussion" else day,
                       sentiment_days=sentiment_days or ())
         try:
-            selected_version = scope.get("sentiment_version") if not history and ticker in watch else None
+            selected_version = scope.get("sentiment_version") if not history and ticker in sentiment_targets else None
             gap = scan_pages(db,ref,batch,ticker,day,source,now,version,
                              followed=ticker in watch,history=history,floor=floor,sentiment_version=selected_version,
                              sentiment_days=sentiment_days,skipped=skipped)
@@ -76,7 +77,7 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
             prior = conn.execute("""SELECT 1 FROM xueqiu_coverage c JOIN collection_batches b ON b.id=c.batch_id
                 WHERE c.ticker=? AND b.dataset='xueqiu.history' AND b.scope_start=? AND b.status='complete'
                 AND (b.coverage_status='complete' OR c.reason='达到可见页上限')""",(ticker,day.isoformat())).fetchone()
-            if scope["mode"]=="incremental" and scope.get("sentiment_version") and ticker in watch:
+            if scope["mode"]=="incremental" and scope.get("sentiment_version") and ticker in sentiment_targets:
                 from .sentiment_storage import missing_input_days
                 covered = {date.fromisoformat(row[0]) for row in conn.execute(
                     "SELECT day FROM xueqiu_coverage WHERE ticker=? AND day BETWEEN ? AND ? AND complete AND followed",

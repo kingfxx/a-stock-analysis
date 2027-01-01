@@ -110,6 +110,8 @@
 }
 .collection-fields .heat-ai-toggle { min-height:36px; }
 .heat-ai-settings input[type=number] { width:9ch; }
+.heat-ai-scope { display:flex; flex-wrap:wrap; gap:10px 12px; max-width:100%; }
+[data-heat-ai-preview] { display:block; }
 [data-heat-preview] summary{color:var(--cyan)}
 [data-heat-preview] details div{max-height:8em;overflow:auto;padding:6px 0}
 

@@ -672,4 +672,4 @@ collection_schedules的schedule_id为规则主键，task_key为可重复模块�
 
 版本 69 增加 `xueqiu_sentiment_versions`（模型和口径）、`xueqiu_sentiment_batches`（每次模型请求尝试）、`xueqiu_post_sentiment`（逐帖标签及短理由）和 `xueqiu_sentiment_inputs`（临时清洗正文）。结果按股票、帖子修订、版本及 32 字节输入哈希唯一，引用讨论来源和模型批次。维护页分别采用版本建立、批次开始或结束、结果更新和正文入队的真实时间。队列成功即删除，未完成输入在首次入队七天后清理。详见[逐帖倾向分析](xueqiu-heat.md#逐帖倾向分析)。
 
-版本 70 扩展模型批次的提交数量约束至 1–48，保留所有历史批次 ID、引用与用量。
+版本 70 扩展模型批次的提交数量约束至 1–48，版本 71 扩展至 1–64。迁移保留所有历史批次 ID、引用与用量。

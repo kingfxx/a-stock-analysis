@@ -1051,7 +1051,7 @@ def test_heat_schedule_scope(live):
         try:
             page=browser.new_page()
             page.goto(base+"/harness")
-            card=page.locator('[data-task="xueqiu_heat"]')
+            card=page.locator('#maintenance-collection-list [data-task="xueqiu_heat"]')
             rates=card.locator('[data-task-rates]')
             rates.locator('summary').click()
             expect(rates).to_contain_text('冷却5分钟')
@@ -1074,9 +1074,36 @@ def test_heat_schedule_scope(live):
             preview.locator('summary').click()
             expect(preview.locator('details div')).to_contain_text('海控 SH601919')
             expect(form.locator('[data-heat-preview]')).to_contain_text("关注 1 只，首次建档 1 只")
+            form.locator('[name=heatSentiment]').check()
+            form.locator('[name=heatSentimentBudget]').fill("2345")
+            form.locator('[name=heatSentimentBatchSize]').fill("36")
+            ai_menu=form.locator('.heat-picker').filter(has=page.locator('[name=heatSentimentGroup]'))
+            ai_menu.locator('summary').click()
+            ai_menu.locator(f'input[value="{g}"]').check()
+            ai_menu.locator('summary').click()
+            expect(form.locator('[data-heat-ai-preview]')).to_contain_text("AI 分类 1 只")
             with page.expect_response(lambda r: r.request.method=="POST" and "schedule" in r.url) as response:
                 form.locator('button[type=submit]').click()
             assert response.value.ok
+            identity=response.value.json()["schedule_key"]
+            expect(form.locator('[name=schedule_key]')).to_have_value(identity)
+            expect(form.locator('[name=heatSentimentBudget]')).to_have_value("2345")
+            page.reload()
+            form.locator("..").locator(":scope > summary").click()
+            expect(form.locator('[name=heatSentiment]')).to_be_checked()
+            expect(form.locator('[name=heatSentimentBudget]')).to_have_value("2345")
+            expect(form.locator('[name=heatSentimentBatchSize]')).to_have_value("36")
+            expect(form.locator(f'[name=heatSentimentGroup][value="{g}"]')).to_be_checked()
+            page.locator("#collection-overview-tab").click()
+            page.locator(f'[data-schedule-id="{identity}"] [data-schedule-edit]').click()
+            editor=page.locator('[data-schedule-editor]')
+            expect(editor.locator('[name=heatSentimentBudget]')).to_have_value("2345")
+            editor.locator('[name=heatSentimentBudget]').fill("1234")
+            with page.expect_response(lambda r: r.request.method=="POST" and "schedule" in r.url) as response:
+                editor.locator('button[type=submit]').click()
+            assert response.value.ok
+            page.locator("#collection-settings-tab").click()
+            expect(form.locator('[name=heatSentimentBudget]')).to_have_value("1234")
             with db.connection() as conn:
                 assert not conn.execute("SELECT 1 FROM collection_operations").fetchone()
         finally:

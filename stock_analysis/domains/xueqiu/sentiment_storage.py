@@ -12,8 +12,8 @@ KEY = "ticker_id,post_id,post_revision,version_id,input_sha256"
 MATCH = "(" + KEY + ")=(?,?,?,?,?)"
 RETENTION_US = 7 * DAY * 1000
 DEFAULT_BATCH_SIZE = 16
-MAX_BATCH_SIZE = 48
-BATCH_BYTES = 32000
+MAX_BATCH_SIZE = 64
+BATCH_BYTES = 128000
 
 
 def missing_input_days(conn, ticker, days, covered):

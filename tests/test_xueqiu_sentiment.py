@@ -124,36 +124,39 @@ def _run_progress(db):
     return run
 
 
-def test_batch_size_upgrade_preserves_results_and_honors_limits(tmp_path, monkeypatch):
+@pytest.mark.parametrize("body,expected", [("正文",64),("股"*2200,19)])
+def test_batch_size_upgrade_preserves_results_and_honors_limits(tmp_path, monkeypatch, body, expected):
     from stock_analysis.infrastructure import storage as database_storage
     with monkeypatch.context() as legacy:
         legacy.setattr(database_storage,"MIGRATIONS",database_storage.MIGRATIONS[:-1])
         db, day = setup_window(tmp_path/"upgrade.sqlite3")
         assert SentimentService(db,Provider())._classify(*storage.claim(db,floor=0))
-    assert db.initialize()["schema_version"] == 70
+    assert db.initialize()["schema_version"] == 71
     assert sentiment_read.report(db,"601919",day)["analyzed"] == 1
 
-    validated = operations.validate(dict(sentiment=True,sentiment_batch_size=32,sentiment_budget=40))
+    validated = operations.validate(dict(sentiment=True,sentiment_batch_size=64,sentiment_budget=72))
     with pytest.raises(ValueError):
-        operations.validate(dict(sentiment=True,sentiment_batch_size=49))
+        operations.validate(dict(sentiment=True,sentiment_batch_size=65))
     with db.connection(write=True) as conn:
         first = conn.execute("SELECT ticker_id,post_id,post_revision,first_source_id,version_id FROM xueqiu_post_sentiment "
                              "WHERE status='classified'").fetchone()
         ticker, original, revision, sid, version = first
         ref = reserve(conn,"xueqiu_heat",dict(validated,day=day,targets=["SH601919"],sentiment_version=version))
         captured = []
-        for post_id in range(100,140):
+        for post_id in range(100,180):
             conn.execute("""INSERT INTO xueqiu_posts SELECT ticker_id,?,revision,created_ms,author,
                 key_id,kind,original_id,source_id,batch_id,updated_us FROM xueqiu_posts
                 WHERE ticker_id=? AND post_id=? AND revision=?""", (post_id,ticker,original,revision))
-            captured.append((post_id,revision,sid,sentiment_parser.sentiment_input({"text":"正文"}, "SH601919")))
+            captured.append((post_id,revision,sid,sentiment_parser.sentiment_input({"text":body}, "SH601919")))
         storage.stage(conn,ticker,ref,version,captured,storage.clock())
         conn.execute("UPDATE collection_operations SET status='complete' WHERE operation_id=?", (ref,))
     first_batch, _, _, rows = storage.claim(db,floor=0)
-    assert len(rows) == 32
-    storage.completed(db,first_batch,rows,{i:(1,1,"表达看多") for i in range(1,33)},dict(model="luna"))
-    _, _, _, remaining = storage.claim(db,floor=0)
-    assert len(remaining) == 7
+    assert len(rows) == expected
+    assert sum(len(row["body"].encode()) for row in rows) <= 128000
+    storage.completed(db,first_batch,rows,{i:(1,1,"表达看多") for i in range(1,expected+1)},dict(model="luna"))
+    if expected == 64:
+        _, _, _, remaining = storage.claim(db,floor=0)
+        assert len(remaining) == 7
     with db.connection() as conn:
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 

@@ -62,6 +62,31 @@ def test_management(db):
         assert not conn.execute("SELECT * FROM collection_operations").fetchall()
 
 
+def test_ai_scope_is_resolved_separately_from_collection(db):
+    manager=CollectionManagement(db,None)
+    ids=[db.ensure_instrument(code) for code in ("601919","600000","000001")]
+    with db.connection(write=True) as conn:
+        group=conn.execute("INSERT INTO stock_groups(name,position) VALUES('只分析海控及非采集股',0)").lastrowid
+        conn.executemany("INSERT INTO stock_group_members(group_id,instrument_id) VALUES(?,?)",
+                        [(group,ids[0]),(group,ids[2])])
+    config=dict(codes=["SH601919","SH600000"],sentiment=True,sentiment_groups=[group],sentiment_codes=["SZ000001"],
+                sentiment_budget=765,sentiment_batch_size=32)
+    saved=manager.configure("xueqiu_heat",dict(schedule_key=None,params=config))
+    assert saved["params"]["sentiment_groups"] == [group]
+    assert saved["params"]["sentiment_codes"] == ["SZ000001"]
+    with db.connection(write=True) as conn:
+        for params, expected in [
+            (saved["params"], ["SH601919"]),
+            (operations.validate(dict(codes=config["codes"],sentiment=True)), config["codes"][::-1]),
+            (operations.validate(dict(codes=config["codes"],sentiment=True,sentiment_groups=[group+1])), []),
+        ]:
+            ref=manager.reserve(conn,"xueqiu_heat",params)
+            scope=json.loads(conn.execute("SELECT scope_json FROM collection_operations WHERE operation_id=?",(ref,)).fetchone()[0])
+            assert scope["targets"] == sorted(config["codes"])
+            assert scope["sentiment_targets"] == expected
+            conn.execute("UPDATE collection_operations SET status='complete' WHERE operation_id=?",(ref,))
+
+
 @pytest.mark.parametrize("delay",[0,163])
 def test_windows(db,delay):
     now=datetime(2026,12,26,7,tzinfo=parser.ZONE)

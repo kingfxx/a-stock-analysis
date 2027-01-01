@@ -38,26 +38,33 @@ def options(conn):
                            "default_batch_size": DEFAULT_BATCH_SIZE, "max_batch_size": MAX_BATCH_SIZE})
 
 
-def validate(params, scheduled=False):
-    if not isinstance(params, dict) or set(params) - {"mode","codes","groups","sentiment","sentiment_budget","sentiment_batch_size"}:
-        raise ValueError("雪球热度参数无效")
-    mode = params.get("mode","incremental")
-    if mode != "incremental" and (scheduled or mode not in ("check","review","window")):
-        raise ValueError("仅允许按日增量定时")
-    codes, groups = params.get("codes", []), params.get("groups", [])
+def _validate_selection(codes, groups):
     if (not isinstance(codes, list) or not isinstance(groups, list)
             or any(not isinstance(c,str) or symbol(c[2:]) != c for c in codes)
             or any(type(g) is not int or g <= 0 for g in groups)):
         raise ValueError("雪球名单无效")
+    return sorted(set(codes)), sorted(set(groups))
+
+
+def validate(params, scheduled=False):
+    if not isinstance(params, dict) or set(params) - {
+            "mode","codes","groups","sentiment","sentiment_budget","sentiment_batch_size","sentiment_codes","sentiment_groups"}:
+        raise ValueError("雪球热度参数无效")
+    mode = params.get("mode","incremental")
+    if mode != "incremental" and (scheduled or mode not in ("check","review","window")):
+        raise ValueError("仅允许按日增量定时")
+    codes, groups = _validate_selection(params.get("codes", []), params.get("groups", []))
+    ai_codes, ai_groups = _validate_selection(params.get("sentiment_codes", []),params.get("sentiment_groups", []))
     enabled, budget = params.get("sentiment", False), params.get("sentiment_budget", DEFAULT_SENTIMENT_BUDGET)
     batch_size = params.get("sentiment_batch_size", DEFAULT_BATCH_SIZE)
     if type(enabled) is not bool or type(budget) is not int or not 1 <= budget <= 5000:
         raise ValueError("逐帖分类开关或每日处理上限无效")
     if type(batch_size) is not int or not 1 <= batch_size <= MAX_BATCH_SIZE:
         raise ValueError(f"每批帖子上限必须为 1 至 {MAX_BATCH_SIZE} 的整数")
-    result = dict(mode=mode, codes=sorted(set(codes)), groups=sorted(set(groups)))
+    result = dict(mode=mode, codes=codes, groups=groups)
     if enabled and mode != "check":
-        result.update(sentiment=True, sentiment_budget=budget, sentiment_batch_size=batch_size)
+        result.update(sentiment=True, sentiment_budget=budget, sentiment_batch_size=batch_size,
+                      sentiment_codes=ai_codes, sentiment_groups=ai_groups)
     return result
 
 
@@ -80,5 +87,10 @@ def reserve(conn, params, now=None):
     if params.get("sentiment"):
         from stock_analysis.infrastructure.runtime_settings import runtime_settings
         from .sentiment_storage import model_version
+        ai_codes, ai_groups = params.get("sentiment_codes", []), params.get("sentiment_groups", [])
+        requested = set(ai_codes)
+        for group in ai_groups:
+            requested.update(groups.get(group, ()))
+        scope["sentiment_targets"] = sorted(codes & requested if ai_codes or ai_groups else codes)
         scope["sentiment_version"] = model_version(conn) if runtime_settings().models else None
     return daily_process.reserve(conn, "xueqiu_heat", scope)

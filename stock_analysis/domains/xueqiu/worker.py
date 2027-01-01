@@ -74,6 +74,8 @@ def execute(db, ref):
             WHERE operation_id=? AND status='running'""",(status,utc_now(),error,ref))
         if scope.get("sentiment") and not scope.get("sentiment_version"):
             gaps.append("逐帖分类未入队，模型未启用或未设置")
+        elif scope.get("sentiment_targets")==[]:
+            gaps.append("逐帖分类未入队，AI 名单与采集名单无交集")
         result = dict(message="、".join(gaps[:5]) or error or status, network_requests=http.requests if http else 0,
                       retries=http.retries if http else 0)
         conn.execute("""UPDATE collection_operations SET status=?,finished_at=?,result_json=?,error=?
