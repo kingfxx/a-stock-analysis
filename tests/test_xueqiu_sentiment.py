@@ -149,6 +149,33 @@ def test_invalid_output_retains_body_until_expiry(tmp_path):
     assert daily["analyzed"] == 0
 
 
+def test_daily_budget_stops_elapsed_after_final_inflight_batch(tmp_path):
+    from stock_analysis.domains.xueqiu.codec import decode_time
+
+    db, _ = setup_window(tmp_path/"daily-budget.sqlite3")
+    with db.connection(write=True) as conn:
+        ref, version, code, post, revision, sid = conn.execute("""SELECT s.batch_id, r.version_id, r.ticker_id,
+            r.post_id,r.post_revision,r.first_source_id FROM xueqiu_post_sentiment r
+            JOIN collection_sources s ON s.id=r.first_source_id WHERE r.status='no_text'""").fetchone()
+        ref = conn.execute("SELECT operation_id FROM collection_batches WHERE id=?",(ref,)).fetchone()[0]
+        conn.execute("""UPDATE collection_operations SET finished_at=started_at,
+            scope_json=json_set(scope_json,'$.sentiment_budget',1) WHERE operation_id=?""",(ref,))
+        storage.stage(conn,code,ref,version,[(post,revision,sid,
+            sentiment_parser.sentiment_input({"text":"仍看多"},"SH601919"))],storage.clock())
+    batch, _, _, rows = storage.claim(db)
+    processing = _run_progress(db)
+    assert processing["display_status"] == "ai_running"
+    assert processing["display_finished_at"] is None
+    finished = storage.clock()
+    storage.completed(db,batch,rows,{1:(1,1,"继续持有")},dict(model="luna"),now=finished)
+    result = _run_progress(db)
+    assert result["display_status"] == "complete" and result["display_finished_at"] == decode_time(finished)
+    assert result["sentiment"]["phase"] == "ai_budget" and not result["sentiment"]["active"]
+    assert result["sentiment"]["counts"]["queued"] == 1
+    assert not storage.ready(db)
+    assert storage.claim(db) is None
+
+
 def _run_progress(db):
     from stock_analysis.collection.collection_management import CollectionManagement
     manager = CollectionManagement(db,None)

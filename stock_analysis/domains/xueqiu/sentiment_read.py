@@ -59,7 +59,7 @@ def attach_run_progress(conn, runs):
             counts = {row[0]:row[1] for row in counts_rows}
             last_update = max((row[2] for row in counts_rows),default=None)
         batches = conn.execute("""SELECT count(*),coalesce(sum(status='succeeded'),0),sum(input_tokens),
-              sum(output_tokens) FROM xueqiu_sentiment_batches WHERE operation_id=?""", (ref,)).fetchone()
+              sum(output_tokens),max(finished_us) FROM xueqiu_sentiment_batches WHERE operation_id=?""", (ref,)).fetchone()
         latest = conn.execute("""SELECT error_code FROM xueqiu_sentiment_batches
             WHERE operation_id=? ORDER BY id DESC LIMIT 1""", (ref,)).fetchone()
         running, queued = counts.get("running",0), counts.get("queued",0)
@@ -67,16 +67,17 @@ def attach_run_progress(conn, runs):
         if backfill:
             incomplete = incomplete or any(item["unverified"] or item["missing_text_days"] for item in backfill["stocks"])
         budget = scope.get("sentiment_budget")
-        active = bool(running or (queued and run["status"] in ("running","complete","failed")
-                                  and not run.get("cancel_requested")))
+        can_queue = queued and run["status"] in ("running","complete","failed") and not run.get("cancel_requested")
+        budget_exhausted = bool(can_queue and budget is not None and used >= budget)
+        active = bool(running or (can_queue and not budget_exhausted))
         if running:
             phase = "ai_running"
+        elif budget_exhausted:
+            phase = "ai_budget"
         elif not active:
             phase = "ai_partial" if incomplete or not model or (queued and run.get("cancel_requested")) else "complete"
         elif paused:
             phase = "ai_paused"
-        elif budget is not None and used >= budget:
-            phase = "ai_budget"
         else:
             phase = "ai_running" if counts.get("classified") else "ai_queued"
         run["sentiment"] = dict(model=model[0] if model else None, counts=counts, active=active,
@@ -86,9 +87,10 @@ def attach_run_progress(conn, runs):
         if backfill is not None:
             run["sentiment"]["backfill"] = backfill
         if run["status"]=="complete":
-            run["display_status"] = phase
+            run["display_status"] = "complete" if phase=="ai_budget" else phase
+            last_activity = batches[4] if phase=="ai_budget" else last_update
             run["display_finished_at"] = None if active else max(
-                (value for value in (run.get("finished_at"),decode_time(last_update)) if value),default=None)
+                (value for value in (run.get("finished_at"),decode_time(last_activity)) if value),default=None)
 
 
 def _backfill_progress(conn,ref,scope):

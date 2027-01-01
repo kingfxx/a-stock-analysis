@@ -55,11 +55,20 @@ def test_management(db):
     manager=CollectionManagement(db,None)
     task=next(t for t in manager.read()["tasks"] if t["task_key"]=="xueqiu_heat")
     assert not task["schedule"]["enabled"] and task["schedule"]["local_time"]=="07:00"
+    assert (task["sentiment"]["default_budget"],task["sentiment"]["max_budget"]) == (1000,10_000)
     manager.configure("xueqiu_heat",dict(enabled=True,local_time="07:00",params={"mode":"incremental"}))
     with pytest.raises(ValueError):
         manager.configure("xueqiu_heat",dict(local_time="07:01"))
     with db.connection() as conn:
         assert not conn.execute("SELECT * FROM collection_operations").fetchall()
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_daily_sentiment_budget_accepts_up_to_ten_thousand(scheduled):
+    params = dict(sentiment=True,sentiment_budget=10_000)
+    assert operations.validate(params,scheduled=scheduled)["sentiment_budget"] == 10_000
+    with pytest.raises(ValueError,match="10,000"):
+        operations.validate(dict(params,sentiment_budget=10_001),scheduled=scheduled)
 
 
 def test_ai_scope_is_resolved_separately_from_collection(db):

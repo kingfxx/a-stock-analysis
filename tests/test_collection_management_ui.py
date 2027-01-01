@@ -1195,7 +1195,8 @@ def test_heat_schedule_scope(live):
             expect(preview.locator('details div')).to_contain_text('海控 SH601919')
             expect(form.locator('[data-heat-preview]')).to_contain_text("关注 2 只，首次建档 2 只")
             form.locator('[name=heatSentiment]').check()
-            form.locator('[name=heatSentimentBudget]').fill("2345")
+            expect(form.locator('[name=heatSentimentBudget]')).to_have_attribute("max","10000")
+            form.locator('[name=heatSentimentBudget]').fill("10000")
             form.locator('[name=heatSentimentBatchSize]').fill("36")
             ai_stock=form.locator('[data-heat-options=heatSentimentCode]')
             assert ai_stock.locator('input').evaluate_all('els=>els.map(e=>e.value)')==['SH600036','SH601919']
@@ -1222,17 +1223,17 @@ def test_heat_schedule_scope(live):
             assert response.value.ok
             identity=response.value.json()["schedule_key"]
             expect(form.locator('[name=schedule_key]')).to_have_value(identity)
-            expect(form.locator('[name=heatSentimentBudget]')).to_have_value("2345")
+            expect(form.locator('[name=heatSentimentBudget]')).to_have_value("10000")
             page.reload()
             form.locator("..").locator(":scope > summary").click()
             expect(form.locator('[name=heatSentiment]')).to_be_checked()
-            expect(form.locator('[name=heatSentimentBudget]')).to_have_value("2345")
+            expect(form.locator('[name=heatSentimentBudget]')).to_have_value("10000")
             expect(form.locator('[name=heatSentimentBatchSize]')).to_have_value("36")
             expect(form.locator(f'[name=heatSentimentGroup][value="{g}"]')).to_be_checked()
             page.locator("#collection-overview-tab").click()
             page.locator(f'[data-schedule-id="{identity}"] [data-schedule-edit]').click()
             editor=page.locator('[data-schedule-editor]')
-            expect(editor.locator('[name=heatSentimentBudget]')).to_have_value("2345")
+            expect(editor.locator('[name=heatSentimentBudget]')).to_have_value("10000")
             editor.locator('[name=heatSentimentBudget]').fill("1234")
             with page.expect_response(lambda r: r.request.method=="POST" and "schedule" in r.url) as response:
                 editor.locator('button[type=submit]').click()
@@ -1286,6 +1287,9 @@ def test_manual_heat_sentiment_backfill_sends_dates(live, link_only):
             if link_only:
                 form.locator('[name=heatBackfillLinks]').check()
                 expect(form.locator('[name=heatSentiment]')).to_be_hidden()
+            else:
+                expect(form.locator('[name=heatSentimentBudget]')).to_have_attribute("max","10000")
+                form.locator('[name=heatSentimentBudget]').fill("10000")
             form.locator('[name=heatBackfillStart]').fill(start)
             form.locator('[name=heatBackfillEnd]').fill(end.isoformat())
             page.on("dialog",lambda dialog:dialog.accept())
@@ -1300,5 +1304,6 @@ def test_manual_heat_sentiment_backfill_sends_dates(live, link_only):
                 assert scope["link_only"] and "sentiment_version" not in scope
             else:
                 assert scope["sentiment_targets"] == ["SH601600"]
+                assert scope["sentiment_budget"] == 10_000
         finally:
             browser.close()

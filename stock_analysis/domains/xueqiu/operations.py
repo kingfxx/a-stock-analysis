@@ -7,6 +7,7 @@ from .parser import ZONE, closed_day, symbol
 from .sentiment_storage import DEFAULT_BATCH_SIZE, MAX_BATCH_SIZE
 
 DEFAULT_SENTIMENT_BUDGET = 1000
+MAX_SENTIMENT_BUDGET = 10_000
 SENTIMENT_BACKFILL = "sentiment_backfill"
 DEFAULT_BACKFILL_DAYS = 14
 
@@ -37,6 +38,7 @@ def options(conn):
     return dict(account=status(conn), candidates=stocks, groups=groups, session_present=profile().is_dir(),
                 snapshot=dict(latest) if latest else None,
                 sentiment={**task_status(conn), "default_budget": DEFAULT_SENTIMENT_BUDGET,
+                           "max_budget": MAX_SENTIMENT_BUDGET,
                            "default_batch_size": DEFAULT_BATCH_SIZE, "max_batch_size": MAX_BATCH_SIZE})
 
 
@@ -60,8 +62,10 @@ def validate(params, scheduled=False):
     ai_codes, ai_groups = _validate_selection(params.get("sentiment_codes", []),params.get("sentiment_groups", []))
     enabled, budget = params.get("sentiment", False), params.get("sentiment_budget", DEFAULT_SENTIMENT_BUDGET)
     batch_size = params.get("sentiment_batch_size", DEFAULT_BATCH_SIZE)
-    if type(enabled) is not bool or type(budget) is not int or not 1 <= budget <= 5000:
-        raise ValueError("逐帖分类开关或每日处理上限无效")
+    if type(enabled) is not bool:
+        raise ValueError("逐帖分类开关无效")
+    if type(budget) is not int or not 1 <= budget <= MAX_SENTIMENT_BUDGET:
+        raise ValueError(f"AI 每日预算必须为 1 至 {MAX_SENTIMENT_BUDGET:,} 帖")
     if type(batch_size) is not int or not 1 <= batch_size <= MAX_BATCH_SIZE:
         raise ValueError(f"每批帖子上限必须为 1 至 {MAX_BATCH_SIZE} 的整数")
     result = dict(mode=mode, codes=codes, groups=groups)

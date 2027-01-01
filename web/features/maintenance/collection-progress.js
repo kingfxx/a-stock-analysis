@@ -2,7 +2,7 @@
 (()=>{'use strict';
 const labels={sina:'新浪财经',tencent:'腾讯行情',baidu:'百度股市通',csindex:'中证指数',legu:'乐咕乐股',sws:'申万宏源',eastmoney:'东方财富',hkexnews:'港交所披露易',stockanalysis:'Stock Analysis',sse:'上海航运交易所',mot:'交通运输部',user_excel:'本地研究资料',cninfo:'巨潮资讯',local:'本地'};
 const statuses={running:'运行中',complete:'执行完成',failed:'失败',cancelled:'已停止',pending:'待恢复',
-  ai_running:'AI 分类中',ai_queued:'等待 AI 分类',ai_budget:'等待 AI 预算重置',ai_paused:'AI 暂停',ai_partial:'AI 分类有缺口'};
+  ai_running:'AI 分类中',ai_queued:'等待 AI 分类',ai_budget:'已达每日 AI 预算，剩余帖子保留在队列',ai_paused:'AI 暂停',ai_partial:'AI 分类有缺口'};
 const runStatus=run=>run?.display_status||run?.status;
 const statusLabel=run=>run?.status==='running'&&run.sentiment?.active
   ? '采集中 · '+statuses[run.sentiment.phase]

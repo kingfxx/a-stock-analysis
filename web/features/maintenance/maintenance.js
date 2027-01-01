@@ -338,7 +338,7 @@
         + `<div class="heat-ai-settings" data-heat-ai-settings>
           <label class="heat-ai-toggle"><input type="checkbox" name="heatSentiment" ${scheduled&&saved.sentiment?'checked':''}>启用 AI 逐帖分类</label>
           <label data-heat-ai-budget hidden>AI 每日预算（帖）<input type="number" name="heatSentimentBudget"
-            min="1" max="5000" value="${scheduled?saved.sentiment_budget??budget:budget}" required disabled>
+            min="1" max="${task.sentiment?.max_budget??10000}" value="${scheduled?saved.sentiment_budget??budget:budget}" required disabled>
           </label><label data-heat-ai-batch hidden>每批最多（帖）<input type="number" name="heatSentimentBatchSize"
             min="1" max="${maxBatchSize}" value="${scheduled?saved.sentiment_batch_size??batchSize:batchSize}" required disabled>
           </label>
