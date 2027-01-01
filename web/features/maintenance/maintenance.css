@@ -105,6 +105,11 @@
 .heat-picker .collection-provider-options label{overflow-wrap:anywhere}
 .collection-fields [data-heat-preview]{flex:1 0 100%;min-width:0;max-width:100%;font-size:13px;color:var(--muted);line-height:1.7;overflow-wrap:anywhere}
 .collection-fields [data-heat-preview] details{margin:0}
+.heat-ai-settings {
+  display:flex; align-items:end; flex-wrap:wrap; gap:10px 14px; max-width:100%;
+}
+.collection-fields .heat-ai-toggle { min-height:36px; }
+.heat-ai-settings input[type=number] { width:9ch; }
 [data-heat-preview] summary{color:var(--cyan)}
 [data-heat-preview] details div{max-height:8em;overflow:auto;padding:6px 0}
 

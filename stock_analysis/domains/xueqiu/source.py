@@ -10,6 +10,8 @@ class Source:
         self.browser = browser
         self.http = browser.http
         self.secret = secret
+        self.sentiment_enabled = False
+        self.sentiment_inputs = {}
 
     def ranking(self, batch):
         return self.browser.call(self.board(batch))
@@ -125,6 +127,9 @@ class Source:
             parsed_source(self.http.db,sid,error="讨论结构异常")
             raise ValueError("讨论结构异常") from None
         parsed_source(self.http.db,sid,fields=["post_id","created_ms","kind","author"])
+        if self.sentiment_enabled:
+            from .sentiment_parser import sentiment_input
+            self.sentiment_inputs = {row["id"]: sentiment_input(row, ticker) for row in payload["list"]}
         return result,sid
 
     async def require_login(self):

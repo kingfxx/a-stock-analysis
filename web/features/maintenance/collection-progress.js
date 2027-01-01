@@ -1,6 +1,31 @@
 /* Shared collector progress: counts remain distinct from rows and coverage. */
 (()=>{'use strict';
 const labels={sina:'新浪财经',tencent:'腾讯行情',baidu:'百度股市通',csindex:'中证指数',legu:'乐咕乐股',sws:'申万宏源',eastmoney:'东方财富',hkexnews:'港交所披露易',stockanalysis:'Stock Analysis',sse:'上海航运交易所',mot:'交通运输部',user_excel:'本地研究资料',cninfo:'巨潮资讯',local:'本地'};
+const statuses={running:'运行中',complete:'执行完成',failed:'失败',cancelled:'已停止',pending:'待恢复',
+  ai_running:'AI 分类中',ai_queued:'等待 AI 分类',ai_budget:'等待 AI 预算重置',ai_paused:'AI 暂停',ai_partial:'AI 分类有缺口'};
+const runStatus=run=>run?.display_status||run?.status;
+const statusLabel=run=>statuses[runStatus(run)]||runStatus(run)||'尚无运行';
+const active=run=>run?.status==='running'||Boolean(run?.sentiment?.active);
+
+function renderSentiment(list,run){
+ const ai=run.sentiment;
+ if(!ai)return;
+ const counts=ai.counts||{}, total=Object.values(counts).reduce((sum,count)=>sum+count,0);
+ const item=document.createElement('li'),title=document.createElement('strong'), body=document.createElement('div');
+ title.textContent='AI 逐帖分类 · '+(ai.model||'未设置模型');
+ const countLabels={queued:'待处理',running:'处理中',failed:'失败',no_text:'缺正文',expired:'已过期',cancelled:'已停止'};
+ const details=Object.entries(countLabels).filter(([key])=>counts[key]).map(([key,label])=>label+' '+counts[key]+' 条');
+ const lines=[total?'已分类 '+(counts.classified||0)+' / '+total+' 条':'尚无帖子进入分类',statuses[ai.phase],...details];
+ if(Number.isInteger(ai.budget))lines.push('今日提交 '+ai.submitted_today+' / '+ai.budget+' 条');
+ if(ai.batch_count)lines.push('成功批次 '+ai.succeeded_batches+' / '+ai.batch_count);
+ if(Number.isInteger(ai.input_tokens)&&Number.isInteger(ai.output_tokens))lines.push('已记录 '+(ai.input_tokens+ai.output_tokens).toLocaleString('zh-CN')+' tokens');
+ if(ai.paused_until)lines.push('暂停至 '+window.DashboardTime.format(ai.paused_until,'—'));
+ if(ai.last_error)lines.push('最近批次 '+ai.last_error);
+ body.textContent=lines.join(' · ');
+ item.className='collection-ai-progress';
+ item.append(title,body);list.append(item);
+}
+
 function renderDataCounts(summary,list,result){
 if(result.provider_counts?.length){
  summary.textContent+=' 来源写入：'+result.provider_counts.map(counts=>`${labels[counts.provider]||counts.provider} ${Number.isInteger(counts.written)?`${counts.unrecorded_segments?'已知 ':''}${counts.written} 条${counts.unrecorded_segments?'（部分未记录）':''}`:'未记录写入数'}`).join('；')+'。';
@@ -46,7 +71,8 @@ function renderStocks(list,result){
  li.append(details);list.append(li);
 }
 function renderElapsed(summary,operation){
- const start=Date.parse(operation.started_at||''),end=Date.parse(operation.finished_at||'');
+ const finish=Object.hasOwn(operation,'display_finished_at')?operation.display_finished_at:operation.finished_at;
+ const start=Date.parse(operation.started_at||''),end=Date.parse(finish||'');
  if(!Number.isFinite(start))return;
  const seconds=Math.max(0,((Number.isFinite(end)?end:Date.now())-start)/1000),whole=Math.floor(seconds),hours=Math.floor(whole/3600),minutes=Math.floor((whole%3600)/60),remainder=whole%60;
  const value=hours?`${hours}小时${minutes}分${remainder}秒`:minutes?`${minutes}分${remainder}秒`:`${remainder}秒`;
@@ -57,11 +83,14 @@ if(!operation){summary.textContent='尚未执行采集。';return;}
 if(!work||!Number.isInteger(work.total)){
  const progress=result.collection_progress;
  summary.textContent=progress?.message||result.message||'该历史任务未记录总进度。';
+ if(operation.sentiment && operation.status==='complete'){
+   summary.textContent='雪球采集已结束。'+(result.message&&result.message!=='complete'?result.message+'。':'');
+ }
  if(progress?.interfaces){for(const [key,counts] of Object.entries(progress.interfaces)){const item=document.createElement('li');item.textContent=`${({income:'利润表',balance:'资产负债表',cashflow:'现金流量表',performance:'业绩指标'})[key]||key}：${counts.status||'待执行'} · 页 ${counts.page??'未记录'}/${counts.pages??'未记录'} · 数据 ${counts.records??'未记录'}/${counts.total??'未记录'} 行`;list.append(item);}}
  else if(progress){const item=document.createElement('li');item.textContent=`阶段：${progress.phase||'未记录'} · 页 ${progress.page??'未记录'}/${progress.pages??'未记录'} · 数据 ${progress.records??'未记录'}/${progress.total??'未记录'} 行`;list.append(item);}
  if(operation.status==='failed')summary.textContent+=' 任务未完成；已发布分段保留，详细诊断见运行记录。';
  else if(operation.status==='cancelled')summary.textContent+=' 已停止；已完成分段保留。';
- renderDataCounts(summary,list,result);renderStocks(list,result);renderElapsed(summary,operation);return;
+ renderSentiment(list,operation);renderDataCounts(summary,list,result);renderStocks(list,result);renderElapsed(summary,operation);return;
 }
 const processed=(work.success||0)+(work.skipped||0)+(work.failed||0)+(work.cancelled||0),total=work.total;
 if(total===0)summary.textContent=work.phase==='planning'?'正在统计本轮采集任务…':'本轮没有需要采集的任务（0/0）。';
@@ -79,7 +108,7 @@ const recordedProviders=errorInfo&&typeof errorInfo==='object'?Object.keys(error
 const sources=[...new Set([...failedProviders,...recordedProviders])];
 summary.textContent+=sources.length?` 错误摘要：${sources.join('、')}来源有任务失败；详细诊断已保存在任务记录中。`:' 错误摘要：采集未能完成，详细诊断已保存在任务记录中。';}
 else if(operation.status==='cancelled')summary.textContent+=' 已停止；已完成分段保留。';
-renderDataCounts(summary,list,result);renderStocks(list,result);renderElapsed(summary,operation);
+renderSentiment(list,operation);renderDataCounts(summary,list,result);renderStocks(list,result);renderElapsed(summary,operation);
 }
-window.CollectionProgress={render};
+window.CollectionProgress={render,runStatus,statusLabel,active};
 })();

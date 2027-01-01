@@ -59,6 +59,10 @@ DESCRIPTIONS={
  'xueqiu_author_keys':('雪球热度','匿名作者密钥版本指纹'),
  'xueqiu_posts':('雪球热度','讨论元数据与修订'),
  'xueqiu_coverage':('雪球热度','每日窗口覆盖证据'),
+ 'xueqiu_sentiment_versions':('雪球热度','逐帖分类的模型与口径版本'),
+ 'xueqiu_sentiment_batches':('雪球热度','逐帖模型批次、执行状态和实际用量'),
+ 'xueqiu_post_sentiment':('雪球热度','帖子分类、短理由和覆盖状态'),
+ 'xueqiu_sentiment_inputs':('雪球热度','等待分类的临时清洗正文'),
  'etf_daily_shares':('ETF','沪深 ETF 每日总份额与来源精度'),
  'etf_daily_prices':('ETF','ETF 未复权日行情、成交额及来源扩展字段'),
  'etf_cash_dividend_events':('ETF','ETF 逐笔现金分红、发放日及来源版本'),
@@ -176,10 +180,17 @@ def quote(name):
 
 
 def table_time(conn, name, columns):
-    if name == 'xueqiu_posts' and 'updated_us' in columns:
+    xueqiu_times = {'xueqiu_posts':'updated_us','xueqiu_post_sentiment':'updated_us',
+                    'xueqiu_sentiment_versions':'created_us','xueqiu_sentiment_inputs':'queued_us'}
+    xueqiu_time = xueqiu_times.get(name)
+    if xueqiu_time in columns:
         from stock_analysis.domains.xueqiu.codec import decode_time
-        latest = conn.execute('SELECT max(updated_us) FROM xueqiu_posts').fetchone()[0]
-        return decode_time(latest), 'updated_us（UTC 微秒）'
+        latest = conn.execute(f'SELECT max({xueqiu_time}) FROM {quote(name)}').fetchone()[0]
+        return decode_time(latest), xueqiu_time+'（UTC 微秒）'
+    if name == 'xueqiu_sentiment_batches':
+        from stock_analysis.domains.xueqiu.codec import decode_time
+        latest = conn.execute('SELECT max(coalesce(finished_us,started_us)) FROM xueqiu_sentiment_batches').fetchone()[0]
+        return decode_time(latest), 'finished_us／started_us（UTC 微秒）'
     if name in ('market_trading_calendar','market_trading_calendar_state'):
         row=conn.execute('SELECT checked_at FROM market_trading_calendar_state WHERE id=1').fetchone()
         return row[0] if row else None, 'market_trading_calendar_state.checked_at'

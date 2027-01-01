@@ -1,4 +1,5 @@
 from datetime import timedelta
+import sqlite3
 
 from stock_analysis.infrastructure.storage import utc_now
 from stock_analysis.collection.publication_counts import counts, observe
@@ -35,7 +36,7 @@ def save_rank(conn, day, acquired, names, source, batch):
     return official
 
 
-def publish(conn, ticker, day, batch, followed, records, oldest, newest, version, reason=None):
+def publish(conn, ticker, day, batch, followed, records, oldest, newest, version, reason=None, *, sentiment=None):
     start = boundary(day)
     stamp = utc_now()
     totals = counts(0)
@@ -47,6 +48,7 @@ def publish(conn, ticker, day, batch, followed, records, oldest, newest, version
         key = conn.execute("SELECT id FROM xueqiu_author_keys WHERE version=?", (version,)).fetchone()
         key_id = key[0] if key else conn.execute(
             "INSERT INTO xueqiu_author_keys(version,updated_at) VALUES(?,?)", (version, stamp)).lastrowid
+        captured = []
         for p, sid in records:
             if not start <= p.created < start + DAY:
                 continue
@@ -56,9 +58,23 @@ def publish(conn, ticker, day, batch, followed, records, oldest, newest, version
             fact = (p.created, p.author, key_id, KINDS[p.kind], p.original)
             totals["returned"] += 1
             observe(totals, tuple(last)[1:] if last else None, fact)
+            revision = last[0] if last else 0
             if not last or tuple(last)[1:] != fact:
+                revision += 1
                 conn.execute("INSERT INTO xueqiu_posts VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                             (code, p.id, last[0]+1 if last else 1, *fact, sid, batch, updated))
+                             (code, p.id, revision, *fact, sid, batch, updated))
+            if sentiment and p.id in sentiment[2]:
+                captured.append((p.id, revision, sid, sentiment[2][p.id]))
+        if captured:
+            from .sentiment_storage import stage
+            conn.execute("SAVEPOINT xq_sentiment")
+            try:
+                stage(conn, code, sentiment[0], sentiment[1], captured, updated, only_missing=sentiment[3])
+            except (sqlite3.IntegrityError, ValueError) as exc:
+                conn.execute("ROLLBACK TO xq_sentiment")
+                totals["sentiment_error"] = type(exc).__name__
+            finally:
+                conn.execute("RELEASE xq_sentiment")
     conn.execute("INSERT INTO xueqiu_coverage VALUES(?,?,?,?,?,?,?,?,?)",
                  (ticker, day.isoformat(), batch, not reason, followed, oldest, newest, reason, stamp))
     return totals

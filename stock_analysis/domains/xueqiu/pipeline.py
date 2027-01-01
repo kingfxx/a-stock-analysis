@@ -15,16 +15,18 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
     http = source.http
     gaps = []
 
-    def begin(kind, ticker=None):
+    def begin(kind, ticker=None, *, start=day, sentiment_days=()):
         http.check_cancelled()
-        return begin_batch(db,ref,"xueqiu."+kind,"xueqiu",day.isoformat(),(day+timedelta(days=1)).isoformat(),
+        return begin_batch(db,ref,"xueqiu."+kind,"xueqiu",start.isoformat(),(day+timedelta(days=1)).isoformat(),
             domain="xueqiu", frequency="daily", parser_version="xq-v2", universe_version=universe,
-            scope=dict(code=ticker, evidence_mode="metadata_only", phase=kind))
+            scope=dict(code=ticker, evidence_mode="metadata_only", phase=kind,
+                       sentiment_days=[item.isoformat() for item in sorted(sentiment_days)]))
 
     with db.connection() as conn:
         manual = scope.get("trigger") != "scheduled"
         top = frozen(conn,day,manual=manual)
-    if not top or scope["mode"] == "check":
+    window_only = scope["mode"] == "window"
+    if not window_only and (not top or scope["mode"] == "check"):
         batch = begin("ranking")
         try:
             names, sid = source.ranking(batch)
@@ -46,11 +48,15 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
                 raise
             gaps.append("榜单结构校验失败")
 
-    def scan(ticker, history, floor):
-        batch = begin("history" if history else "discussion",ticker)
+    def scan(ticker, history, floor, *, sentiment_days=None, skipped=(), combined_history=False):
+        kind = "history" if history or combined_history else "sentiment_discussion" if sentiment_days else "discussion"
+        batch = begin(kind,ticker,start=floor if kind=="sentiment_discussion" else day,
+                      sentiment_days=sentiment_days or ())
         try:
+            selected_version = scope.get("sentiment_version") if not history and ticker in watch else None
             gap = scan_pages(db,ref,batch,ticker,day,source,now,version,
-                             followed=ticker in watch,history=history,floor=floor)
+                             followed=ticker in watch,history=history,floor=floor,sentiment_version=selected_version,
+                             sentiment_days=sentiment_days,skipped=skipped)
             if gap:
                 gaps.append(gap)
             return gap
@@ -59,7 +65,10 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
             raise
 
     history = []
-    for ticker in dict.fromkeys(top + watch):
+    recent = [day-timedelta(days=offset) for offset in range(3)]
+    for ticker in dict.fromkeys(watch if window_only else top + watch):
+        needs_sentiment = set()
+        covered = set()
         with db.connection() as conn:
             done = conn.execute("SELECT max(followed) FROM xueqiu_coverage WHERE ticker=? AND day=? AND complete",
                                 (ticker,day.isoformat())).fetchone()[0]
@@ -67,20 +76,39 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
             prior = conn.execute("""SELECT 1 FROM xueqiu_coverage c JOIN collection_batches b ON b.id=c.batch_id
                 WHERE c.ticker=? AND b.dataset='xueqiu.history' AND b.scope_start=? AND b.status='complete'
                 AND (b.coverage_status='complete' OR c.reason='达到可见页上限')""",(ticker,day.isoformat())).fetchone()
-        if done is None or (ticker in watch and not done) or scope["mode"]=="review":
+            if scope["mode"]=="incremental" and scope.get("sentiment_version") and ticker in watch:
+                from .sentiment_storage import missing_input_days
+                covered = {date.fromisoformat(row[0]) for row in conn.execute(
+                    "SELECT day FROM xueqiu_coverage WHERE ticker=? AND day BETWEEN ? AND ? AND complete AND followed",
+                    (ticker,recent[-1].isoformat(),day.isoformat()))}
+                needs_sentiment = missing_input_days(conn,ticker,recent,covered)
+        needs_history = not window_only and ticker in watch and floor != day and (not prior or scope["mode"]=="review")
+        if needs_sentiment:
+            oldest = min(needs_sentiment)
+            limit = (min(floor,oldest) if floor else None) if needs_history else oldest
+            scan(ticker,False,limit,sentiment_days=needs_sentiment,skipped=covered-needs_sentiment,
+                 combined_history=needs_history)
+            continue
+        if done is None or (ticker in watch and not done) or scope["mode"] in ("review","window"):
             if scan(ticker,False,day):
                 continue
-        if ticker in watch and floor != day and (not prior or scope['mode']=='review'):
+        if needs_history:
             history.append((ticker,floor))
     for ticker,floor in history:
         scan(ticker,True,floor)
     return gaps
 
 
-def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=False,floor=None):
+def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=False,floor=None,
+               sentiment_version=None,sentiment_days=None,skipped=()):
     """Publish closed segments in descending order, retaining each response's own batch."""
     http = source.http
-    known, records = {}, []
+    known, records, inputs = {}, [], {}
+    if sentiment_version or hasattr(source, "sentiment_enabled"):
+        source.sentiment_enabled = sentiment_version is not None
+    capture_days = sentiment_days if sentiment_days is not None else {day} if sentiment_version else set()
+    capture_starts = [boundary(item) for item in capture_days]
+    errors = []
     totals = counts(0)
     last, newest, oldest = None, None, None
     if now().timestamp()*1000 < boundary(day)+DAY:
@@ -118,24 +146,35 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
         newest = newest or fresh[0].created
         oldest = last
         records.extend((p,sid) for p in fresh)
+        if capture_days:
+            inputs.update((p.id,source.sentiment_inputs[p.id]) for p in fresh
+                          if any(start <= p.created < start+DAY for start in capture_starts))
         while oldest < boundary(cursor):
             http.check_cancelled()
-            with db.connection(write=True) as conn:
-                from .profile_guard import validate_version
-                validate_version(conn, version)
-                segment = publish(conn,ticker,cursor,batch,followed,records,oldest,newest,version)
-                for key,value in segment.items():
-                    totals[key] += value
-            if not history or cursor == floor:
-                finish_batch(db,batch,"complete","complete",result=dict(pages=page,duplicates=duplicates,**published(totals)))
-                return
+            if cursor not in skipped:
+                with db.connection(write=True) as conn:
+                    from .profile_guard import validate_version
+                    validate_version(conn, version)
+                    options = {"sentiment": (ref,sentiment_version,inputs,sentiment_days is not None)} if cursor in capture_days else {}
+                    segment = publish(conn,ticker,cursor,batch,followed,records,oldest,newest,version,**options)
+                    sentiment_error = segment.pop("sentiment_error",None)
+                    if sentiment_error:
+                        errors.append(f"{cursor} {sentiment_error}")
+                    for key,value in segment.items():
+                        totals[key] += value
+            if (not history and sentiment_days is None) or cursor == floor:
+                finish_batch(db,batch,"complete","complete",result=dict(
+                    pages=page,duplicates=duplicates,sentiment_error=errors or None,**published(totals)))
+                return f"{ticker} 正文入队失败（{'、'.join(errors)}）" if errors else None
             cursor -= timedelta(days=1)
             records = [(p,s) for p,s in records if p.created < boundary(cursor)+DAY]
         reason = "达到可见页上限"
         if page >= maximum:
             break
-    with db.connection(write=True) as conn:
-        publish(conn,ticker,cursor,batch,followed,[],oldest,newest,version,reason)
+    if cursor not in skipped:
+        with db.connection(write=True) as conn:
+            publish(conn,ticker,cursor,batch,followed,[],oldest,newest,version,reason)
     message = f"{ticker} 第{page}页 {cursor} {reason}"
-    finish_batch(db,batch,"complete","partial",error=message,result=dict(pages=page,duplicates=duplicates,**published(totals)))
+    finish_batch(db,batch,"complete","partial",error=message,result=dict(
+        pages=page,duplicates=duplicates,sentiment_error=errors or None,**published(totals)))
     return message

@@ -2,7 +2,8 @@ from datetime import date, timedelta
 
 from .codec import KINDS, decode_ticker
 from .metrics import measures
-from .parser import symbol, boundary
+from .parser import symbol, boundary, DAY
+from .sentiment_read import daily_series
 from .storage import selected_rankings
 
 
@@ -26,7 +27,9 @@ def report(db, code):
                 watches.setdefault(day,[]).append(ticker)
             if complete:
                 covered.setdefault(day,{})[ticker]=[0,0,0,0]
-        start = boundary(date.fromisoformat(dates[0]))
+        first_day = date.fromisoformat(dates[0])
+        start = boundary(first_day)
+        sentiment = daily_series(conn,target,start,boundary(date.fromisoformat(dates[-1]))+DAY)
         for code_id,offset,p,u,a,unknown in conn.execute("""
             SELECT ticker_id, (created_ms-?)/86400000 AS n, count(*),count(DISTINCT author),
                    count(DISTINCT CASE WHEN kind=? THEN author END),sum(author IS NULL)
@@ -38,7 +41,7 @@ def report(db, code):
             if ticker in covered.get(day,{}):
                 covered[day][ticker]=[p,u,a,unknown]
     days=[]
-    cursor=date.fromisoformat(dates[0])
+    cursor=first_day
     while cursor.isoformat()<=dates[-1]:
         day=cursor.isoformat()
         rows=covered.get(day,{})
@@ -47,7 +50,8 @@ def report(db, code):
         for key,row in scores.items():
             row["unknown"]=rows[key][3]
         category="交易日" if day in calendar else "非交易日" if first and first<=day<=last else "日历未知"
+        offset = (cursor-first_day).days
         days.append(dict(day=day,weekend=cursor.weekday()>=5,category=category,board=board,
-                         bases=bases,scores=scores,watch=watches.get(day,[])))
+                         bases=bases,scores=scores,watch=watches.get(day,[]),sentiment=sentiment.get(offset,[])))
         cursor+=timedelta(days=1)
     return dict(target=target,days=days)

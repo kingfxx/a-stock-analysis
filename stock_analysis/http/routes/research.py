@@ -144,9 +144,19 @@ class ResearchRoutes:
         from stock_analysis.domains.xueqiu.read import report
         try:
             query = parse_qs(parsed.query, keep_blank_values=True)
-            if set(query) != {'code'} or len(query['code']) != 1:
+            if set(query) - {'code','day','version','offset'} or 'code' not in query or any(len(v)!=1 for v in query.values()):
                 raise ValueError('请指定一只沪深股票')
-            self._ai_reply(report(app.data.services()[0].db, query['code'][0]))
+            db = app.data.services()[0].db
+            if 'day' in query:
+                from stock_analysis.domains.xueqiu.sentiment_read import report as sentiment_report
+                version = int(query['version'][0]) if 'version' in query else None
+                offset = int(query.get('offset',['0'])[0])
+                data = sentiment_report(db, query['code'][0], query['day'][0], version, offset)
+            elif set(query) == {'code'}:
+                data = report(db, query['code'][0])
+            else:
+                raise ValueError('请指定归属日')
+            self._ai_reply(data)
         except ValueError as exc:
             self._ai_reply({'error':str(exc)},400)
         return True

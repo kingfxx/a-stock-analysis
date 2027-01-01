@@ -15,6 +15,13 @@
   const dates={from:null,day:null};
   let calendarField, month, chartDays=[];
   let sort = defaultSort();
+  let sentimentRequest=0, sentimentDay, sentimentOffset=0, sentimentNext=null;
+  let sentimentChoice=null;
+  const sentimentSeries=[['bullish','看多','#ff9698','#a93d41'],['bearish','看空','#70d6ad','#197559'],
+    ['neutral','中立','#9ebfed','#3d6290']];
+  const sentimentLightColors=new Map(sentimentSeries.map(([,,dark,light])=>[dark,light]));
+  const sentimentStatuses={queued:'待处理',running:'处理中',classified:'已分类',no_text:'缺正文',
+    failed:'失败',expired:'已过期',cancelled:'已取消',not_queued:'未入队'};
 
   let stockNames;
   function defaultSort() {
@@ -173,24 +180,59 @@
     }
   }
 
-  function plot(id,names,get,units) {
-    const traces=names.map((name,i)=>({name,x:chartDays.map(d=>d.day),y:chartDays.map(d=>get(d,i)??null),
+  function plot(id,names,get,units,options={}) {
+    const {days:points=chartDays,colors=seriesColors,lightColors=lightSeriesColors,
+      integer=id==='volume',empty='所选区间暂无可显示的数据',height}=options;
+    const traces=names.map((name,i)=>({name,x:points.map(d=>d.day),y:points.map(d=>get(d,i)??null),
       type:'scatter',mode:'lines+markers',connectgaps:false,
-      line:{color:seriesColors[i],width:2},marker:{size:5},
-      hovertemplate:name+'：%{y:'+(id==='volume'?'.0f':'.1f')+'} '+units[i]+'<extra></extra>'}));
+      line:{color:colors[i],width:2},marker:{size:options.markerSize??5},
+      hovertemplate:name+'：%{y:'+(integer?'.0f':'.1f')+'} '+units[i]+'<extra></extra>'}));
     const hasValues=traces.some(trace=>trace.y.some(Number.isFinite));
-    const first=chartDays[0]?.day,last=chartDays.at(-1)?.day;
+    const first=points[0]?.day,last=points.at(-1)?.day;
     const range=first?[Date.parse(first)-43200000,Date.parse(last)+43200000]:undefined;
     const axisStyle={gridcolor:'#30434d',zerolinecolor:'#405663',tickfont:{color:'#afc2c9'}};
     (globalThis.ResearchTheme?.plot??Plotly.react)('heat-'+id,traces,{
       font:{color:'#edf4f4'},hovermode:'x unified',
       hoverlabel:{bgcolor:'#23343d',bordercolor:'#49616b',font:{color:'#edf4f4'}},
       xaxis:{...axisStyle,type:'date',tickformat:'%m-%d',hoverformat:'%Y-%m-%d',visible:!!range,range},
-      yaxis:{...axisStyle,visible:hasValues},
+      yaxis:{...axisStyle,visible:hasValues,...(options.zeroBased?{rangemode:'tozero',tickformat:'d'}:{})},
       legend:{orientation:'h',x:0,y:-0.17,yanchor:'top'},showlegend:hasValues,
-      annotations:hasValues?[]:[{text:'所选区间暂无可显示的数据',xref:'paper',yref:'paper',x:0.5,y:0.5,showarrow:false}],
+      annotations:hasValues?[]:[{text:empty,xref:'paper',yref:'paper',x:0.5,y:0.5,showarrow:false}],
+      height,
       margin:{t:16,b:62,l:54,r:24},paper_bgcolor:'transparent',plot_bgcolor:'transparent'
-    },{responsive:true,displayModeBar:false},lightSeriesColors);
+    },{responsive:true,displayModeBar:false},lightColors);
+  }
+
+  function renderSentimentOverview(day, range, total) {
+    const available=day.sentiment||[];
+    const chosen=available.find(row=>row.version_id===sentimentChoice)??available[0];
+    const recent=range.findLast(d=>d.sentiment?.some(row=>row.analyzed));
+    const version=chosen??recent?.sentiment.find(row=>row.analyzed);
+    const analyzed=chosen?.analyzed||0;
+    el('sentiment-coverage').textContent=total==null
+      ? (analyzed?'已分析 '+analyzed+' 条 · 采集覆盖未确认':'采集覆盖未确认')
+      : '已分析 '+analyzed+' / '+total+' 条';
+    el('sentiment-measures').replaceChildren(...sentimentSeries.map(([key,label])=>{
+      const item=document.createElement('div'), title=document.createElement('dt'), values=document.createElement('dd');
+      const count=document.createElement('strong'), share=document.createElement('small');
+      item.dataset.stance=key;title.textContent=label;
+      count.textContent=analyzed?chosen[key]:'—';
+      if(analyzed)share.textContent=(chosen[key]*100/analyzed).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%';
+      values.append(count,share);item.append(title,values);return item;
+    }));
+    const segments=analyzed?[...sentimentSeries.map(([key])=>key),'unknown']: [];
+    el('sentiment-strip').replaceChildren(...segments.filter(key=>chosen[key]>0).map(key=>{
+      const segment=document.createElement('span');
+      segment.dataset.stance=key;segment.style.flexGrow=chosen[key];return segment;
+    }));
+    el('sentiment-caption').textContent=analyzed?'无法判断 '+chosen.unknown+' 条 · 占比按已分析帖子计算':'该归属日暂无已分类帖子';
+    const points=range.map(d=>({day:d.day,summary:d.sentiment?.find(row=>row.version_id===version?.version_id&&row.analyzed>0)}));
+    const n=points.filter(point=>point.summary).length;
+    el('sentiment-period').textContent=n?n+' / '+points.length+' 天有分类 · '+version.model
+      : range.length?'按归属日统计':'起始日应早于或等于归属日';
+    plot('sentiment-chart',sentimentSeries.map(([,label])=>label),(d,i)=>d.summary?.[sentimentSeries[i][0]],
+      ['条','条','条'],{days:points,colors:sentimentSeries.map(([,,dark])=>dark),lightColors:sentimentLightColors,
+        integer:true,zeroBased:true,markerSize:7,height:230,empty:'所选区间暂无逐帖分类'});
   }
 
   function renderBase() {
@@ -231,7 +273,9 @@
       card.append(label,value);
       return card;
     }));
+    renderSentimentOverview(d,range,row?.values[0]);
     renderRankings(d);
+    if(el('sentiment-panel').open && sentimentDay!==current+dates.day) loadSentiment(0,sentimentChoice);
     plot('volume',labels.slice(0,3),(x,i)=>x.scores[target]?.values[i],['条','个','个']);
     plot('scores',labels.slice(3),(x,i)=>values(x.scores[target])[i+3],['分','分']);
     renderBase();
@@ -243,6 +287,42 @@
         ((a[Math.floor((n-1)/2)]+a[Math.floor(n/2)])/2).toFixed(1),fmt(a[0],i)+' – '+fmt(a[n-1],i)]);
     });
     table('stats',['日期','指标','有效天数','均值','中位数','范围'],stats);
+  }
+
+  async function loadSentiment(offset=0,version=null) {
+    const request=++sentimentRequest;
+    sentimentDay=current+dates.day;
+    const query=new URLSearchParams({code:current,day:dates.day,offset});
+    if(version&&payload?.days.find(d=>d.day===dates.day)?.sentiment?.some(row=>row.version_id===Number(version))){
+      query.set('version',version);
+    }
+    el('sentiment-status').textContent='正在读取本地分类…';
+    for(const id of ['sentiment-version-label','sentiment-prev','sentiment-next'])el(id).hidden=true;
+    for(const id of ['sentiment-summary','sentiment-rows'])el(id).replaceChildren();
+    try {
+      const response=await fetch('/api/xueqiu-heat?'+query,{cache:'no-store'});
+      if(!response.ok)throw Error();
+      const data=await response.json();
+      if(request!==sentimentRequest||sentimentDay!==current+dates.day)return;
+      sentimentOffset=offset;sentimentNext=data.next_offset;
+      el('sentiment-status').textContent=`已分析 ${data.analyzed} / ${data.total} 条 · ${data.coverage_complete?'采集窗口完整':'采集覆盖未确认'}`;
+      if(!data.versions.length)return;
+      const selector=el('sentiment-version');
+      selector.replaceChildren(...data.versions.map(item=>new Option(`${item.model} · ${item.prompt_version}`,item.id)));
+      selector.value=data.version;el('sentiment-version-label').hidden=false;
+      const labels=['看多','看空','中性','无法判断'];
+      const kinds=['观点','新闻／公告','其他','无法判断'];
+      const state=Object.entries(data.statuses).filter(([key])=>key!=='classified')
+        .map(([key,count])=>sentimentStatuses[key]+' '+count).join('、');
+      table('sentiment-summary',['立场','帖子数','内容类型','帖子数'],
+        labels.map((label,i)=>[label,data.stances[label]||0,kinds[i],data.content_types[kinds[i]]||0]));
+      if(state)el('sentiment-status').textContent+=' · '+state;
+      table('sentiment-rows',['发布时间','帖子 ID','内容','立场','短理由'],
+        data.rows.map(row=>[DashboardTime.format(new Date(row.created_ms).toISOString()),row.post_id,row.content_type||'—',
+          row.stance||sentimentStatuses[row.status],row.reason?(row.reason+(row.flags?'（输入截断）':'')):'—']));
+      el('sentiment-prev').hidden=offset===0;
+      el('sentiment-next').hidden=sentimentNext==null;
+    }catch{if(request===sentimentRequest)el('sentiment-status').textContent='读取逐帖分类失败';}
   }
 
   async function load() {
@@ -288,10 +368,19 @@
     stockNames=new Map(stocks.map(s=>[s.code,s.name]));
     if(current===code&&hidden===hk)return;
     current=code;name=title||'';hidden=hk;
+    sentimentChoice=null;
     dates.day=null;dates.from=null;sort=defaultSort();
     show();
   };
   tabs.forEach((b,i)=>b.onclick=()=>{active=!!i;show();});
+  el('sentiment-panel').ontoggle=()=>{if(el('sentiment-panel').open&&dates.day)loadSentiment(0,sentimentChoice);};
+  el('sentiment-version').onchange=()=>{
+    sentimentChoice=Number(el('sentiment-version').value);
+    render();
+    loadSentiment(0,sentimentChoice);
+  };
+  el('sentiment-prev').onclick=()=>loadSentiment(Math.max(0,sentimentOffset-50),el('sentiment-version').value);
+  el('sentiment-next').onclick=()=>{if(sentimentNext!=null)loadSentiment(sentimentNext,el('sentiment-version').value);};
   el('help-button').onclick=()=>el('help').showModal();
   el('metric').onchange=renderBase;
   for(const field of Object.keys(dates))el(field).onclick=()=>{

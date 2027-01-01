@@ -31,6 +31,7 @@ _STOCK_PROCESSES = StockCollectionProcesses()
 _SERVICE_LOCK = data._SERVICE_LOCK
 
 _AI_SERVICES = {}
+_SENTIMENT_SERVICES = {}
 
 _INDUSTRY_SERVICES = {}
 
@@ -95,7 +96,23 @@ xueqiu_account = Account()
 
 def collection_management(db=None):
     from stock_analysis.collection.collection_management import CollectionManagement
-    return CollectionManagement(db or Database(settings.DATABASE_PATH), industry_service(db), stock_collections())
+    return CollectionManagement(db or Database(settings.DATABASE_PATH), industry_service(db), stock_collections(),
+                                sentiment_tick=_tick_xueqiu_sentiment)
+
+
+def _tick_xueqiu_sentiment():
+    if not runtime_settings().models:
+        from stock_analysis.domains.xueqiu.sentiment_storage import expire
+        expire(Database(settings.DATABASE_PATH))
+        return
+    from stock_analysis.domains.xueqiu.sentiment import SentimentService
+    shared = ai_service()
+    with _SERVICE_LOCK:
+        key = shared.db.path
+        if key not in _SENTIMENT_SERVICES:
+            _SENTIMENT_SERVICES[key] = SentimentService(shared.db, shared.provider)
+        service = _SENTIMENT_SERVICES[key]
+    service.tick()
 
 def industry_service(initialized_db=None):
     with _SERVICE_LOCK:
@@ -148,6 +165,8 @@ def _initialize_runtime(db, skip_legacy=False, *, integrity=True, prepared=None)
     checkpoint('清理任务恢复')
     db.check_startup(integrity=integrity or runtime['migrated'])
     checkpoint('数据库检查收尾')
+    from stock_analysis.domains.xueqiu.sentiment_storage import recover as recover_sentiment
+    recover_sentiment(db)
     db.automatic_backup()
     checkpoint('自动备份检查及到期执行')
     from stock_analysis.domains.stocks.collection_operations import StockCollections
@@ -177,7 +196,7 @@ def _initialize_runtime(db, skip_legacy=False, *, integrity=True, prepared=None)
         for warning in data.import_p4_legacy(db):print(warning,flush=True)
     print(f"SQLite {runtime['sqlite_version']} / {runtime['journal_mode']} / "
           f"结构版本 {runtime['schema_version']}；恢复中断任务 {recovered} 个",flush=True)
-    print(f'AI 中断任务 {ai_recovered} 个；仅手动分析使用 ChatGPT 额度',flush=True)
+    print(f'AI 中断任务 {ai_recovered} 个；雪球逐帖分类须独立启用',flush=True)
     print(f'行业中断任务 {industry_recovered} 个；行业仅通过独立入口更新',flush=True)
 
 def _runtime_worker_activity():
@@ -189,8 +208,8 @@ def _runtime_worker_activity():
             with service._lock:
                 if service._status['running']:
                     return True
-        return any(
-            s.worker and s.worker.is_alive() for s in _AI_SERVICES.values())
+        return (any(s.worker and s.worker.is_alive() for s in _AI_SERVICES.values())
+                or any(s.active() for s in _SENTIMENT_SERVICES.values()))
 
 def database_checks(db, gate):
     from stock_analysis.maintenance.database_checks import DatabaseChecks
@@ -219,6 +238,9 @@ def _cancel_runtime_work():
     cancel_collections(Database(settings.DATABASE_PATH))
     with _SERVICE_LOCK:
         service = _AI_SERVICES.get(str(Path(settings.DATABASE_PATH).resolve()))
+        sentiment = _SENTIMENT_SERVICES.get(Path(settings.DATABASE_PATH).resolve())
+    if sentiment:
+        sentiment.stop()
     if service:
         # Both analysis variants share a queue. Cancel the waiting run first.
         with service.db.connection() as conn:
@@ -235,6 +257,7 @@ def _clear_runtime_services():
             LOCAL_SESSION_TOKEN = secrets.token_urlsafe(32)
         data.dashboard_cache.clear()
         data._SERVICES.clear(); _AI_SERVICES.clear(); _INDUSTRY_SERVICES.clear(); _MAINTENANCE_SERVICES.clear()
+        _SENTIMENT_SERVICES.clear()
         data._DATA_LOCKS.clear()
         _ALUMINUM_SERVICES.clear()
         _PORTFOLIO_SERVICES.clear()
@@ -251,6 +274,8 @@ def _expire_idle_caches(server):
         if index_reader is not None:
             owners.append(index_reader)
     removed = sum(owner.expire_idle() for owner in owners)
+    if getattr(server, 'source_archive', None) is not None:
+        _tick_xueqiu_sentiment()
     if removed:
         print(f'空闲缓存回收：{removed} 项（超过一小时未使用）', flush=True)
     reclaimer = getattr(server, 'memory_reclaimer', None)

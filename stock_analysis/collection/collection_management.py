@@ -210,8 +210,9 @@ def next_check(schedule, now, conn=None):
 
 
 class CollectionManagement:
-    def __init__(self, db, industry, stocks=None):
+    def __init__(self, db, industry, stocks=None, *, sentiment_tick=None):
         self.db, self.industry = db, industry
+        self.sentiment_tick = sentiment_tick
         if stocks is None:
             from stock_analysis.domains.stocks.collection_operations import StockCollections
             from stock_analysis.domains.stocks.data_service import StockDataService
@@ -311,6 +312,11 @@ class CollectionManagement:
                 self.stocks.run(ref)
             elif key=='xueqiu_heat':
                 daily_process.run(self.db,ref,worker='stock_analysis.domains.xueqiu.worker')
+                if self.sentiment_tick:
+                    try:
+                        self.sentiment_tick()
+                    except (ValueError, OSError, sqlite3.DatabaseError) as exc:
+                        print(f'雪球逐帖分类启动失败（{type(exc).__name__}）',flush=True)
             elif key in daily_process.TASKS:
                 daily_process.run(self.db,ref)
             elif key == etf_collection.TASK_KEY:
@@ -356,6 +362,12 @@ class CollectionManagement:
         return self._dispatch(key, params, ref)
 
     def start(self, key, params):
+        if key == "xueqiu_heat" and params == {"mode": "sentiment_resume"}:
+            from stock_analysis.domains.xueqiu.sentiment_storage import resume
+            result = resume(self.db)
+            if self.sentiment_tick:
+                self.sentiment_tick()
+            return result
         params = validate_params(key, params)
         if key == 'stocks':
             return self.stocks.start(params)
@@ -439,6 +451,13 @@ class CollectionManagement:
                     coverage=coverage, **(heat.options(conn) if key=="xueqiu_heat" else {})))
             from stock_analysis.collection.schedule_overview import attach_history
             attach_history(conn, items, RESULT_SUMMARY)
+            from stock_analysis.domains.xueqiu.sentiment_read import attach_run_progress
+            for item in items:
+                if item['task_key'] == 'xueqiu_heat':
+                    runs = item['history'] + [run for rule in item['rules'] for run in rule.get('history',[])]
+                    attach_run_progress(conn,runs)
+                    item['last_success'] = next((r.get('display_finished_at',r['finished_at']) for r in item['history']
+                        if r.get('display_status',r['status']) == 'complete'), None)
         if not compact:
             for item in items:
                 item.setdefault('coverage_note','仅最近运行的分段诊断；全历史及逐字段覆盖未知')
@@ -476,12 +495,15 @@ class CollectionManagement:
             else:
                 predicate, args = self._predicate(key)
                 row = conn.execute('SELECT * FROM collection_operations WHERE operation_id=? AND ' + predicate, (ref, *args)).fetchone()
-        if row is None:
-            raise ValueError('任务运行不存在')
-        row = dict(row)
-        row['result'] = json.loads(row.pop('result_json'))
-        if 'scope_json' in row:
-            row['scope'] = json.loads(row.pop('scope_json'))
+            if row is None:
+                raise ValueError('任务运行不存在')
+            row = dict(row)
+            row['result'] = json.loads(row.pop('result_json'))
+            if 'scope_json' in row:
+                row['scope'] = json.loads(row.pop('scope_json'))
+            if key == 'xueqiu_heat':
+                from stock_analysis.domains.xueqiu.sentiment_read import attach_run_progress
+                attach_run_progress(conn,[row])
         row['batch_page']=operation_segments(self.db,key,ref,before_batch_id)
         return row
 

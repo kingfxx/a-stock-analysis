@@ -72,10 +72,14 @@ def execute(db, ref):
     with db.connection(write=True) as conn:
         conn.execute("""UPDATE collection_batches SET status=?,finished_at=?,error=?
             WHERE operation_id=? AND status='running'""",(status,utc_now(),error,ref))
+        if scope.get("sentiment") and not scope.get("sentiment_version"):
+            gaps.append("逐帖分类未入队，模型未启用或未设置")
         result = dict(message="、".join(gaps[:5]) or error or status, network_requests=http.requests if http else 0,
                       retries=http.retries if http else 0)
         conn.execute("""UPDATE collection_operations SET status=?,finished_at=?,result_json=?,error=?
             WHERE operation_id=? AND status='running'""",(status,utc_now(),encoded(result),error,ref))
+    from .sentiment_storage import expire
+    expire(db)
 
 
 def main():

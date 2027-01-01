@@ -129,6 +129,7 @@ class ChatGPTProvider:
         self.retain_on_network_error = retain_on_network_error
         self.session = session or requests.Session()  # requests performs no automatic retries.
         self.lock = RLock()
+        self.inference_slot = RLock()
         self.pending = None
         self.error = None
         self.catalog = []
@@ -315,6 +316,11 @@ class ChatGPTProvider:
             return self.status()
 
     def infer(self, run_id, model, instructions, input_data, cancelled, *, web_search=False, output_schema=None):
+        with self.inference_slot:
+            return self._infer(run_id, model, instructions, input_data, cancelled,
+                               web_search=web_search, output_schema=output_schema)
+
+    def _infer(self, run_id, model, instructions, input_data, cancelled, *, web_search=False, output_schema=None):
         if cancelled.is_set():
             raise ProviderError("分析已取消")
         token = self._access()

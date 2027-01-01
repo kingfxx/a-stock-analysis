@@ -4,6 +4,9 @@ import os
 
 from stock_analysis.collection import daily_process
 from .parser import ZONE, closed_day, symbol
+from .sentiment_storage import DEFAULT_BATCH_SIZE, MAX_BATCH_SIZE
+
+DEFAULT_SENTIMENT_BUDGET = 1000
 
 
 def directory():
@@ -28,22 +31,34 @@ def options(conn):
            AND i.code GLOB '[603]*' AND NOT EXISTS(SELECT 1 FROM stock_unfollowed u WHERE u.instrument_id=i.id)
            GROUP BY g.id""")]
     latest = conn.execute("SELECT obtained_at,day,official FROM xueqiu_rankings ORDER BY source_id DESC LIMIT 1").fetchone()
+    from .sentiment_read import task_status
     return dict(account=status(conn), candidates=stocks, groups=groups, session_present=profile().is_dir(),
-                snapshot=dict(latest) if latest else None)
+                snapshot=dict(latest) if latest else None,
+                sentiment={**task_status(conn), "default_budget": DEFAULT_SENTIMENT_BUDGET,
+                           "default_batch_size": DEFAULT_BATCH_SIZE, "max_batch_size": MAX_BATCH_SIZE})
 
 
 def validate(params, scheduled=False):
-    if not isinstance(params, dict) or set(params) - {"mode","codes","groups"}:
+    if not isinstance(params, dict) or set(params) - {"mode","codes","groups","sentiment","sentiment_budget","sentiment_batch_size"}:
         raise ValueError("雪球热度参数无效")
     mode = params.get("mode","incremental")
-    if mode != "incremental" and (scheduled or mode not in ("check","review")):
+    if mode != "incremental" and (scheduled or mode not in ("check","review","window")):
         raise ValueError("仅允许按日增量定时")
     codes, groups = params.get("codes", []), params.get("groups", [])
     if (not isinstance(codes, list) or not isinstance(groups, list)
             or any(not isinstance(c,str) or symbol(c[2:]) != c for c in codes)
             or any(type(g) is not int or g <= 0 for g in groups)):
         raise ValueError("雪球名单无效")
-    return dict(mode=mode, codes=sorted(set(codes)), groups=sorted(set(groups)))
+    enabled, budget = params.get("sentiment", False), params.get("sentiment_budget", DEFAULT_SENTIMENT_BUDGET)
+    batch_size = params.get("sentiment_batch_size", DEFAULT_BATCH_SIZE)
+    if type(enabled) is not bool or type(budget) is not int or not 1 <= budget <= 5000:
+        raise ValueError("逐帖分类开关或每日处理上限无效")
+    if type(batch_size) is not int or not 1 <= batch_size <= MAX_BATCH_SIZE:
+        raise ValueError(f"每批帖子上限必须为 1 至 {MAX_BATCH_SIZE} 的整数")
+    result = dict(mode=mode, codes=sorted(set(codes)), groups=sorted(set(groups)))
+    if enabled and mode != "check":
+        result.update(sentiment=True, sentiment_budget=budget, sentiment_batch_size=batch_size)
+    return result
 
 
 def reserve(conn, params, now=None):
@@ -58,5 +73,12 @@ def reserve(conn, params, now=None):
         codes.update(groups[group])
     if codes - {s["code"] for s in opts["candidates"]}:
         raise ValueError("请选择本地沪深股票")
+    if (params["mode"] == "window" or params.get("sentiment")) and not codes:
+        raise ValueError("请选择要处理的关注股票")
     day = closed_day(now or datetime.now(ZONE))
-    return daily_process.reserve(conn, "xueqiu_heat", dict(params, targets=sorted(codes), day=day.isoformat()))
+    scope = dict(params, targets=sorted(codes), day=day.isoformat())
+    if params.get("sentiment"):
+        from stock_analysis.infrastructure.runtime_settings import runtime_settings
+        from .sentiment_storage import model_version
+        scope["sentiment_version"] = model_version(conn) if runtime_settings().models else None
+    return daily_process.reserve(conn, "xueqiu_heat", scope)

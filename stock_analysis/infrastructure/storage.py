@@ -75,7 +75,8 @@ MIGRATIONS = ((1, "001_initial.sql"), (2, "002_shared_data.sql"), (3, "003_p4_fa
               (63, "063_market_trading_calendar.sql"),
               (64, "064_portfolio_performance_revision.sql"),
               (65, "065_stock_sync_operation.sql"), (66, "066_etf_daily.sql"),
-              (67, "067_xueqiu.sql"), (68, "068_xueqiu_compact.sql"))
+              (67, "067_xueqiu.sql"), (68, "068_xueqiu_compact.sql"), (69, "069_xueqiu_sentiment.sql"),
+              (70, "070_xueqiu_sentiment_batch_limit.sql"))
 
 
 class StorageError(RuntimeError):
@@ -279,7 +280,7 @@ class Database:
             actual_mode = conn.execute(f"PRAGMA journal_mode={self.journal_mode}").fetchone()[0]
             if actual_mode != self.journal_mode:
                 raise StorageError(f"Could not select journal mode {self.journal_mode}: {actual_mode}")
-            if applied < 44 or any(applied < version <= len(migrations) for version in (56, 58)):
+            if applied < 44 or any(applied < version <= len(migrations) for version in (56, 58, 70)):
                 conn.execute("PRAGMA foreign_keys=OFF")
                 conn.execute("PRAGMA legacy_alter_table=ON")
             conn.execute("BEGIN IMMEDIATE")
