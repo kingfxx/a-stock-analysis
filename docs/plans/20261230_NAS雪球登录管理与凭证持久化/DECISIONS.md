@@ -49,3 +49,6 @@
 群晖无 seccomp 时显式设置 `INVESTMENT_XUEQIU_CHROMIUM_MODE=compat`，其余环境默认 `sandbox`。兼容只改变 Chromium 内部沙箱开关，Compose 不指定 seccomp；保留原容器约束。NAS 浏览器使用最小环境与临时 HOME，仍与业务共享 UID 和挂载，不能作为机密文件或业务数据库的独立权限边界。
 
 发布镜像构建时离线验证 Chromium 兼容启动。验证使用临时 profile，不挂载生产数据。发布恢复继续使用普通 main 推送。
+
+
+邮件使用 DSM 任务计划的异常邮件选项。仅 `expired` 且 `manual_required` 为真触发，已经提醒时保持静默，直到状态恢复为 `valid`。脚本与邮箱设置分离，模板复制进 DSM 任务，正式账户验证流程由现有应用负责。

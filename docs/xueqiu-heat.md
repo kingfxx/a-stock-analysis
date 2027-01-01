@@ -2,6 +2,12 @@
 
 在「后台维护 → 采集管理 → 雪球热度」配置本地沪深股票、分组或仅榜单。定时默认关闭。保存不运行，按自然日北京时间 07:00 执行。临时检查仅验证访问和榜单。当前仍在验证源站与部署兼容性，勿将实验记录导入正式库。
 
+## DSM 登录失效邮件提醒
+
+使用 [雪球登录提醒脚本](../deploy/nas/synology/scripts/xueqiu-login-notice.sh)。在 DSM 控制面板的任务计划中创建定时的「用户定义脚本」，选择有权读取雪球状态的账号，把脚本内容粘贴到任务中。默认路径是 `/volume1/docker/investment/instance/secrets/xueqiu`，部署在其他目录时修改脚本的默认路径。配置收件邮箱，并勾选「通过电子邮件发送运行详情」和「仅在脚本异常终止时发送运行详情」。[DSM 任务计划说明](https://kb.synology.com/en-af/DSM/help/DSM/AdminCenter/system_taskscheduler?version=7)
+
+可以每 15 分钟检查一次。任务读取 `account.json`，确认失效后在同一目录写入一个去重标记，退出码为 1，由 DSM 发邮件。后续检查到验证成功后清除标记。主动退出登录、普通网络错误和来源冷却不触发邮件。检查不访问雪球，也不修改账户状态。
+
 ## 会话与网络
 
 本机需 Playwright、系统 Chrome 和单独的持久化配置。环境变量 `INVESTMENT_XUEQIU_PROFILE` 指向专用目录，Windows 也可在用户目录下 `.investment-xueqiu/profile-path.txt` 中填写本机专用 `.xueqiu_browser_profile` 绝对路径。两种方式都未配置时，默认使用用户目录下的 `.investment-xueqiu/profile`。先在受信电脑用专用配置人工登录，再退出浏览器释放目录。不要导出凭据或使用日常浏览器目录。没有登录证明时停止。NAS 固定使用 /var/lib/investment-xueqiu/profile，不使用本机路径。

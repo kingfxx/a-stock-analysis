@@ -59,3 +59,8 @@
 ### NAS 采集管理限速保存
 
 维护页向既有采集管理接口发送 POST，当前在 `http/nas_access.py` 的采集写入白名单处被拦截。将精确保存路径加入现有采集能力，沿用同源、会话、JSON 和采集开关门禁。路由仍调用 `CollectionManagement.configure_rate`，限速事务继续由 `collection_rate_limits.save` 管理参数、运行中拒绝及下一任务生效。定向验证 NAS 门禁和限速保存，不连接正式 NAS。
+
+
+### 雪球登录失效邮件提醒
+
+DSM 计划任务从宿主机读取现有账户状态。用户已选择 DSM 任务计划内建邮件通知。`deploy/nas/synology/scripts/xueqiu-login-notice.sh` 在确认失效且需要人工登录时，以非零退出码和固定提示触发异常邮件。独立标记防止重复提醒，重新登录验证成功后重置。验证正常、明确失效、重复检查、重新登录和再次失效，以及注销和不确定状态。脚本可复制到现有 NAS 部署目录作为 DSM 内联任务模板，无容器改动。
