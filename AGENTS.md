@@ -15,6 +15,7 @@
 
 - 作者及提交者统一为 `kingfxx <king--xuan@163.com>`，已授权作为 Git 全局及本仓库默认身份。
 - `origin` 为 `git@github-personal:kingfxx/a-stock-analysis.git`，推送沿用 SSH 别名 `github-personal`。
+- 用户要求推送并构建 NAS 镜像时，沿用仓库的发布检查和 GitHub Actions 触发流程。成功推送并触发构建后即可收尾，默认不查询构建进度或日志，也不等待构建结果。用户明确要求跟进或反馈构建失败时，再检查相应的运行。
 
 ## 运行与测试
 

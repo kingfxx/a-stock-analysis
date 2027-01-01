@@ -154,26 +154,29 @@
     .heat-grid tfoot td { font-weight:600; }
     .heat-grid tr.current td { background:light-dark(var(--light-hover), #202e35); }
     #heat-panel .heat-stock-name { color:var(--ink); }
+    #heat-watch a.heat-stock-name { color:var(--cyan);text-decoration:underline; }
     #heat-sentiment-rows a { color:var(--cyan);text-decoration:underline; }
     #heat-sentiment-rows table { width:100%; }
     #heat-sentiment-rows :is(th,td) { min-width:0;padding:8px; }
     #heat-sentiment-rows :is(th,td):not(:last-child) { padding-inline:6px; }
     #heat-sentiment-rows th:not(:last-child) { width:1%; }
-    #heat-sentiment-rows :is(th,td):nth-child(n+3):nth-child(-n+4) { text-align:center; }
+    #heat-sentiment-rows :is(th,td):nth-child(n+3):not(:last-child) { text-align:center; }
     #heat-sentiment-rows :is(th,td):last-child { text-align:left;white-space:normal;overflow-wrap:anywhere; }
-    #heat-sentiment-rows .heat-sentiment-filter { display:flex;justify-content:center;align-items:center;gap:5px; }
-    #heat-panel .heat-sentiment-filter select { min-width:0;width:5.5em;max-width:100%;
-      padding:2px 4px;color:var(--ink);background:var(--panel);
-      border:1px solid var(--line);border-radius:4px;font:inherit; }
-    #heat-panel .heat-sentiment-filter [data-sentiment-filter="stance"] { width:4.75em; }
-    #heat-panel .heat-sentiment-filter select:focus-visible { outline:2px solid var(--cyan);outline-offset:1px; }
+    #heat-sentiment-rows .heat-sentiment-filter { position:relative;display:inline-block;padding-block:2px; }
+    #heat-sentiment-rows .heat-sentiment-filter::after { content:'▾';margin-inline-start:4px; }
+    #heat-sentiment-rows .heat-sentiment-filter:hover,
+    #heat-sentiment-rows .heat-sentiment-filter.filtered { color:var(--cyan); }
+    #heat-sentiment-rows .heat-sentiment-filter:focus-within { outline:2px solid var(--cyan);outline-offset:2px; }
+    #heat-sentiment-rows .heat-sentiment-filter select { position:absolute;inset:0;width:100%;height:100%;
+      min-width:0;padding:0;opacity:0;cursor:pointer; }
+    #heat-sentiment-rows .heat-post-author { display:block;max-width:8em;overflow:hidden;text-overflow:ellipsis; }
     @container (max-width:560px) {
       #heat-sentiment-rows table { table-layout:fixed; }
       #heat-sentiment-rows :is(th,td) { padding-block:5px;white-space:normal;overflow-wrap:anywhere; }
       #heat-sentiment-rows :is(th,td):not(:last-child) { padding-inline:3px; }
-      #heat-sentiment-rows th:not(:last-child) { width:16%; }
+      #heat-sentiment-rows th:not(:last-child) { width:12%; }
       #heat-sentiment-rows th:first-child { width:20%; }
-      #heat-sentiment-rows .heat-sentiment-filter { flex-direction:column;gap:3px; }
+      #heat-sentiment-rows .heat-sentiment-filter { max-width:100%;overflow-wrap:anywhere; }
     }
     #heat-panel .heat-missing { color:var(--muted); }
     #heat-board small { display:block;margin-top:2px;font-size:12px;font-weight:400; }
@@ -245,7 +248,8 @@
     .heat-sentiment-strip { display:flex; gap:2px; height:7px; overflow:hidden; border-radius:6px; background:var(--line); }
     .heat-sentiment-strip span { background:var(--stance-color); }
     #heat-sentiment-caption { margin:7px 0 0; }
-    #heat-panel #heat-sentiment-chart { height:230px; }
+    #heat-panel #heat-sentiment-chart { height:340px; }
+    #heat-panel #heat-volume { height:470px; }
     #heat-sentiment-panel { margin-bottom:18px; }
     @container (max-width:800px) {
       #heat-panel .heat-values { grid-template-columns:repeat(6,minmax(0,1fr));gap:8px; }
@@ -520,9 +524,9 @@
       <p id="heat-status" role="status"></p>
       <div id="heat-data" hidden>
         <div class="heat-values" id="heat-values"></div>
-        <section class="heat-sentiment-card" aria-labelledby="heat-sentiment-title">
+        <section class="heat-sentiment-card" id="heat-sentiment-card" aria-labelledby="heat-sentiment-title">
           <div class="heat-sentiment-heading">
-            <h3 id="heat-sentiment-title">当日讨论倾向</h3>
+            <h3 id="heat-sentiment-title">当日讨论倾向 <time class="heat-sentiment-meta" id="heat-sentiment-card-day" aria-live="polite"></time></h3>
             <p class="heat-sentiment-meta" id="heat-sentiment-coverage"></p>
           </div>
           <dl class="heat-sentiment-measures" id="heat-sentiment-measures"></dl>
@@ -534,7 +538,7 @@
             <h3 id="heat-sentiment-trend-title">讨论倾向趋势</h3>
             <p class="heat-sentiment-meta" id="heat-sentiment-period"></p>
           </div>
-          <div class="chip-chart" id="heat-sentiment-chart" role="img" aria-label="按归属日显示看多、看空和中立帖子数"></div>
+          <div class="chip-chart" id="heat-sentiment-chart" role="img" aria-label="按归属日显示讨论倾向和前复权日涨跌幅，点击倾向数据点查看当日汇总"></div>
         </section>
         <details id="heat-sentiment-panel">
           <summary>逐帖倾向分析</summary>
@@ -547,7 +551,7 @@
         </details>
         <div class="heat-grid"><div><h3>沪深 24 小时热榜</h3><div id="heat-board"></div></div>
           <div><h3>关注股票排名</h3><div id="heat-watch"></div></div></div>
-        <h3>个股讨论趋势</h3><p class="sub" id="heat-coverage"></p><div class="chip-chart" id="heat-volume"></div>
+        <h3>个股讨论趋势</h3><p class="sub" id="heat-coverage"></p><div class="chip-chart" id="heat-volume" role="img" aria-label="按归属日对照讨论量和前复权日涨跌幅"></div>
         <h3>相对热度评分</h3><div class="chip-chart" id="heat-scores"></div>
         <div class="heat-base-heading"><h3>前三股市场基准</h3>
           <label>图表指标 <select id="heat-metric"><option>发帖量</option><option>发言账号</option><option>原创账号</option></select></label>
@@ -616,10 +620,10 @@
   </div>
 </main>
 <script id="payload" type="application/json">__PAYLOAD__</script>
-<link rel="stylesheet" href="/collection-progress.css?v=20270101"><script src="/collection-progress.js?v=20270101-3"></script><script src="/datetime.js"></script>
+<link rel="stylesheet" href="/collection-progress.css?v=20270101"><script src="/collection-progress.js?v=20270101-6"></script><script src="/datetime.js"></script>
 <script src="/plotly.min.js"></script>
 <script src="/stock-picker-valuation.js"></script>
-<script src="/xueqiu.js?v=20270101-3"></script>
+<script src="/xueqiu.js?v=20270101-8"></script>
 <script src="/stock-picker.js?v=20261227"></script>
 <link rel="stylesheet" href="/dcf.css?v=20261206-wacc-calibration">
 <script src="/dcf.js?v=20261206-cycle-range"></script>
@@ -648,7 +652,7 @@
 <script src="/industry.js?v=20261031-company-preview"></script>
 <link rel="stylesheet" href="/maintenance.css?v=20270101-6">
 <script src="/stock-cleanup.js?v=20261007-no-cleanup-backup"></script>
-  <script src="/collection-overview.js?v=20270101"></script><script src="/xueqiu-account.js?v=20261230"></script><script src="/maintenance.js?v=20270101-9"></script>
+  <script src="/collection-overview.js?v=20270101"></script><script src="/xueqiu-account.js?v=20261230"></script><script src="/maintenance.js?v=20270101-11"></script>
 <link rel="stylesheet" href="/vendor/notes/codemirror.css">
 <link rel="stylesheet" href="/investment-notes.css?v=20261023-1">
 <script src="/vendor/notes/codemirror.js"></script>

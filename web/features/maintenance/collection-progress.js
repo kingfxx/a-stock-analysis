@@ -10,6 +10,17 @@ const statusLabel=run=>run?.status==='running'&&run.sentiment?.active
 const active=run=>run?.status==='running'||Boolean(run?.sentiment?.active);
 
 function renderSentiment(list,run){
+ if(run.link_backfill){
+   const {start,end,stocks}=run.link_backfill;
+   const item=document.createElement('li');
+   item.textContent='补原帖链接和作者 · '+start+' 至 '+end;
+   for(const {code,targets,updated,error} of stocks){
+     const row=document.createElement('div');
+     row.textContent=`${code} · 已补 ${updated} / ${targets} 条`+(error?' · '+error:'');
+     item.append(row);
+   }
+   list.append(item);
+ }
  const ai=run.sentiment;
  if(!ai)return;
  const counts=ai.counts||{}, total=Object.values(counts).reduce((sum,count)=>sum+count,0);

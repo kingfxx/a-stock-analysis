@@ -135,6 +135,7 @@ class Browser:
         self.active = True
         self.seen_paths=set()
         self.pending = {}
+        self.script_headers = None
         self.discussion_url=None
         self.closing = False
 
@@ -200,6 +201,7 @@ class Browser:
         ua = await self.page.evaluate('navigator.userAgent')
         await self.cdp.send('Network.setUserAgentOverride',dict(userAgent=desktop_user_agent(ua)))
         await self.cdp.send('Network.setCacheDisabled',dict(cacheDisabled=True))
+        await self.cdp.send('Network.clearBrowserCache')
         await self.cdp.send('Network.setBypassServiceWorker',dict(bypass=True))
         self.cdp.on('Fetch.requestPaused',self.paused)
         await self.cdp.send('Fetch.enable',dict(patterns=[dict(urlPattern='*',requestStage='Request')]))
@@ -208,7 +210,10 @@ class Browser:
         future = self.loop.create_future()
         self.pending[rid] = future
         try:
-            await self.cdp.send('Fetch.continueRequest',dict(requestId=rid,interceptResponse=True))
+            options = dict(requestId=rid,interceptResponse=True)
+            if self.script_headers is not None:
+                options['headers'] = self.script_headers
+            await self.cdp.send('Fetch.continueRequest',options)
             event = await asyncio.wait_for(future,45)
             r = requests.Response()
             r.status_code = event['responseStatusCode']
@@ -280,6 +285,13 @@ class Browser:
             if kind=='Document':
                 self.seen_paths.add(url)
             self.rid,self.kind=rid,kind
+            request_headers = req.get('headers', {})
+            conditional = ('if-none-match', 'if-modified-since')
+            # A 304 has no script body for this cache-disabled browser.
+            self.script_headers = None
+            if kind == 'Script' and any(name.lower() in conditional for name in request_headers):
+                self.script_headers = [dict(name=name,value=value) for name,value in request_headers.items()
+                                       if name.lower() not in conditional]
             params={k:v[0] for k,v in parse_qs(parts.query).items()
                     if k in ('page','count','source','sort','symbol','type','size','market','period') and re.fullmatch(r'[0-9]{1,6}|user|time|all|(?:SH|SZ)[0-9]{6}',v[0])}
             path=parts.path if kind!='Script' else '/script'

@@ -51,7 +51,7 @@ def _validate_selection(codes, groups):
 def validate(params, scheduled=False):
     if not isinstance(params, dict) or set(params) - {
             "mode","codes","groups","sentiment","sentiment_budget","sentiment_batch_size","sentiment_codes","sentiment_groups",
-            "start","end"}:
+            "start","end","link_only"}:
         raise ValueError("雪球热度参数无效")
     mode = params.get("mode","incremental")
     if mode != "incremental" and (scheduled or mode not in ("check","review","window",SENTIMENT_BACKFILL)):
@@ -65,7 +65,12 @@ def validate(params, scheduled=False):
     if type(batch_size) is not int or not 1 <= batch_size <= MAX_BATCH_SIZE:
         raise ValueError(f"每批帖子上限必须为 1 至 {MAX_BATCH_SIZE} 的整数")
     result = dict(mode=mode, codes=codes, groups=groups)
-    if (enabled and mode != "check") or mode == SENTIMENT_BACKFILL:
+    link_only = params.get("link_only", False)
+    if type(link_only) is not bool or ("link_only" in params and mode != SENTIMENT_BACKFILL):
+        raise ValueError("仅补链接只适用于手动补历史倾向")
+    if link_only:
+        result["link_only"] = True
+    elif (enabled and mode != "check") or mode == SENTIMENT_BACKFILL:
         result.update(sentiment=True, sentiment_budget=budget, sentiment_batch_size=batch_size,
                       sentiment_codes=ai_codes, sentiment_groups=ai_groups)
     if mode == SENTIMENT_BACKFILL:
@@ -92,7 +97,7 @@ def reserve(conn, params, now=None):
         codes.update(groups[group])
     if codes - {s["code"] for s in opts["candidates"]}:
         raise ValueError("请选择本地沪深股票")
-    if (params["mode"] == "window" or params.get("sentiment")) and not codes:
+    if (params["mode"] in ("window", SENTIMENT_BACKFILL) or params.get("sentiment")) and not codes:
         raise ValueError("请选择要处理的关注股票")
     day = closed_day(now or datetime.now(ZONE))
     scope = dict(params, targets=sorted(codes), day=day.isoformat())

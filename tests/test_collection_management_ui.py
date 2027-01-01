@@ -885,7 +885,7 @@ def test_heat_tabs_local(live):
     from stock_analysis.collection.collection import begin_batch
     from stock_analysis.domains.xueqiu.storage import publish
     from stock_analysis.domains.xueqiu.parser import boundary
-    from datetime import date
+    from datetime import date, timedelta
     base,db,_,_=live
     day=date(2026,12,25)
     b=begin_batch(db,"test","xueqiu.discussion","xueqiu")
@@ -904,14 +904,17 @@ def test_heat_tabs_local(live):
                 post = dict(created_ms=boundary(day),content_type="观点",stance="中性",
                             reason="回顾加仓和减仓经历，讨论持仓风险、行业周期以及不同市场环境下的投资判断。" * 2,
                             flags=0)
-                posts = [dict(post,post_id="423060351",post_url="https://www.xueqiu.com/1505985345/423060351"),
-                         dict(post,post_id="423060352",post_url=None,content_type="新闻／公告")]
+                posts = [dict(post,post_id="423060351",post_url="https://www.xueqiu.com/1505985345/423060351",
+                              author_name="长期持有者"),
+                         dict(post,post_id="423060352",post_url=None,content_type="新闻／公告",author_name="观察者")]
                 matches = [post for post in posts if all(key not in query or post[key] == query[key][0]
-                           for key in ("content_type","stance"))]
-                route.fulfill(json=dict(total=2,analyzed=2,coverage_complete=True,version=1,
+                           for key in ("content_type","stance","author_name"))]
+                period = query["days"][0]
+                start = None if period=="all" else (day-timedelta(days=int(period)-1)).isoformat()
+                route.fulfill(json=dict(total=2,analyzed=2,coverage_complete=True,version=1,start=start,covered_days=1,
                     versions=[dict(id=1,model="luna",prompt_version="sentiment-v1")],
                     statuses={"classified":2},stances={"中性":2},content_types={"观点":1,"新闻／公告":1},
-                    matched=len(matches),next_offset=None,rows=matches))
+                    matched=len(matches),author_names=[post["author_name"] for post in posts],next_offset=None,rows=matches))
             page.route("**/api/xueqiu-heat?**",sentiment)
             page.goto(base+"/?code=601919")
             expect(page.locator("#heat-panel")).to_be_hidden()
@@ -933,27 +936,41 @@ def test_heat_tabs_local(live):
                 expect(link).to_have_attribute("href","https://www.xueqiu.com/1505985345/423060351")
                 expect(link).to_have_attribute("target","_blank")
                 expect(rows.get_by_text("423060352",exact=True)).to_be_visible()
-                content=rows.get_by_role("combobox",name="内容筛选")
-                stance=rows.get_by_role("combobox",name="立场筛选")
-                content.select_option("新闻／公告")
+                def apply_filter(label, value):
+                    rows.get_by_role("combobox",name=label+"筛选").select_option(value)
+
+                status=details.locator("#heat-sentiment-status")
+                expect(status).to_contain_text("2026-12-19")
+                apply_filter("发布时间","30")
+                expect(status).to_contain_text("2026-11-26")
+                apply_filter("发布时间","all")
+                expect(status).to_contain_text("全部历史")
+                apply_filter("发布时间","7")
+                expect(status).to_contain_text("2026-12-19")
+                expect(rows.locator("tbody").get_by_text("长期持有者",exact=True)).to_be_visible()
+                apply_filter("作者","长期持有者")
+                expect(rows.get_by_text("423060352",exact=True)).to_have_count(0)
+                apply_filter("作者","")
+                apply_filter("内容","新闻／公告")
                 expect(rows.get_by_text("423060352",exact=True)).to_be_visible()
                 expect(link).to_have_count(0)
-                stance.select_option("看空")
-                expect(details.locator("#heat-sentiment-status")).to_contain_text("没有符合条件的帖子")
+                apply_filter("立场","看空")
+                expect(status).to_contain_text("没有符合条件的帖子")
+                content=rows.get_by_role("combobox",name="内容筛选")
                 expect(content).to_have_value("新闻／公告")
-                expect(stance).to_have_value("看空")
-                stance.select_option("")
-                content.select_option("")
+                assert content.evaluate("(node) => node.parentElement.firstChild.textContent") == "内容"
+                assert content.evaluate("(node) => getComputedStyle(node).opacity") == "0"
+                expect(page.get_by_role("dialog")).to_have_count(0)
+                apply_filter("立场","")
+                apply_filter("内容","")
                 expect(link).to_be_visible()
                 table_wrap=rows.locator(".chip-table-wrap")
                 cells=rows.locator("tbody tr").first.locator("td")
                 assert cells.evaluate_all("nodes => nodes.slice(2).map(node => getComputedStyle(node).textAlign)") == [
-                    "center","center","left"]
-                for width, reason_share in ((1600,0.55),(1280,0.42),(390,0.22)):
+                    "center","center","center","left"]
+                for width, reason_share in ((1600,0.50),(1280,0.35),(390,0.22)):
                     page.set_viewport_size({"width":width,"height":900})
                     assert table_wrap.evaluate("(node) => node.scrollWidth <= node.clientWidth")
-                    assert content.bounding_box()["width"] < 130
-                    assert stance.bounding_box()["width"] < 110
                     assert cells.last.bounding_box()["width"] > table_wrap.bounding_box()["width"] * reason_share
                     assert cells.last.evaluate(
                         "(node) => getComputedStyle(node).whiteSpace === 'normal' && node.scrollWidth <= node.clientWidth")
@@ -980,12 +997,16 @@ def test_heat_calendar_sorting_and_chart_scope(live):
         "SZ300750": {"values": [100, 60, 30], "median": 85, "mean": 82, "unknown": 0},
     }
     coverage = {"2026-12-28", "2026-12-30"}
+    prices = {"2026-12-28":[11.25,2.5],"2026-12-30":[11.05,-1.25]}
     start = date(2026, 11, 30)
     days = []
     for offset in range(31):
         day = (start + timedelta(days=offset)).isoformat()
         days.append({"day": day, "category": "交易日", "scores": scores if day in coverage else {},
                      "board": board if day in coverage else [], "watch": [r["ticker"] for r in board],
+                     "sentiment": [{"version_id":1,"model":"luna","analyzed":20,"bullish":8 if day.endswith("28") else 13,
+                                    "bearish":2,"neutral":5 if day.endswith("28") else 3,"unknown":5 if day.endswith("28") else 2}]
+                                  if day in coverage else [],
                      "bases": {"median": [50, 40, 20], "mean": [60, 45, 25]} if day in coverage else {}})
 
     with sync_playwright() as p:
@@ -994,7 +1015,8 @@ def test_heat_calendar_sorting_and_chart_scope(live):
             page = browser.new_page(viewport={"width": 1440, "height": 950})
             page.route("**/api/**", lambda route: route.continue_() if route.request.method == "GET"
                        else route.fulfill(status=403, body="{}"))
-            page.route("**/api/xueqiu-heat?*", lambda route: route.fulfill(json={"target": target, "days": days}))
+            page.route("**/api/xueqiu-heat?*", lambda route: route.fulfill(json={
+                "target": "SZ300750" if "code=300750" in route.request.url else target, "days": days, "prices":prices}))
             page.goto(base + "/?code=601919")
             page.get_by_role("button", name="雪球热度分析").click()
             expect(page.locator("#heat-from")).to_have_text("2026-12-28")
@@ -1034,6 +1056,13 @@ def test_heat_calendar_sorting_and_chart_scope(live):
                 assert graph.evaluate("""node => [node._fullLayout.font.color,
                     node._fullLayout.yaxis.gridcolor, node._fullLayout.xaxis.hoverformat]""") == [
                     "#edf4f4", "#30434d", "%Y-%m-%d"]
+            for chart in ("volume", "sentiment-chart"):
+                graph=page.locator(f"#heat-{chart}")
+                assert graph.evaluate("""node => node.data.filter(t=>t.type==='bar')
+                    .map(t=>[t.x,t.y,t.yaxis,t.marker.color])""") == [
+                    [["2026-12-28","2026-12-29","2026-12-30"],[2.5,None,None],"y2","#ff9698"],
+                    [["2026-12-28","2026-12-29","2026-12-30"],[None,None,-1.25],"y2","#70d6ad"],
+                ]
             page.locator("#heat-metric").select_option(index=1)
             assert page.locator("#heat-base").evaluate("(node) => node.data[0].y[0]") == 40
             assert page.locator("#heat-scores").evaluate("(node) => node.data[0].y[0]") == 0
@@ -1051,6 +1080,20 @@ def test_heat_calendar_sorting_and_chart_scope(live):
                 expect(region.locator("tbody tr").last.locator("td").nth(3)).to_have_text("—")
             expect(page.locator("#heat-board tfoot tr")).to_have_count(2)
 
+            trend = page.locator("#heat-sentiment-chart")
+            card_date = page.locator("#heat-sentiment-card-day")
+            bullish = page.locator('#heat-sentiment-measures [data-stance="bullish"] strong')
+            expect(card_date).to_have_text("2026-12-30")
+            expect(bullish).to_have_text("13")
+            markers = trend.locator(".scatterlayer .trace").first.locator(".point")
+            markers.first.scroll_into_view_if_needed()
+            point = markers.first.bounding_box()
+            page.mouse.click(point["x"]+point["width"]/2,point["y"]+point["height"]/2)
+            expect(card_date).to_have_text("2026-12-28")
+            expect(bullish).to_have_text("8")
+            expect(page.locator("#heat-day")).to_have_text("2026-12-30")
+            assert trend.evaluate("node => node.data[0].x.at(-1)") == "2026-12-30"
+
             toggle = page.locator("research-theme-switch button").first
             dark = page.locator("#heat-values .heat-badge").first.evaluate("(node) => getComputedStyle(node).color")
             toggle.click()
@@ -1063,6 +1106,17 @@ def test_heat_calendar_sorting_and_chart_scope(live):
             })""")
             assert page.locator("#heat-values .heat-badge").first.evaluate("(node) => getComputedStyle(node).color") != dark
             expect(page.locator("#heat-watch th[aria-sort=ascending]")).to_have_text("发帖量↑")
+            page.wait_for_function("""() => ['sentiment-chart','volume'].every(id => {
+              const graph=document.getElementById('heat-'+id);
+              return graph._fullLayout.font.color==='#152c37' &&
+                graph.data.filter(t=>t.type==='bar').map(t=>t.marker.color).join(',')==='#a93d41,#197559';
+            })""")
+            expect(card_date).to_have_text("2026-12-28")
+            markers.last.scroll_into_view_if_needed()
+            point = markers.last.bounding_box()
+            page.mouse.click(point["x"]+point["width"]/2,point["y"]+point["height"]/2)
+            expect(card_date).to_have_text("2026-12-30")
+            expect(bullish).to_have_text("13")
 
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_function("""() => ['volume', 'scores', 'base'].every(id => {
@@ -1087,7 +1141,16 @@ def test_heat_calendar_sorting_and_chart_scope(live):
             page.get_by_role("button", name="2026-12-29，无完整数据").click()
             expect(page.locator("#heat-calendar")).to_be_hidden()
             expect(page.locator("#heat-window")).to_contain_text("当前股票覆盖不足")
-            expect(page.locator("#heat-coverage")).to_contain_text("三图显示 2026-12-28")
+            expect(page.locator("#heat-coverage")).to_contain_text("评分与基准图显示 2026-12-28")
+
+            link=page.locator('#heat-watch a[href="/?code=300750&tab=trend#heat-tabs"]')
+            expect(link).to_be_visible()
+            with page.expect_response(lambda r: '/api/xueqiu-heat?code=300750' in r.url):
+                link.click()
+            expect(page).to_have_url(base+"/?code=300750&tab=trend#heat-tabs")
+            expect(page.locator("#current-stock-code")).to_have_text("300750")
+            expect(page.get_by_role("button",name="雪球热度分析")).to_have_attribute("aria-pressed","true")
+            expect(page.locator("#heat-watch tr.current td[title=SZ300750]")).to_be_visible()
         finally:
             browser.close()
 
@@ -1187,7 +1250,8 @@ def test_heat_schedule_scope(live):
             browser.close()
 
 
-def test_manual_heat_sentiment_backfill_sends_dates(live):
+@pytest.mark.parametrize("link_only", [False, True])
+def test_manual_heat_sentiment_backfill_sends_dates(live, link_only):
     from datetime import datetime,timedelta
     from playwright.sync_api import sync_playwright,expect
     from stock_analysis.domains.xueqiu.parser import closed_day,ZONE
@@ -1219,6 +1283,9 @@ def test_manual_heat_sentiment_backfill_sends_dates(live):
             ai_stock.locator('[value=SH601600]').check()
             ai_stock.locator('..').locator('summary').click()
             expect(form.locator('[data-heat-options=heatSentimentGroup]')).to_have_text('暂无可选项')
+            if link_only:
+                form.locator('[name=heatBackfillLinks]').check()
+                expect(form.locator('[name=heatSentiment]')).to_be_hidden()
             form.locator('[name=heatBackfillStart]').fill(start)
             form.locator('[name=heatBackfillEnd]').fill(end.isoformat())
             page.on("dialog",lambda dialog:dialog.accept())
@@ -1228,6 +1295,10 @@ def test_manual_heat_sentiment_backfill_sends_dates(live):
             ref=response.value.json()["operation_ref"]
             with db.connection() as conn:
                 scope=json.loads(conn.execute("SELECT scope_json FROM collection_operations WHERE operation_id=?",(ref,)).fetchone()[0])
-            assert (scope["start"],scope["end"],scope["sentiment_targets"])==(start,end.isoformat(),["SH601600"])
+            assert (scope["start"],scope["end"],scope["targets"])==(start,end.isoformat(),["SH601600"])
+            if link_only:
+                assert scope["link_only"] and "sentiment_version" not in scope
+            else:
+                assert scope["sentiment_targets"] == ["SH601600"]
         finally:
             browser.close()

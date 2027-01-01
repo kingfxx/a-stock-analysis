@@ -144,14 +144,14 @@ class ResearchRoutes:
         from stock_analysis.domains.xueqiu.read import report
         try:
             query = parse_qs(parsed.query, keep_blank_values=True)
-            if set(query) - {'code','day','version','offset','content_type','stance'} or 'code' not in query or any(len(v)!=1 for v in query.values()):
+            if set(query) - {'code','day','version','offset','content_type','stance','author','author_name','days'} or 'code' not in query or any(len(v)!=1 for v in query.values()):
                 raise ValueError('请指定一只沪深股票')
             db = app.data.services()[0].db
             if 'day' in query:
                 from stock_analysis.domains.xueqiu.sentiment_read import report as sentiment_report
                 version = int(query['version'][0]) if 'version' in query else None
                 offset = int(query.get('offset',['0'])[0])
-                filters = {key: query[key][0] for key in ('content_type', 'stance') if key in query}
+                filters = {key: query[key][0] for key in ('content_type', 'stance', 'author', 'author_name', 'days') if key in query}
                 data = sentiment_report(db, query['code'][0], query['day'][0], version, offset, **filters)
             elif set(query) == {'code'}:
                 data = report(db, query['code'][0])

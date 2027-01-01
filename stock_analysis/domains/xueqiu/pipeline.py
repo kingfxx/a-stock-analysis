@@ -6,7 +6,7 @@ from stock_analysis.collection.publication_counts import counts, published
 from .operations import SENTIMENT_BACKFILL
 from .parser import boundary, DAY, ZONE, unique_page, validate_order
 from .sentiment_storage import missing_input_days
-from .storage import frozen, missing_since, publish, save_rank
+from .storage import fill_post_links, frozen, missing_post_links, missing_since, publish, save_rank
 
 
 def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
@@ -16,6 +16,8 @@ def collect(db, ref, scope, source, now=lambda: datetime.now(ZONE)):
     version = sha256(source.secret).hexdigest()[:16]
     universe = sha256(",".join(watch).encode()).hexdigest()[:16]
     if scope["mode"] == SENTIMENT_BACKFILL:
+        if scope.get("link_only"):
+            return collect_post_links(db,ref,scope,source,now,version,universe)
         return collect_sentiment_backfill(db,ref,scope,source,now,version,universe)
     http = source.http
     gaps = []
@@ -140,10 +142,33 @@ def collect_sentiment_backfill(db,ref,scope,source,now,version,universe):
     return output
 
 
+def collect_post_links(db,ref,scope,source,now,version,universe):
+    first,last = date.fromisoformat(scope["start"]),date.fromisoformat(scope["end"])
+    output = []
+    for ticker in scope["targets"]:
+        source.http.check_cancelled()
+        with db.connection() as conn:
+            targets = missing_post_links(conn,ticker,first,last)
+        count = sum(map(len,targets.values()))
+        batch = begin_batch(db,ref,"xueqiu.sentiment_backfill","xueqiu",first.isoformat(),
+            (last+timedelta(days=1)).isoformat(),domain="xueqiu",frequency="daily",parser_version="xq-v2",
+            universe_version=universe,scope=dict(code=ticker,evidence_mode="metadata_only",link_targets=count))
+        if not targets:
+            finish_batch(db,batch,"reused","complete",result=published(counts(0)))
+            continue
+        gap = scan_pages(db,ref,batch,ticker,max(targets),source,now,version,followed=True,
+                         floor=min(targets),link_targets=targets)
+        if gap:
+            output.append(gap)
+    return output
+
+
 def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=False,floor=None,
-               sentiment_version=None,sentiment_days=None,skipped=(),backfill=False):
+               sentiment_version=None,sentiment_days=None,skipped=(),backfill=False,link_targets=None):
     """Publish closed segments in descending order, retaining each response's own batch."""
     http = source.http
+    link_only = link_targets is not None
+    link_count = sum(map(len,link_targets.values())) if link_only else 0
     known, records, inputs = {}, [], {}
     if sentiment_version or hasattr(source, "sentiment_enabled"):
         source.sentiment_enabled = sentiment_version is not None
@@ -153,6 +178,8 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
     errors = []
     missing_text = []
     totals = counts(0)
+    if link_only:
+        totals["enriched"] = 0
     last, newest, oldest = None, None, None
     if now().timestamp()*1000 < boundary(day)+DAY:
         raise ValueError("目标窗口尚未闭合")
@@ -197,7 +224,16 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
                           if any(start <= p.created < start+DAY for start in capture_starts))
         while oldest < boundary(cursor):
             http.check_cancelled()
-            if cursor not in skipped:
+            if link_only and cursor in link_targets:
+                with db.connection(write=True) as conn:
+                    from .profile_guard import validate_version
+                    validate_version(conn, version)
+                    totals["returned"] += fill_post_links(conn,ticker,cursor,records,link_targets[cursor])
+                    pending = missing_post_links(conn,ticker,floor,day)
+                    totals["enriched"] = link_count-sum(map(len,pending.values()))
+                    conn.execute("""UPDATE collection_batches SET result_json=json_set(
+                        coalesce(result_json,'{}'),'$.enriched',?) WHERE id=?""",(totals["enriched"],batch))
+            elif not link_only and cursor not in skipped:
                 with db.connection(write=True) as conn:
                     from .profile_guard import validate_version
                     validate_version(conn, version)
@@ -211,21 +247,27 @@ def scan_pages(db,ref,batch,ticker,day,source,now,version,*,followed,history=Fal
                         missing_text.append(cursor.isoformat())
                     for key,value in segment.items():
                         totals[key] += value
-            if (not history and not backfill and sentiment_days is None) or cursor == floor:
-                finish_batch(db,batch,"complete","complete",result=dict(
+            if (not history and not backfill and not link_only and sentiment_days is None) or cursor == floor or (
+                    link_only and totals["enriched"] == link_count):
+                remaining = link_count-totals.get("enriched",0)
+                message = f"{ticker} 仍有 {remaining} 条缺原帖链接或作者昵称" if remaining else None
+                finish_batch(db,batch,"complete","partial" if message else "complete",error=message,result=dict(
                     pages=page,duplicates=duplicates,sentiment_error=errors or None,
                     **({"missing_text_days":missing_text} if backfill else {}),**published(totals)))
-                return f"{ticker} 正文入队失败（{'、'.join(errors)}）" if errors else None
+                return f"{ticker} 正文入队失败（{'、'.join(errors)}）" if errors else message
             cursor -= timedelta(days=1)
             records = [(p,s) for p,s in records if p.created < boundary(cursor)+DAY]
         reason = "达到可见页上限"
         if page >= maximum:
             break
-    if cursor not in skipped:
+    if not link_only and cursor not in skipped:
         with db.connection(write=True) as conn:
             publish(conn,ticker,cursor,batch,followed,[],oldest,newest,version,reason)
     message = f"{ticker} 第{page}页 {cursor} {reason}"
+    result = published(totals)
+    if newest is None:
+        result.pop("returned",None)
     finish_batch(db,batch,"complete","partial",error=message,result=dict(
         pages=page,duplicates=duplicates,sentiment_error=errors or None,
-        **({"missing_text_days":missing_text} if backfill else {}),**published(totals)))
+        **({"missing_text_days":missing_text} if backfill else {}),**result))
     return message

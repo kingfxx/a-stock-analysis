@@ -24,6 +24,25 @@ class PriceVersionUnavailable(StorageError):
     pass
 
 
+def active_adjusted_closes(conn, code, start, end):
+    """Read the active qfq version's closes for a date range plus its preceding close."""
+    exchange, code = stock_identity(code)
+    return conn.execute("""WITH active AS (
+        SELECT v.id FROM instruments i JOIN sync_state s ON s.instrument_id=i.id
+        JOIN adjusted_price_versions v ON v.id=s.active_price_version_id AND v.instrument_id=i.id
+        WHERE i.exchange=? AND i.code=? AND s.dataset='prices_adjusted'
+          AND s.source=? AND s.adjustment='qfq' AND v.source=s.source
+          AND v.adjustment=s.adjustment AND v.status='complete'
+    ), previous AS (
+        SELECT p.trade_date,p.close FROM active a JOIN adjusted_daily_prices p ON p.version_id=a.id
+        WHERE p.trade_date<? ORDER BY p.trade_date DESC LIMIT 1
+    )
+    SELECT trade_date,close FROM previous UNION ALL
+    SELECT p.trade_date,p.close FROM active a JOIN adjusted_daily_prices p ON p.version_id=a.id
+    WHERE p.trade_date BETWEEN ? AND ? ORDER BY trade_date""",
+    (exchange,code,SOURCE,start,start,end)).fetchall()
+
+
 def _stored_price(row):
     raw = json.loads(row["raw_json"])
     values = dict(date=row["trade_date"], close=row["close"], raw=raw)

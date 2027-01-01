@@ -156,6 +156,29 @@ def test_public_coverage(db):
 
 
 
+def test_heat_price_returns_use_previous_session_without_filling_gaps(db):
+    from datetime import date
+    from stock_analysis.domains.stocks.price_service import PriceService
+    from stock_analysis.domains.xueqiu.read import report
+
+    closes = {"2026-12-24":10,"2026-12-25":11,"2026-12-28":11,"2026-12-30":9,"2026-12-31":9.9}
+    history = [dict(date=day,close=value,open=value,high=value,low=value,volume=10,
+                    raw=[day,str(value),str(value),str(value),str(value),"10"]) for day,value in closes.items()]
+    service = PriceService(db,fetcher=lambda *args: history)
+    service.ensure("601919",today=date(2027,1,1))
+    batch = begin_batch(db,"test","xueqiu.discussion","xueqiu")
+    with db.connection(write=True) as conn:
+        conn.executemany("INSERT INTO market_trading_calendar VALUES(?)",
+                         [(day,) for day in sorted(set(closes)|{"2026-12-29"})])
+        for day in (date(2026,12,25),date(2026,12,31)):
+            start = parser.boundary(day)
+            storage.publish(conn,"SH601919",day,batch,True,[],start-1,start,"v1")
+    assert report(db,"601919")["prices"] == {
+        "2026-12-25":[11,10],"2026-12-28":[11,0],"2026-12-30":[9,None],"2026-12-31":[9.9,10],
+    }
+    assert report(db,"600000")["prices"] == {}
+
+
 def test_watch_ranking_merges_batches_by_window_day(db):
     from stock_analysis.domains.xueqiu.read import report
     day = datetime(2026,12,29).date()
@@ -184,6 +207,45 @@ def test_transport_rules():
     assert not allowed("https://www.xueqiu.com@intranet/S/SH601919","Document")
     assert challenge("<title>安全验证</title>")
     assert not challenge("<title>雪球</title>")
+
+
+def test_script_requests_do_not_revalidate_disabled_cache(db, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from stock_analysis.domains.xueqiu.browser import Browser
+
+    monkeypatch.setattr("stock_analysis.collection.collection.require_collection",lambda:None)
+    batch = begin_batch(db,"test","xueqiu.discussion","xueqiu")
+    browser = Browser(db,db.path.parent,lambda:False)
+    browser.loop.close()
+    sent = []
+
+    async def run():
+        browser.loop = asyncio.get_running_loop()
+        browser.batch = batch
+        browser.lock = asyncio.Lock()
+        browser.page = SimpleNamespace(is_closed=lambda:False)
+
+        async def send(method, options):
+            sent.append((method,options))
+            if method == "Fetch.continueRequest":
+                browser.pending["script"].set_result(dict(responseStatusCode=200))
+            if method == "Fetch.getResponseBody":
+                return dict(body="void 0;",base64Encoded=False)
+
+        browser.cdp = SimpleNamespace(send=send)
+        await browser.paused(dict(requestId="script",resourceType="Script",request={
+            "method":"GET","url":"https://assets.imedao.com/fixture.js",
+            "headers":{"Accept":"*/*","If-None-Match":'"old"',"IF-MODIFIED-SINCE":"old"},
+        }))
+
+    asyncio.run(run())
+    assert not browser.failure
+    assert sent[0] == ("Fetch.continueRequest",dict(requestId="script",interceptResponse=True,
+                                                   headers=[dict(name="Accept",value="*/*")]))
+    with db.connection() as conn:
+        assert tuple(conn.execute("SELECT http_status,parse_status,file_path FROM collection_sources").fetchone()) == (
+            200,"complete",None)
 
 
 def test_capture_and_order():
@@ -416,6 +478,36 @@ def test_revisions(db):
         assert [tuple(r) for r in conn.execute("SELECT revision,kind FROM xueqiu_posts ORDER BY revision")]==[
             (1,0),(2,2)]
 
+
+
+def test_public_author_names_follow_verified_observations(db):
+    from stock_analysis.maintenance.maintenance import MaintenanceService
+
+    day = datetime(2026,12,25).date()
+    start = parser.boundary(day)
+    ticker = "SH601919"
+    observations = []
+    for page, name in enumerate(("旧昵称","新昵称",None),1):
+        batch = begin_batch(db,"test","xueqiu.discussion","xueqiu")
+        source = archive_source(db,batch,"xueqiu","discussion",{"page":page},1)
+        posts, _ = parser.discussion(dict(page=1,maxPage=1,list=[
+            dict(id=1,created_at=start,user_id=12,user={"id":12,"screen_name":name},retweet_status=None),
+            dict(id=2,created_at=start,user={"id":12,"screen_name":name},retweet_status=None),
+            dict(id=3,created_at=start,user_id=13,user={"id":14,"screen_name":"其他作者"},retweet_status=None),
+        ]),ticker,1,b"x"*32)
+        observations.append((posts,source,batch))
+    for posts, source, batch in (observations[1],observations[0],observations[2]):
+        with db.connection(write=True) as conn:
+            storage.publish(conn,ticker,day,batch,True,[(post,source) for post in posts],start-1,start,"v1")
+    with db.connection() as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM xueqiu_author_profiles")] == [
+            (12,"新昵称",observations[1][1])]
+        assert conn.execute("SELECT count(*) FROM xueqiu_posts").fetchone()[0] == 3
+        assert not conn.execute("PRAGMA foreign_key_check(xueqiu_author_profiles)").fetchall()
+    tables = {row["name"]:row for row in MaintenanceService(db).read()["tables"]}
+    row = tables["xueqiu_author_profiles"]
+    assert row["rows"] == 1 and row["category"] == "雪球热度" and row["total_bytes"] > 0
+    assert row["updated_at"] and row["time_basis"].startswith("collection_sources.obtained_at")
 
 
 def test_board_matches_observed_exchange(db):

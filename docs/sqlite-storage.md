@@ -675,3 +675,5 @@ collection_schedules的schedule_id为规则主键，task_key为可重复模块�
 版本 70 扩展模型批次的提交数量约束至 1–48，版本 71 扩展至 1–64。迁移保留所有历史批次 ID、引用与用量。
 
 版本 72 在 `xueqiu_posts` 增加可空整数 `author_user_id`，与 `post_id` 拼成公开原帖地址。首次入库时链接沿用该行来源，已有修订重采补齐或后续修订沿用链接时，以 `link_source_id` 引用实际取得用户 ID 的来源。升级时旧帖保持空值，补齐链接不新增事实修订。
+
+版本 73 新增 `xueqiu_author_profiles`，按公开用户 ID 保存最近观测的非空昵称和 `collection_sources` 引用。每个作者只占一条记录，通过 `xueqiu_posts.author_user_id` 关联。更新时间采用来源实际取得时间，空表留空。

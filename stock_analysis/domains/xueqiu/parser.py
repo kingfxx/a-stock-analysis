@@ -43,6 +43,7 @@ class Post:
     kind: str
     original: int | None
     author_user_id: int | None = None
+    author_screen_name: str | None = None
 
 
 def positive(value):
@@ -63,12 +64,19 @@ def discussion(payload, ticker, page, secret):
     for row in rows:
         if not isinstance(row, dict) or not positive(row.get("id")) or not positive(row.get("created_at")):
             raise ValueError("帖子字段异常")
-        uid = positive(row.get("user_id")) or positive((row.get("user") or {}).get("id"))
+        user = row.get("user")
+        user = user if isinstance(user, dict) else {}
+        user_id = positive(user.get("id"))
+        uid = positive(row.get("user_id")) or user_id
+        name = user.get("screen_name") if uid and user_id in (None, uid) else None
+        name = name.strip() if isinstance(name, str) else ""
+        if len(name) > 128 or "\x00" in name:
+            name = ""
         author = hmac.new(secret, str(uid).encode(), hashlib.sha256).digest() if uid else None
         ref = row.get("retweet_status")
         original = positive(row.get("retweet_status_id")) or positive((ref or {}).get("id"))
         kind = "reference" if original or ref else "independent" if "retweet_status" in row or row.get("retweet_status_id") in (0,-1) else "unknown"
-        posts.append(Post(row["id"], row["created_at"], author, kind, original, uid))
+        posts.append(Post(row["id"], row["created_at"], author, kind, original, uid, name or None))
     if not any(p.author for p in posts) or not any(p.kind != "unknown" for p in posts):
         raise ValueError("作者或引用结构缺失")
     return posts, payload["maxPage"]

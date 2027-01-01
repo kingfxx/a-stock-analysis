@@ -1,7 +1,7 @@
 """Use the actual page and its data requests. Never issue a guest fallback."""
 import asyncio
 
-from stock_analysis.collection.collection import parsed_source
+from stock_analysis.collection.collection import SourceRequestFailed, parsed_source
 from .parser import discussion, ranking
 
 
@@ -97,7 +97,8 @@ class Source:
             if _%10==0:
                 await asyncio.to_thread(self.http.check_cancelled)
             await asyncio.sleep(.25)
-        raise ValueError("未观察到目标讨论页")
+        label = "雪球首屏列表" if source == "all" else "雪球目标讨论页"
+        raise SourceRequestFailed(f"未收到{label}响应")
 
     async def read_page(self, batch, ticker, page):
         br=self.browser
@@ -126,7 +127,7 @@ class Source:
         except Exception:
             parsed_source(self.http.db,sid,error="讨论结构异常")
             raise ValueError("讨论结构异常") from None
-        parsed_source(self.http.db,sid,fields=["post_id","created_ms","kind","author","author_user_id"])
+        parsed_source(self.http.db,sid,fields=["post_id","created_ms","kind","author","author_user_id","author_screen_name"])
         if self.sentiment_enabled:
             from .sentiment_parser import sentiment_input
             self.sentiment_inputs = {row["id"]: sentiment_input(row, ticker) for row in payload["list"]}

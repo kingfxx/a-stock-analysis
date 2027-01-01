@@ -77,7 +77,7 @@ MIGRATIONS = ((1, "001_initial.sql"), (2, "002_shared_data.sql"), (3, "003_p4_fa
               (65, "065_stock_sync_operation.sql"), (66, "066_etf_daily.sql"),
               (67, "067_xueqiu.sql"), (68, "068_xueqiu_compact.sql"), (69, "069_xueqiu_sentiment.sql"),
               (70, "070_xueqiu_sentiment_batch_limit.sql"), (71, "071_xueqiu_sentiment_batch_limit.sql"),
-              (72, "072_xueqiu_post_links.sql"))
+              (72, "072_xueqiu_post_links.sql"), (73, "073_xueqiu_author_profiles.sql"))
 
 
 class StorageError(RuntimeError):

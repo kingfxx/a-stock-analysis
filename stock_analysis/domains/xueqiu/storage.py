@@ -36,6 +36,12 @@ def save_rank(conn, day, acquired, names, source, batch):
     return official
 
 
+def save_author_profiles(conn, authors):
+    conn.executemany("""INSERT INTO xueqiu_author_profiles(user_id,screen_name,source_id) VALUES(?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET screen_name=excluded.screen_name,source_id=excluded.source_id
+        WHERE excluded.source_id > xueqiu_author_profiles.source_id""", authors)
+
+
 def publish(conn, ticker, day, batch, followed, records, oldest, newest, version, reason=None, *, sentiment=None):
     start = boundary(day)
     stamp = utc_now()
@@ -49,6 +55,7 @@ def publish(conn, ticker, day, batch, followed, records, oldest, newest, version
         key_id = key[0] if key else conn.execute(
             "INSERT INTO xueqiu_author_keys(version,updated_at) VALUES(?,?)", (version, stamp)).lastrowid
         captured = []
+        authors = {}
         for p, sid in records:
             if not start <= p.created < start + DAY:
                 continue
@@ -76,6 +83,10 @@ def publish(conn, ticker, day, batch, followed, records, oldest, newest, version
                     (p.author_user_id, sid, code, p.id, revision))
             if sentiment and p.id in sentiment[2]:
                 captured.append((p.id, revision, sid, sentiment[2][p.id]))
+            if p.author_user_id and p.author_screen_name and sid > authors.get(p.author_user_id, (None,0))[1]:
+                authors[p.author_user_id] = (p.author_screen_name,sid)
+        if authors:
+            save_author_profiles(conn, ((uid,name,sid) for uid,(name,sid) in authors.items()))
         if captured:
             from .sentiment_storage import stage
             conn.execute("SAVEPOINT xq_sentiment")
@@ -89,6 +100,51 @@ def publish(conn, ticker, day, batch, followed, records, oldest, newest, version
     conn.execute("INSERT INTO xueqiu_coverage VALUES(?,?,?,?,?,?,?,?,?)",
                  (ticker, day.isoformat(), batch, not reason, followed, oldest, newest, reason, stamp))
     return totals
+
+
+def missing_post_links(conn, ticker, first, last):
+    start = boundary(first)
+    rows = conn.execute("""SELECT (p.created_ms-?)/86400000,p.post_id FROM xueqiu_posts p
+        WHERE p.ticker_id=? AND p.created_ms>=? AND p.created_ms<?
+        AND NOT EXISTS (SELECT 1 FROM xueqiu_author_profiles a WHERE a.user_id=p.author_user_id)
+        AND NOT EXISTS (SELECT 1 FROM xueqiu_posts newer WHERE
+            (newer.ticker_id,newer.post_id)=(p.ticker_id,p.post_id) AND newer.revision>p.revision)
+        AND EXISTS (SELECT 1 FROM xueqiu_post_sentiment r WHERE
+            (r.ticker_id,r.post_id,r.post_revision)=(p.ticker_id,p.post_id,p.revision) AND r.status='classified')""",
+        (start,ticker_id(ticker),start,boundary(last)+DAY))
+    targets = {}
+    for offset, post_id in rows:
+        targets.setdefault(first+timedelta(days=offset),set()).add(post_id)
+    return targets
+
+
+def fill_post_links(conn, ticker, day, records, targets):
+    code, start = ticker_id(ticker), boundary(day)
+    returned = 0
+    for post, source in records:
+        if post.id not in targets or not start <= post.created < start+DAY:
+            continue
+        returned += 1
+        if post.author_user_id is None:
+            continue
+        match = conn.execute("""SELECT p.author_user_id FROM xueqiu_posts p
+            WHERE p.ticker_id=? AND p.post_id=? AND p.created_ms=?
+              AND (p.author IS NULL OR p.author=?) AND (p.author_user_id IS NULL OR p.author_user_id=?)
+              AND NOT EXISTS (SELECT 1 FROM xueqiu_posts newer WHERE
+                (newer.ticker_id,newer.post_id)=(p.ticker_id,p.post_id) AND newer.revision>p.revision)
+              AND EXISTS (SELECT 1 FROM xueqiu_post_sentiment r WHERE
+                (r.ticker_id,r.post_id,r.post_revision)=(p.ticker_id,p.post_id,p.revision) AND r.status='classified')""",
+            (code,post.id,post.created,post.author,post.author_user_id)).fetchone()
+        if match is None:
+            continue
+        if match[0] is None:
+            conn.execute("""UPDATE xueqiu_posts SET author_user_id=?,link_source_id=?
+                WHERE ticker_id=? AND post_id=? AND created_ms=? AND author_user_id IS NULL
+                AND revision=(SELECT max(revision) FROM xueqiu_posts WHERE ticker_id=? AND post_id=?)""",
+                (post.author_user_id,source,code,post.id,post.created,code,post.id))
+        if post.author_screen_name:
+            save_author_profiles(conn, [(post.author_user_id,post.author_screen_name,source)])
+    return returned
 
 
 def missing_since(conn, ticker, day):

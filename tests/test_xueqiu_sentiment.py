@@ -34,7 +34,7 @@ def collect_window(db):
 
         def page(self, batch, ticker, number):
             rows = [dict(id=3, created_at=start+1000, user_id=12, retweet_status=None,
-                         text='<p>继续持有 @有人 13812345678</p>'),
+                         user={"id":12,"screen_name":"测试作者"},text='<p>继续持有 @有人 13812345678</p>'),
                     dict(id=2, created_at=start, user_id=12, retweet_status=None),
                     dict(id=1, created_at=start-1, user_id=12, retweet_status=None, text="上一窗口")]
             self.sentiment_inputs = {row["id"]: sentiment_parser.sentiment_input(row,ticker) for row in rows}
@@ -92,6 +92,7 @@ def test_complete_classification_removes_input(tmp_path):
     assert report["stances"] == {"看多":1}
     assert report["rows"][0]["reason"] == "表达继续持有"
     assert report["rows"][0]["post_url"] == "https://www.xueqiu.com/12/3"
+    assert report["rows"][0]["author_name"] == "测试作者"
     assert not storage.ready(db)
     days = heat_report(db,"601919")["days"]
     assert len(days) == 1 and days[0]["sentiment"] == [
@@ -112,14 +113,23 @@ def test_sentiment_filters_apply_before_pagination(tmp_path):
             (ticker_id,post_id,revision,created_ms,author,key_id,kind,source_id,batch_id,updated_us)
             SELECT ticker_id,id,revision,created_ms+1,author,key_id,kind,source_id,batch_id,updated_us
             FROM xueqiu_posts CROSS JOIN ids WHERE post_id=3""")
+        conn.execute("""INSERT INTO xueqiu_posts
+            (ticker_id,post_id,revision,created_ms,author,key_id,kind,source_id,batch_id,updated_us)
+            SELECT ticker_id,99,revision,created_ms-12*86400000,author,key_id,kind,source_id,batch_id,updated_us
+            FROM xueqiu_posts WHERE post_id=3""")
     initial = sentiment_read.report(db,"601919",day)
     assert initial["next_offset"] == 50 and all(row["post_id"] != "3" for row in initial["rows"])
-    filtered = sentiment_read.report(db,"601919",day,content_type="观点",stance="看多")
+    assert initial["author_names"] == ["测试作者"]
+    assert sentiment_read.report(db,"601919",day,author_name="测试作者")["matched"] == 2
+    assert sentiment_read.report(db,"601919",day,author_name="试作者")["matched"] == 0
+    filtered = sentiment_read.report(db,"601919",day,content_type="观点",stance="看多",author="试作者",days="7")
     assert filtered["matched"] == 1 and filtered["next_offset"] is None
     assert [row["post_id"] for row in filtered["rows"]] == ["3"]
     assert (filtered["total"], filtered["stances"]) == (initial["total"], initial["stances"])
     empty = sentiment_read.report(db,"601919",day,content_type="观点",stance="看空")
     assert empty["matched"] == 0 and empty["rows"] == []
+    for days in ("30","60","all"):
+        assert sentiment_read.report(db,"601919",day,days=days)["total"] == initial["total"]+1
     with pytest.raises(ValueError):
         sentiment_read.report(db,"601919",day,content_type="invalid")
 
@@ -153,21 +163,23 @@ def _run_progress(db):
 @pytest.mark.parametrize("body,expected", [("正文",64),("股"*2200,19)])
 def test_batch_size_upgrade_preserves_results_and_honors_limits(tmp_path, monkeypatch, body, expected):
     from stock_analysis.infrastructure import storage as database_storage
-    link_sql = list(database_storage._migration_files())[-1][3]
+    metadata_sql = [sql for version, _, _, sql in database_storage._migration_files() if version in (72,73)]
     db = Database(tmp_path/"upgrade.sqlite3")
     with monkeypatch.context() as legacy:
-        legacy.setattr(database_storage,"MIGRATIONS",database_storage.MIGRATIONS[:-2])
+        legacy.setattr(database_storage,"MIGRATIONS",database_storage.MIGRATIONS[:70])
         db.initialize()
-        # Let the current collector populate the legacy batch schema without retaining the new link columns.
+        # Populate the legacy batch schema with the current collector, then remove later metadata.
         with db.connection(write=True) as conn:
-            for statement in link_sql.strip().rstrip(";").split(";"):
-                conn.execute(statement)
+            for sql in metadata_sql:
+                for statement in sql.strip().rstrip(";").split(";"):
+                    conn.execute(statement)
         _, day = collect_window(db)
         assert SentimentService(db,Provider())._classify(*storage.claim(db,floor=0))
         with db.connection(write=True) as conn:
+            conn.execute("DROP TABLE xueqiu_author_profiles")
             conn.execute("ALTER TABLE xueqiu_posts DROP COLUMN link_source_id")
             conn.execute("ALTER TABLE xueqiu_posts DROP COLUMN author_user_id")
-    assert db.initialize()["schema_version"] == 72
+    assert db.initialize()["schema_version"] == 73
     report = sentiment_read.report(db,"601919",day)
     assert report["analyzed"] == 1 and report["rows"][0]["post_url"] is None
     start = boundary(date.fromisoformat(day))
@@ -343,6 +355,78 @@ def test_cancelled_collection_does_not_claim_more_verified_inputs(tmp_path):
         conn.execute("UPDATE collection_operations SET status='running',cancel_requested=1")
     assert not storage.ready(db)
     assert storage.claim(db,floor=0) is None
+
+
+@pytest.mark.parametrize("closed,keep_id", [(True,False),(True,True),(False,False)])
+def test_link_backfill_updates_only_classified_posts(tmp_path, monkeypatch, closed, keep_id):
+    from stock_analysis.collection.collection_management import CollectionManagement
+
+    db, day_str = setup_window(tmp_path/"links.sqlite3")
+    assert SentimentService(db,Provider())._classify(*storage.claim(db,floor=0))
+    db.ensure_instrument("601919")
+    day = date.fromisoformat(day_str)
+    start = boundary(day)
+    now = datetime(2026,12,31,8,tzinfo=ZONE)
+    code = "SH601919"
+    monkeypatch.setenv("INVESTMENT_MODELS","0")
+    params = operations.validate(dict(mode=operations.SENTIMENT_BACKFILL,codes=[code],start=day_str,
+                                      end=day_str,link_only=True,sentiment=True))
+    assert "sentiment" not in params
+    with db.connection(write=True) as conn:
+        conn.execute("DELETE FROM xueqiu_author_profiles")
+        conn.execute("UPDATE xueqiu_posts SET author_user_id=NULL WHERE ?=0 OR post_id<>3",(keep_id,))
+        before = [tuple(row) for row in conn.execute("SELECT * FROM xueqiu_post_sentiment")]
+        ref = operations.reserve(conn,params,now)
+        scope = json.loads(conn.execute("SELECT scope_json FROM collection_operations WHERE operation_id=?",(ref,)).fetchone()[0])
+        coverage = conn.execute("SELECT count(*) FROM xueqiu_coverage").fetchone()[0]
+
+    class Source:
+        http = RequestCollector(db)
+        secret = b"x"*32
+        sentiment_enabled = True
+        calls = 0
+
+        def page(self,batch,ticker,number):
+            self.calls += 1
+            assert not self.sentiment_enabled
+            assert (ticker,number) == (code,1)
+            source = archive_source(db,batch,"xueqiu","discussion",{},1)
+            parsed_source(db,source)
+            rows = [dict(id=4,created_at=start+2000,user_id=12,retweet_status=None),
+                    dict(id=3,created_at=start+1000,user_id=12,user={"id":12,"screen_name":"旧帖作者"},retweet_status=None),
+                    dict(id=2,created_at=start,user_id=12,retweet_status=None)]
+            if closed:
+                rows.append(dict(id=1,created_at=start-1,user_id=12,retweet_status=None))
+            return discussion(dict(page=1,maxPage=1,list=rows),ticker,number,self.secret),source
+
+    source = Source()
+    gaps = pipeline.collect(db,ref,scope,source,now=lambda:now)
+    assert (gaps == []) == closed
+    if not closed:
+        assert "达到可见页上限" in gaps[0]
+    with db.connection(write=True) as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM xueqiu_post_sentiment")] == before
+        assert conn.execute("SELECT count(*) FROM xueqiu_coverage").fetchone()[0] == coverage
+        assert not conn.execute("SELECT 1 FROM xueqiu_sentiment_inputs").fetchone()
+        rows = conn.execute("SELECT post_id,revision,author_user_id,source_id,link_source_id FROM xueqiu_posts ORDER BY post_id").fetchall()
+        assert [tuple(row)[:3] for row in rows] == [(2,1,None),(3,1,12 if closed else None)]
+        assert (rows[1]["link_source_id"] is not None) == (closed and not keep_id)
+        conn.execute("UPDATE collection_operations SET status='complete' WHERE operation_id=?",(ref,))
+    detail = CollectionManagement(db,None).detail("xueqiu_heat",ref)
+    assert "sentiment" not in detail
+    assert detail.get("display_status",detail["status"]) == "complete"
+    stock = detail["link_backfill"]["stocks"][0]
+    assert (stock["updated"],stock["targets"]) == (int(closed),1)
+    if not closed:
+        assert stock["error"] == gaps[0]
+    if closed:
+        detail = sentiment_read.report(db,"601919",day_str)["rows"][0]
+        assert detail["post_url"] == "https://www.xueqiu.com/12/3"
+        assert detail["author_name"] == "旧帖作者"
+        with db.connection(write=True) as conn:
+            retry = operations.reserve(conn,params,now)
+        assert pipeline.collect(db,retry,scope,source,now=lambda:now) == []
+        assert source.calls == 1
 
 
 def test_history_backfill_reuses_results_and_reports_source_limit(tmp_path):

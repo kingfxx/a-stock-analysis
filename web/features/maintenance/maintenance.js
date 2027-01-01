@@ -347,6 +347,7 @@
         + (scheduled?'':`<div class="heat-ai-scope" data-heat-backfill-dates hidden>
             <label>起始归属日<input type="date" name="heatBackfillStart" disabled></label>
             <label>截止归属日<input type="date" name="heatBackfillEnd" disabled></label>
+            <label class="heat-ai-toggle"><input type="checkbox" name="heatBackfillLinks" disabled>仅补已分析旧帖的链接和作者</label>
             <p>留空时补最近 14 个闭合窗口。</p></div>`)
         + '<div data-heat-preview><output></output><details hidden><summary>查看名单</summary><div></div></details><output data-heat-ai-preview hidden></output><button type="button" data-heat-ai-clear hidden>清除超出采集范围的 AI 选择</button></div>';
     }
@@ -364,7 +365,7 @@
         toggle.checked=ai.dataset.previousToggle==='true';
         delete ai.dataset.previousToggle;
       }
-      ai.hidden=mode==='check';
+      ai.hidden=mode==='check'||Boolean(backfill&&form.elements.heatBackfillLinks?.checked);
       toggle.disabled=ai.hidden||backfill;
       const dateFields=form.querySelector('[data-heat-backfill-dates]');
       if(dateFields){
@@ -824,8 +825,9 @@
         if(params.mode==='sentiment_backfill'){
           if(values.get('heatBackfillStart'))params.start=values.get('heatBackfillStart');
           if(values.get('heatBackfillEnd'))params.end=values.get('heatBackfillEnd');
+          if(values.has('heatBackfillLinks'))params.link_only=true;
         }
-        if(params.mode==='sentiment_backfill'||(values.has('heatSentiment')&&params.mode!=='check')){
+        if(!params.link_only&&(params.mode==='sentiment_backfill'||(values.has('heatSentiment')&&params.mode!=='check'))){
           params.sentiment=true;
           params.sentiment_budget=Number(values.get('heatSentimentBudget'));
           params.sentiment_batch_size=Number(values.get('heatSentimentBatchSize'));
@@ -857,7 +859,8 @@
       const historyWarning=['full','backfill','audit'].includes(params.mode)?'历史初始化／回填或核查可能耗时较长。':'';
       const etfScope=key==='etfs'?(params.mode==='resume'?`按原范围续跑${params.operation_ref?' '+params.operation_ref:''}`:`ETF ${params.codes.join('、')} · ${params.datasets.map(name=>collectionTasks.find(task=>task.task_key==='etfs').datasets[name]).join('、')}`):null;
       const scope=params.mode==='sentiment_backfill'?(
-        params.start||params.end?`历史归属日 ${params.start||'截止日前 13 天'} 至 ${params.end||'最近闭合日'}，复用已有分类。`:'补最近 14 个闭合窗口，复用已有分类。'
+        (params.start||params.end?`历史归属日 ${params.start||'截止日前 13 天'} 至 ${params.end||'最近闭合日'}。`:'补最近 14 个闭合窗口。')
+        +(params.link_only?' 仅补已分析旧帖的链接和作者。':' 复用已有分类。')
       ):key==='portfolio_historical_closes'?'招商证券已清仓的 27 只沪深 A 股，从腾讯补采固定历史窗口的未复权收盘价。优先验证三个样本窗口，已验证完整的分段可复用。':etfScope||scopes[key];
       const aiNote=params.sentiment?`\n${form.querySelector('[data-heat-ai-preview]').textContent}。每日最多 ${params.sentiment_budget} 条，每批最多 ${params.sentiment_batch_size} 条。`:'';
       if(!isSchedule&&!confirm(`确认运行${collectionTasks.find(task=>task.task_key===key).name}？\n模式：${modeNames[params.mode]}\n${scope}${aiNote}\n${historyWarning}已提交分段保留，缺失不补造。`))return;

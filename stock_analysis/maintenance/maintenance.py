@@ -57,6 +57,7 @@ DESCRIPTIONS={
  'etf_pcf_components':('ETF','ETF 篮子证券与现金替代明细'),
  'xueqiu_rankings':('雪球热度','沪深24小时完整榜单及实取时间'),
  'xueqiu_author_keys':('雪球热度','匿名作者密钥版本指纹'),
+ 'xueqiu_author_profiles':('雪球热度','按雪球用户 ID 保存最近观测的公开昵称与来源'),
  'xueqiu_posts':('雪球热度','讨论元数据与修订'),
  'xueqiu_coverage':('雪球热度','每日窗口覆盖证据'),
  'xueqiu_sentiment_versions':('雪球热度','逐帖分类的模型与口径版本'),
@@ -157,6 +158,7 @@ DESCRIPTIONS={
 TIME_COLUMNS=('updated_at','obtained_at','archived_at','checked_at','completed_at','finished_at','started_at','validated_at',
               'captured_at','imported_at','applied_at','viewed_at','created_at','unfollowed_at','written_at')
 PARENT_TIMES={
+ 'xueqiu_author_profiles':('collection_sources','source_id','id','obtained_at'),
  'etf_pcf_components':('etf_pcf_snapshots','snapshot_id','id','updated_at'),
  'portfolio_snapshot_positions':('portfolio_snapshots','snapshot_id','id','imported_at'),
  'business_segment_items':('business_segment_versions','version_id','id','obtained_at'),
